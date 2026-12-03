@@ -117,7 +117,7 @@ Give Functions an API key with only the scopes they need. The current snapshot r
 `rows.write`. Store keys in **Function variables**, never in `VITE_*`. Add rate limits on support
 tickets, messages, inquiries and reports.
 
-The `cultgig-api` Function is a Node 20 TypeScript backend. Its `snapshot` action returns published
+The `cultgig-api` Function is a Node 22 TypeScript backend. Its `snapshot` action returns published
 marketplace data publicly and adds only the signed-in viewer's own private data. It trusts caller
 identity only from Appwrite's `x-appwrite-user-id` header. It uses the Function API key from
 environment variables, with Appwrite's runtime-provided `x-appwrite-key` as a fallback. Provision
