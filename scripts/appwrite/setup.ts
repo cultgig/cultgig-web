@@ -219,7 +219,7 @@ async function ensureCollection(
     }
   }
 
-  const permissions = current.permissions ?? [];
+  const permissions = current.$permissions ?? [];
   if (
     permissions.length !== collection.collectionPermissions.length ||
     permissions.some((permission, index) => permission !== collection.collectionPermissions[index]) ||

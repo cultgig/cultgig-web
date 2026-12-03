@@ -52,7 +52,7 @@ async function main(): Promise<void> {
       continue;
     }
 
-    const permissions = remote.permissions ?? [];
+    const permissions = remote.$permissions ?? [];
     if (permissions.length > 0) {
       issues.push(`${collection.id}: collection-level permissions must be empty (found ${permissions.length}).`);
     }
