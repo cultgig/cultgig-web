@@ -43,10 +43,10 @@ function WizardNav({ step, total, onBack, onNext, onSaveDraft, nextLabel, busy }
       <Button variant="ghost" onClick={onBack} disabled={step === 0 || busy}>
         <ArrowLeft aria-hidden /> Back
       </Button>
-      <Button variant="outline" onClick={onSaveDraft} disabled={busy} className="ml-auto">
+      <Button variant="outline" onClick={onSaveDraft} disabled={busy} loading={busy} className="ml-auto">
         <FloppyDisk aria-hidden /> <span className="hidden sm:inline">Save draft</span>
       </Button>
-      <Button onClick={onNext} disabled={busy}>
+      <Button onClick={onNext} disabled={busy} loading={busy}>
         {nextLabel ?? (step === total - 1 ? "Finish" : "Next")} {step < total - 1 && <ArrowRight aria-hidden />}
       </Button>
     </div>

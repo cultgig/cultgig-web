@@ -13,4 +13,6 @@ export const HTTP_STATUS_BY_DOMAIN_CODE: Record<DomainErrorCode, number> = {
   expired: 410,
   not_configured: 503,
   conflict: 409,
+  rate_limited: 429,
+  internal_error: 500,
 };

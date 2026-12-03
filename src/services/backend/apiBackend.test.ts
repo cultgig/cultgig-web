@@ -26,7 +26,35 @@ describe("API backend", () => {
   });
 
   it("does not treat a rejected session token as signed out", async () => {
-    const { backend } = setup(reply({ ok: true, data: { viewer: null } }));
-    await expect(backend.market.snapshot()).rejects.toMatchObject({ code: "unauthenticated" });
+    const fetch = vi.fn();
+    const backend = createApiBackend({
+      baseUrl: "https://api.example.test",
+      getToken: async () => {
+        throw new Error("Clerk session unavailable");
+      },
+      fetch: fetch as typeof globalThis.fetch,
+    });
+    await expect(backend.market.snapshot()).rejects.toThrow("Clerk session unavailable");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("uses the last snapshot version and reuses cached data when unchanged", async () => {
+    const snapshot = { viewer: null, artists: [] };
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(reply({ ok: true, data: { ...snapshot, snapshotVersion: "2026-01-01T00:00:00.000Z" } }))
+      .mockResolvedValueOnce(reply({ ok: true, data: { unchanged: true, snapshotVersion: "2026-01-01T00:00:00.000Z" } }));
+    const backend = createApiBackend({
+      baseUrl: "https://api.example.test",
+      getToken: async () => null,
+      fetch: fetch as typeof globalThis.fetch,
+    });
+
+    const initial = await backend.market.snapshot();
+    expect(await backend.market.snapshot()).toBe(initial);
+    const [, secondRequest] = fetch.mock.calls[1];
+    expect(JSON.parse(String(secondRequest?.body))).toEqual({
+      action: "snapshot",
+      input: { sinceVersion: "2026-01-01T00:00:00.000Z" },
+    });
   });
 });

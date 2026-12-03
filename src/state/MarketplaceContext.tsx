@@ -26,7 +26,8 @@ interface MarketplaceContextValue extends MarketplaceSnapshot {
   loading: boolean;
   /** Set when the snapshot could not be loaded (network/backend failure). */
   loadError: string | null;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<boolean>;
+  pendingWrites: number;
   /** Drop every cached record (sign-out). Call `refresh` afterwards to load the public data again. */
   reset: () => void;
   /**
@@ -42,6 +43,7 @@ export function MarketplaceProvider({ backend, children }: { backend: Backend; c
   const [snapshot, setSnapshot] = useState<MarketplaceSnapshot>(EMPTY_SNAPSHOT);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [pendingWrites, setPendingWrites] = useState(0);
   const requestId = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -51,9 +53,12 @@ export function MarketplaceProvider({ backend, children }: { backend: Backend; c
       if (current === requestId.current) {
         setSnapshot(next);
         setLoadError(null);
+        return true;
       }
+      return false;
     } catch (error) {
       if (current === requestId.current) setLoadError(toUserMessage(error, "We couldn't load Cultgig. Check your connection and try again."));
+      return false;
     } finally {
       if (current === requestId.current) setLoading(false);
     }
@@ -85,6 +90,7 @@ export function MarketplaceProvider({ backend, children }: { backend: Backend; c
 
   const run = useCallback<MarketplaceContextValue["run"]>(
     async (action, options) => {
+      setPendingWrites((count) => count + 1);
       try {
         const result = await action(backend);
         if (options?.success) toast.success(options.success);
@@ -93,15 +99,19 @@ export function MarketplaceProvider({ backend, children }: { backend: Backend; c
         if (!options?.silent) toast.error(toUserMessage(error));
         return undefined;
       } finally {
-        await refresh();
+        try {
+          await refresh();
+        } finally {
+          setPendingWrites((count) => Math.max(0, count - 1));
+        }
       }
     },
     [backend, refresh],
   );
 
   const value = useMemo<MarketplaceContextValue>(
-    () => ({ ...snapshot, backend, loading, loadError, refresh, reset, run }),
-    [snapshot, backend, loading, loadError, refresh, reset, run],
+    () => ({ ...snapshot, backend, loading, loadError, refresh, pendingWrites, reset, run }),
+    [snapshot, backend, loading, loadError, refresh, pendingWrites, reset, run],
   );
 
   return <MarketplaceContext.Provider value={value}>{children}</MarketplaceContext.Provider>;
@@ -111,4 +121,8 @@ export function useMarketplace(): MarketplaceContextValue {
   const ctx = useContext(MarketplaceContext);
   if (!ctx) throw new Error("useMarketplace() must be used inside <MarketplaceProvider>");
   return ctx;
+}
+
+export function useMarketplaceWritePending(): boolean {
+  return (useContext(MarketplaceContext)?.pendingWrites ?? 0) > 0;
 }

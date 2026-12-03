@@ -244,11 +244,11 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
       </div>
       <div className="flex items-center gap-2">
         <Button variant="ghost" onClick={() => setStep((s) => Math.max(0, s - 1))} disabled={step === 0 || busy}><ArrowLeft aria-hidden /> Back</Button>
-        {!isLive && <Button variant="outline" className="ml-auto" disabled={busy} onClick={() => void save(false)}><FloppyDisk aria-hidden /> Save draft</Button>}
+        {!isLive && <Button variant="outline" className="ml-auto" disabled={busy} loading={busy} onClick={() => void save(false)}><FloppyDisk aria-hidden /> Save draft</Button>}
         {step < STEPS.length - 1 ? (
           <Button className={isLive ? "ml-auto" : undefined} onClick={next}>Next <ArrowRight aria-hidden /></Button>
         ) : (
-          <Button className={isLive ? "ml-auto" : undefined} disabled={busy} onClick={() => void save(true)}>{isLive ? "Save changes" : "Publish gig"}</Button>
+          <Button className={isLive ? "ml-auto" : undefined} disabled={busy} loading={busy} onClick={() => void save(true)}>{isLive ? "Save changes" : "Publish gig"}</Button>
         )}
       </div>
     </div>

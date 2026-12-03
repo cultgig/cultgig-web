@@ -1,26 +1,31 @@
-import { DomainError, type DomainErrorCode } from "../../domain/errors";
-import type { MarketplaceRole, OnboardingState } from "../../types/marketplace";
-import type { AuthApi, Backend, MarketplaceApi, MarketplaceSnapshot, SessionProfile } from "./types";
+import { DomainError } from "../../domain/errors";
+import { clerkSignOut } from "../../features/auth/sessionToken";
+import type {
+  ArtistOnboardingInput,
+  AuthApi,
+  Backend,
+  ClientOnboardingInput,
+  MarketplaceApi,
+  MarketplaceSnapshot,
+  SessionProfile,
+} from "./types";
+import type {
+  ArtistProfile,
+  MarketplaceRole,
+  OnboardingState,
+} from "../../types/marketplace";
+import { createRpcClient } from "./serverClient";
 
 export interface ApiBackendOptions {
   baseUrl: string;
-  /** Current session token, or null when signed out. */
   getToken?: () => Promise<string | null>;
-  fetch?: typeof fetch;
+  fetch?: typeof globalThis.fetch;
 }
 
-/** The shape the server's `me` and `addRole` actions return (server/src/modules/auth/actions.ts). */
 interface ServerAccount {
   roles: MarketplaceRole[];
+  activeRole?: MarketplaceRole | null;
   onboarding?: Partial<Record<MarketplaceRole, { step?: number; completedAt?: string | null }>>;
-}
-
-const DOMAIN_CODES: readonly string[] = ["unauthenticated", "forbidden", "not_found", "invalid_input", "invalid_transition", "stale_proposal", "own_proposal", "already_accepted", "duplicate", "expired", "not_configured", "conflict"] satisfies DomainErrorCode[];
-
-/** clerk-js exposes itself on window; outside React this is how to get the current session token. */
-async function clerkToken(): Promise<string | null> {
-  const clerk = (window as unknown as { Clerk?: { session?: { getToken(): Promise<string | null> } | null } }).Clerk;
-  return (await clerk?.session?.getToken()) ?? null;
 }
 
 function toProfile(account: ServerAccount): SessionProfile {
@@ -29,97 +34,204 @@ function toProfile(account: ServerAccount): SessionProfile {
     if (progress?.completedAt) return "complete";
     return progress?.step ? "draft" : "not_started";
   };
-  return { roles: account.roles, onboarding: { artist: state("artist"), client: state("client") } };
+  return {
+    roles: account.roles,
+    onboarding: { artist: state("artist"), client: state("client") },
+  };
 }
 
-async function notWired(): Promise<never> {
-  throw new DomainError("not_configured", "This isn't available yet.");
+function notConfigured(method: string): () => Promise<never> {
+  return async () => {
+    throw new DomainError("not_configured", `${method} is managed by Clerk and isn't available through the API.`);
+  };
 }
 
-/**
- * Production backend: calls the Express API's RPC endpoint with the Clerk session token. Only the
- * session actions and the snapshot are wired; everything else fails with a plain message.
- */
-export function createApiBackend({ baseUrl, getToken = clerkToken, fetch: request = (...args) => window.fetch(...args) }: ApiBackendOptions): Backend {
-  async function rpc<T>(action: string, input: unknown = {}, token?: string | null): Promise<T> {
-    const bearer = token === undefined ? await getToken() : token;
-    const response = await request(`${baseUrl}/api/rpc`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
-      body: JSON.stringify({ action, input }),
-    });
-    const body = (await response.json().catch(() => null)) as { ok?: boolean; data?: T; error?: { code?: string; message?: string } } | null;
-    if (response.ok && body?.ok) return body.data as T;
-    const code = body?.error?.code ?? "";
-    if (DOMAIN_CODES.includes(code)) throw new DomainError(code as DomainErrorCode, body?.error?.message ?? "Something went wrong.");
-    throw new Error(`API request failed (${response.status}).`);
+function toServerProfilePatch(patch: Partial<Omit<
+  ArtistProfile,
+  "id" | "ownerUserId" | "slug" | "isSample" | "createdAt" | "updatedAt"
+>>): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  const directFields = [
+    "displayName",
+    "tagline",
+    "bio",
+    "primaryCategory",
+    "secondaryCategories",
+    "city",
+    "experienceYears",
+    "languages",
+    "equipmentNotes",
+    "avatarUrl",
+    "avatarAlt",
+    "coverUrl",
+    "coverAlt",
+    "published",
+  ] as const;
+  for (const field of directFields) {
+    const value = patch[field];
+    if (value !== undefined) result[field] = value;
   }
+  if (patch.travelCities !== undefined) result.serviceCities = patch.travelCities;
+  if (patch.workingMode !== undefined) result.travel = patch.workingMode === "remote"
+    ? "remote"
+    : patch.workingMode === "both" ? "flexible" : "local";
+  return result;
+}
+
+function toServerGigInput(input: Parameters<MarketplaceApi["saveGig"]>[0]): Record<string, unknown> {
+  const { status: _status, ...draft } = input;
+  return draft;
+}
+
+export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBackendOptions): Backend {
+  const rpc = createRpcClient({ baseUrl, getToken, fetch: fetcher });
+  let latestSnapshot: MarketplaceSnapshot | null = null;
+  let latestSnapshotVersion: string | null = null;
 
   async function snapshot(): Promise<MarketplaceSnapshot> {
-    const token = await getToken();
-    const data = await rpc<MarketplaceSnapshot>("snapshot", {}, token);
-    // A token the API doesn't accept is treated as anonymous; surface it instead of looking signed out.
-    if (token && !data.viewer) throw new DomainError("unauthenticated", "We couldn't verify your session. Sign out and sign in again.");
-    return data;
+    const result = await rpc<MarketplaceSnapshot & {
+      unchanged?: boolean;
+      snapshotVersion?: string;
+    }>("snapshot", latestSnapshotVersion ? { sinceVersion: latestSnapshotVersion } : {});
+    if (result.unchanged) {
+      if (!latestSnapshot) {
+        throw new DomainError("conflict", "The server reported unchanged data before the initial snapshot loaded.");
+      }
+      return latestSnapshot;
+    }
+    latestSnapshot = result;
+    latestSnapshotVersion = result.snapshotVersion ?? null;
+    return result;
   }
 
   const auth: AuthApi = {
     provider: "clerk",
-    getSessionUser: async () => (await snapshot()).viewer,
-    // Clerk's components own every credential flow; these are only used by the demo backend.
-    signUp: notWired,
-    signIn: notWired,
-    signInWithGoogle: notWired,
-    completeOAuth: notWired,
-    signOut: notWired,
-    requestEmailVerification: notWired,
-    confirmEmailVerification: notWired,
-    requestPasswordReset: notWired,
-    resetPassword: notWired,
+    getSessionUser: async () => {
+      const current = await snapshot();
+      return current.viewer;
+    },
+    signUp: notConfigured("Sign-up"),
+    signIn: notConfigured("Sign-in"),
+    signInWithGoogle: notConfigured("Google sign-in"),
+    completeOAuth: async () => {
+      await rpc<ServerAccount>("me", {});
+      const current = await snapshot();
+      if (!current.viewer) throw new DomainError("unauthenticated", "Sign in to continue.");
+      return current.viewer;
+    },
+    signOut: clerkSignOut,
+    requestEmailVerification: notConfigured("Email verification"),
+    confirmEmailVerification: notConfigured("Email verification"),
+    requestPasswordReset: notConfigured("Password reset"),
+    resetPassword: notConfigured("Password reset"),
   };
 
   const market: MarketplaceApi = {
     provider: "clerk",
     snapshot,
+    me: async () => toProfile(await rpc<ServerAccount>("me", {})),
+    updateAccount: async (patch) => {
+      await rpc("updateAccount", patch);
+    },
+    setActiveRole: async (role) => {
+      await rpc("setActiveRole", { role });
+    },
+    addRole: async (role) => {
+      await rpc("addRole", { role });
+    },
+    updateSettings: async (patch) => {
+      await rpc("updateSettings", { patch });
+    },
+    requestDeactivation: async () => {
+      await rpc("requestDeactivation", {});
+    },
+    saveArtistOnboarding: async (input: ArtistOnboardingInput, complete: boolean) => {
+      await rpc("saveArtistOnboarding", { input, complete });
+    },
+    saveClientOnboarding: async (input: ClientOnboardingInput, complete: boolean) => {
+      await rpc("saveClientOnboarding", { input, complete });
+    },
+    updateArtistProfile: async (patch) => {
+      await rpc("updateArtistProfile", toServerProfilePatch(patch));
+    },
+    upsertServicePackage: async (pkg) => {
+      const input: Record<string, unknown> = { ...pkg };
+      if (!/^[a-f\d]{24}$/i.test(pkg.id)) delete input.id;
+      await rpc("upsertServicePackage", input);
+    },
+    deleteServicePackage: async (packageId) => {
+      await rpc("deleteServicePackage", { packageId });
+    },
+    addPortfolioItem: async (item) => {
+      await rpc("addPortfolioItem", item);
+    },
+    updatePortfolioItem: async (itemId, patch) => {
+      await rpc("updatePortfolioItem", { itemId, patch });
+    },
+    removePortfolioItem: async (itemId) => {
+      await rpc("removePortfolioItem", { itemId });
+    },
+    reorderPortfolio: async (itemIds) => {
+      await rpc("reorderPortfolio", { itemIds });
+    },
+    setUnavailableDates: async (dates) => {
+      await rpc("setUnavailableDates", { dates });
+    },
+    toggleSavedArtist: async (artistProfileId) => rpc("toggleSavedArtist", { artistProfileId }),
+    saveGig: async (input, options) => rpc("saveGig", {
+      input: toServerGigInput(input),
+      options,
+    }),
+    setGigStatus: async (gigId, status) => {
+      await rpc("setGigStatus", { gigId, status });
+    },
+    applyToGig: async (input) => rpc("applyToGig", input),
+    withdrawApplication: async (applicationId) => {
+      await rpc("withdrawApplication", { applicationId });
+    },
+    setApplicationStatus: async (applicationId, status) => {
+      await rpc("setApplicationStatus", { applicationId, status });
+    },
+    openApplicationConversation: async (applicationId) => rpc("openApplicationConversation", { applicationId }),
+    startInquiry: async (params) => rpc("startInquiry", params),
+    sendMessage: async (conversationId, body) => {
+      await rpc("sendMessage", { conversationId, body });
+    },
+    markConversationRead: async (conversationId) => {
+      await rpc("markConversationRead", { conversationId });
+    },
+    sendProposal: async (conversationId, draft) => {
+      await rpc("sendProposal", { conversationId, draft });
+    },
+    respondToProposal: async (conversationId, proposalId, expectedVersion, response) => rpc(
+      "respondToProposal",
+      { conversationId, proposalId, expectedVersion, response },
+    ),
+    withdrawProposal: async (conversationId, proposalId) => {
+      await rpc("withdrawProposal", { conversationId, proposalId });
+    },
+    transitionBooking: async (bookingId, to, reason) => {
+      await rpc("transitionBooking", { bookingId, to, reason });
+    },
+    confirmBookingWithoutPayment: notConfigured("Demo-only booking confirmation"),
+    createPaymentOrder: async (bookingId) => rpc("createPaymentOrder", { bookingId }),
+    markNotificationRead: async (notificationId) => {
+      await rpc("markNotificationRead", { notificationId });
+    },
+    markAllNotificationsRead: async () => {
+      await rpc("markAllNotificationsRead", {});
+    },
+    submitReview: async (bookingId, ratings, text) => {
+      await rpc("submitReview", { bookingId, ratings, text });
+    },
+    report: async (params) => {
+      await rpc("report", params);
+    },
+    blockUser: async (userId) => {
+      await rpc("blockUser", { userId });
+    },
+    createSupportTicket: async (ticket) => rpc("createSupportTicket", ticket),
     subscribe: () => () => undefined,
-    me: async () => toProfile(await rpc<ServerAccount>("me")),
-    addRole: async (role) => void (await rpc("addRole", { role })),
-    setActiveRole: async (role) => void (await rpc("setActiveRole", { role })),
-    updateAccount: notWired,
-    updateSettings: notWired,
-    requestDeactivation: notWired,
-    saveArtistOnboarding: notWired,
-    saveClientOnboarding: notWired,
-    updateArtistProfile: notWired,
-    upsertServicePackage: notWired,
-    deleteServicePackage: notWired,
-    addPortfolioItem: notWired,
-    updatePortfolioItem: notWired,
-    removePortfolioItem: notWired,
-    reorderPortfolio: notWired,
-    setUnavailableDates: notWired,
-    toggleSavedArtist: notWired,
-    saveGig: notWired,
-    setGigStatus: notWired,
-    applyToGig: notWired,
-    withdrawApplication: notWired,
-    setApplicationStatus: notWired,
-    openApplicationConversation: notWired,
-    startInquiry: notWired,
-    sendMessage: notWired,
-    markConversationRead: notWired,
-    sendProposal: notWired,
-    respondToProposal: notWired,
-    withdrawProposal: notWired,
-    transitionBooking: notWired,
-    confirmBookingWithoutPayment: notWired,
-    createPaymentOrder: notWired,
-    markNotificationRead: notWired,
-    markAllNotificationsRead: notWired,
-    submitReview: notWired,
-    report: notWired,
-    blockUser: notWired,
-    createSupportTicket: notWired,
   };
 
   return { auth, market };

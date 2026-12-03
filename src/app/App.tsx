@@ -13,8 +13,9 @@ import { clerkEnabled } from "@/config/env";
 import { ClerkSessionBridge } from "@/features/auth/ClerkSessionBridge";
 import { capturePostHogPageView } from "@/lib/posthog";
 import { resolveRoute } from "./routes";
+import { useApiWakeup } from "@/hooks/useApiWakeup";
 
-function Shell() {
+function Shell({ wakeupState, retryWakeup }: { wakeupState: ReturnType<typeof useApiWakeup>["state"]; retryWakeup: () => void }) {
   const { pathname, search } = useRouter();
   const route = resolveRoute(pathname);
   const bare = route.layout === "bare";
@@ -29,6 +30,24 @@ function Shell() {
       >
         Skip to main content
       </a>
+      {(wakeupState === "waking" || wakeupState === "stalled") && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-center gap-3 bg-status-warning-soft px-4 py-2 text-center type-body-sm text-status-warning"
+        >
+          <span>
+            {wakeupState === "waking"
+              ? "Waking up the server — the first load can take up to a minute."
+              : "Still waking up, try again."}
+          </span>
+          {wakeupState === "stalled" && (
+            <button type="button" className="font-semibold underline underline-offset-2" onClick={retryWakeup}>
+              Retry
+            </button>
+          )}
+        </div>
+      )}
       <SiteHeader />
       <div className="flex-1">
         <ErrorBoundary resetKey={pathname}>
@@ -44,6 +63,7 @@ function Shell() {
 
 export default function App() {
   const [init, setInit] = useState<BackendInit | null>(null);
+  const { state: wakeupState, retry: retryWakeup } = useApiWakeup();
   useEffect(() => {
     let active = true;
     void initBackend().then((result) => active && setInit(result));
@@ -58,7 +78,7 @@ export default function App() {
       <MarketplaceProvider backend={init.backend}>
         {clerkEnabled && <ClerkSessionBridge />}
         <TooltipProvider delayDuration={300}>
-          <Shell />
+          <Shell wakeupState={wakeupState} retryWakeup={retryWakeup} />
         </TooltipProvider>
       </MarketplaceProvider>
     </RouterProvider>

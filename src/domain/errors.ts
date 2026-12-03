@@ -10,7 +10,9 @@ export type DomainErrorCode =
   | "duplicate"
   | "expired"
   | "not_configured"
-  | "conflict";
+  | "conflict"
+  | "rate_limited"
+  | "internal_error";
 
 /**
  * Error raised by marketplace business rules. `message` is always safe to show
