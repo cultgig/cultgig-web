@@ -28,7 +28,7 @@ export default defineConfig(({ mode }) => {
 			allowedHosts: true,
 		},
 		build: {
-			sourcemap: true,
+			sourcemap: 'hidden',
 		},
 		resolve: {
 			alias: {
