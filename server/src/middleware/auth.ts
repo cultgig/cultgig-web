@@ -11,6 +11,7 @@ export interface AuthenticatedUser {
   id: string;
   clerkUserId: string;
   roles: MarketplaceRole[];
+  activeRole: MarketplaceRole | null;
   status: UserStatus;
   isAdmin: boolean;
 }
@@ -52,12 +53,14 @@ function toAuthenticatedUser(user: {
   _id: { toString(): string };
   clerkUserId: string;
   roles: string[];
+  activeRole: MarketplaceRole | null;
   status: UserStatus;
 }): AuthenticatedUser {
   return {
     id: user._id.toString(),
     clerkUserId: user.clerkUserId,
     roles: user.roles.filter((role): role is MarketplaceRole => role === "artist" || role === "client"),
+    activeRole: user.activeRole,
     status: user.status,
     isAdmin: env.ADMIN_USER_IDS.includes(user.clerkUserId),
   };

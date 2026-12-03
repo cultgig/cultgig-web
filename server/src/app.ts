@@ -32,7 +32,12 @@ export function createApp(options: { authDependencies?: AuthDependencies; clerkW
     allowedHeaders: ["Authorization", "Content-Type", "svix-id", "svix-timestamp", "svix-signature", "x-razorpay-signature"],
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   }));
-  app.use(pinoHttp({ logger }));
+  app.use(pinoHttp({
+    logger,
+    autoLogging: {
+      ignore: (request) => request.url?.startsWith("/api/rpc") ?? false,
+    },
+  }));
   app.use(globalRateLimit);
 
   app.use("/webhooks", express.raw({ type: "application/json", limit: "100kb" }), createWebhooksRouter(options.clerkWebhookSecret));

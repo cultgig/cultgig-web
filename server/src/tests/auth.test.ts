@@ -19,10 +19,10 @@ describe("Clerk authentication and account actions", () => {
   afterAll(stopTestDatabase);
 
   it("returns 401 for a protected action without a verified session", async () => {
-    const response = await request(app).post("/api/rpc").send({ action: "me", payload: {} });
+    const response = await request(app).post("/api/rpc").send({ action: "me", input: {} });
 
     expect(response.status).toBe(401);
-    expect(response.body).toMatchObject({ ok: false, code: "unauthenticated" });
+    expect(response.body).toMatchObject({ ok: false, error: { code: "unauthenticated" } });
   });
 
   it("bootstraps a user from the Clerk profile with no roles", async () => {
@@ -31,7 +31,7 @@ describe("Clerk authentication and account actions", () => {
       name: "Bootstrap User",
       imageUrl: "https://images.example.test/avatar.png",
     });
-    const response = await request(app).post("/api/rpc").set(headers).send({ action: "me", payload: {} });
+    const response = await request(app).post("/api/rpc").set(headers).send({ action: "me", input: {} });
     const stored = await UserModel.findOne({ clerkUserId: "clerk-bootstrap" }).lean().exec();
 
     expect(response.status).toBe(200);
@@ -46,8 +46,8 @@ describe("Clerk authentication and account actions", () => {
 
   it("adds an artist role idempotently", async () => {
     const headers = fakeAuth.authenticate("clerk-artist");
-    const first = await request(app).post("/api/rpc").set(headers).send({ action: "addRole", payload: { role: "artist" } });
-    const second = await request(app).post("/api/rpc").set(headers).send({ action: "addRole", payload: { role: "artist" } });
+    const first = await request(app).post("/api/rpc").set(headers).send({ action: "addRole", input: { role: "artist" } });
+    const second = await request(app).post("/api/rpc").set(headers).send({ action: "addRole", input: { role: "artist" } });
     const stored = await UserModel.findOne({ clerkUserId: "clerk-artist" }).lean().exec();
 
     expect(first.status).toBe(200);
@@ -56,32 +56,45 @@ describe("Clerk authentication and account actions", () => {
     expect(stored?.roles).toEqual(["artist"]);
   });
 
-  it("rejects admin as a self-service role", async () => {
-    const headers = fakeAuth.authenticate("clerk-no-admin");
-    const response = await request(app).post("/api/rpc").set(headers).send({ action: "addRole", payload: { role: "admin" } });
+  it("allows switching only to an enabled role", async () => {
+    const user = await seedUser({ clerkUserId: "clerk-role-switch", roles: ["artist", "client"] });
+    const headers = fakeAuth.authenticate("clerk-role-switch");
+    const response = await request(app).post("/api/rpc").set(headers).send({
+      action: "setActiveRole",
+      input: { role: "artist" },
+    });
+    const stored = await UserModel.findById(user._id).lean().exec();
 
-    expect(response.status).toBe(400);
-    expect(response.body.code).toBe("invalid_input");
+    expect(response.status).toBe(200);
+    expect(stored?.activeRole).toBe("artist");
   });
 
-  it("ignores client-supplied roles when adding a role", async () => {
+  it("rejects admin as a self-service role", async () => {
+    const headers = fakeAuth.authenticate("clerk-no-admin");
+    const response = await request(app).post("/api/rpc").set(headers).send({ action: "addRole", input: { role: "admin" } });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("invalid_input");
+  });
+
+  it("rejects client-supplied authority fields", async () => {
     const headers = fakeAuth.authenticate("clerk-payload-roles");
     const response = await request(app).post("/api/rpc").set(headers).send({
       action: "addRole",
-      payload: { role: "artist", roles: ["client", "admin"] },
+      input: { role: "artist", roles: ["client", "admin"] },
     });
     const stored = await UserModel.findOne({ clerkUserId: "clerk-payload-roles" }).lean().exec();
 
-    expect(response.status).toBe(200);
-    expect(response.body.data.roles).toEqual(["artist"]);
-    expect(stored?.roles).toEqual(["artist"]);
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("invalid_input");
+    expect(stored).toBeNull();
   });
 
   it("stores the accepted terms versions and timestamps", async () => {
     const headers = fakeAuth.authenticate("clerk-terms");
     const response = await request(app).post("/api/rpc").set(headers).send({
       action: "acceptTerms",
-      payload: { termsVersion: "2026-12", privacyVersion: "2026-12" },
+      input: { termsVersion: "2026-12", privacyVersion: "2026-12" },
     });
 
     expect(response.status).toBe(200);
@@ -113,10 +126,10 @@ describe("Clerk authentication and account actions", () => {
       status: "confirmed",
     });
 
-    const response = await request(app).post("/api/rpc").set(headers).send({ action: "deleteAccount", payload: {} });
+    const response = await request(app).post("/api/rpc").set(headers).send({ action: "deleteAccount", input: {} });
 
     expect(response.status).toBe(409);
-    expect(response.body.code).toBe("conflict");
+    expect(response.body.error.code).toBe("conflict");
     expect(fakeAuth.deletedClerkUsers).not.toContain("clerk-active-booking");
   });
 
@@ -140,7 +153,7 @@ describe("Clerk authentication and account actions", () => {
       status: "linked",
     });
 
-    const response = await request(app).post("/api/rpc").set(headers).send({ action: "deleteAccount", payload: {} });
+    const response = await request(app).post("/api/rpc").set(headers).send({ action: "deleteAccount", input: {} });
     const [updatedProfile, updatedAsset, updatedUser] = await Promise.all([
       ArtistProfileModel.findById(profile._id).lean().exec(),
       MediaAssetModel.findById(asset._id).lean().exec(),

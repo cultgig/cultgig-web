@@ -17,6 +17,7 @@ async function loadUser(userId: string) {
     name: user.name,
     avatarUrl: user.avatarUrl,
     roles: user.roles,
+    activeRole: user.activeRole ?? null,
     status: user.status,
     isAdmin: false,
     onboarding: user.onboarding,
@@ -31,17 +32,38 @@ export async function me(user: AuthenticatedUser) {
 
 export async function addRole(user: AuthenticatedUser, role: MarketplaceRole) {
   const onboardingPath = `onboarding.${role}`;
+  const existing = await UserModel.findById(new Types.ObjectId(user.id)).exec();
+  if (!existing || existing.status !== "active") {
+    throw new DomainError("not_found", "Your account could not be found.");
+  }
   const updated = await UserModel.findOneAndUpdate(
     { _id: new Types.ObjectId(user.id), status: "active", roles: { $ne: role } },
     {
       $addToSet: { roles: role },
-      $set: { [`${onboardingPath}.step`]: 0, [`${onboardingPath}.completedAt`]: null },
+      $set: {
+        [`${onboardingPath}.step`]: 0,
+        [`${onboardingPath}.completedAt`]: null,
+        ...(existing.activeRole ? {} : { activeRole: role }),
+      },
     },
     { returnDocument: "after", runValidators: true },
   ).exec();
 
   if (updated) return me({ ...user, roles: updated.roles });
   return me(user);
+}
+
+export async function setActiveRole(user: AuthenticatedUser, role: MarketplaceRole) {
+  if (!user.roles.includes(role)) {
+    throw new DomainError("forbidden", "You can only activate a role already on your account.");
+  }
+  const updated = await UserModel.findOneAndUpdate(
+    { _id: new Types.ObjectId(user.id), status: "active", roles: role },
+    { $set: { activeRole: role } },
+    { returnDocument: "after", runValidators: true },
+  ).exec();
+  if (!updated) throw new DomainError("not_found", "Your account could not be found.");
+  return me({ ...user, roles: updated.roles });
 }
 
 export async function acceptTerms(

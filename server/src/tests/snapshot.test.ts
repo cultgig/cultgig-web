@@ -10,7 +10,7 @@ import {
   NotificationModel,
   ReviewModel,
 } from "../models/Marketplace";
-import { buildSnapshot } from "../modules/snapshot";
+import { buildSnapshot, getSnapshot } from "../modules/snapshot";
 import { clearCollections, seedUser, startTestDatabase, stopTestDatabase } from "./helpers";
 
 const createdAt = new Date("2026-12-03T08:00:00.000Z");
@@ -203,5 +203,51 @@ describe("marketplace snapshot visibility", () => {
     const serialized = JSON.stringify(snapshot);
     expect(serialized).not.toContain("artist-a@example.test");
     expect(serialized).not.toContain("artist-b@example.test");
+  });
+
+  it("bounds snapshot pages, scopes them by role, and supports sinceVersion", async () => {
+    const client = await seedUser({
+      clerkUserId: "snapshot-client",
+      email: "snapshot-client@example.test",
+      roles: ["client"],
+    });
+    await GigModel.create(Array.from({ length: 55 }, (_, index) => ({
+      clientId: client._id,
+      title: `Client gig ${index}`,
+      category,
+      description: "A public event",
+      city: "Mumbai",
+      venueType: "indoor",
+      eventDate: new Date("2027-01-01T00:00:00.000Z"),
+      startTime: "09:00",
+      durationHours: 2,
+      budgetMinPaise: 10_000,
+      budgetMaxPaise: 20_000,
+      status: "open",
+      expiresAt,
+    })));
+
+    const firstPage = await getSnapshot("snapshot-client", { role: "client" });
+    expect(firstPage).toMatchObject({ myArtistProfile: null });
+    expect((firstPage.gigs as unknown[]).length).toBe(50);
+
+    const nextCursor = (firstPage.nextCursor as {
+      gigs: { createdAt: string; id: string } | null;
+    }).gigs;
+    expect(nextCursor).not.toBeNull();
+    const secondPage = await getSnapshot("snapshot-client", {
+      role: "client",
+      cursor: { gigs: nextCursor ?? undefined },
+    });
+    expect((secondPage.gigs as unknown[]).length).toBe(5);
+
+    const unchanged = await getSnapshot("snapshot-client", {
+      role: "client",
+      sinceVersion: String(firstPage.snapshotVersion),
+    });
+    expect(unchanged).toEqual({
+      unchanged: true,
+      snapshotVersion: firstPage.snapshotVersion,
+    });
   });
 });

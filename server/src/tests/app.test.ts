@@ -18,27 +18,24 @@ describe("API app", () => {
   it("returns a typed error for an unknown RPC action", async () => {
     const response = await request(app)
       .post("/api/rpc")
-      .send({ action: "not-registered", payload: {} });
+      .send({ action: "not-registered", input: {} });
 
     expect(response.status).toBe(400);
     expect(response.body).toMatchObject({
       ok: false,
-      code: "invalid_input",
-      message: "Unknown action.",
+      error: { code: "invalid_input", message: "Unknown action." },
     });
-    expect(response.body.requestId).toBeTruthy();
   });
 
-  it("rejects payload fields not accepted by the snapshot action", async () => {
+  it("rejects input fields not accepted by the snapshot action", async () => {
     const response = await request(app)
       .post("/api/rpc")
-      .send({ action: "snapshot", payload: { userId: "another-user" } });
+      .send({ action: "snapshot", input: { userId: "another-user" } });
 
     expect(response.status).toBe(400);
     expect(response.body).toMatchObject({
       ok: false,
-      code: "invalid_input",
-      message: "The action payload is invalid.",
+      error: { code: "invalid_input", message: "The action input is invalid." },
     });
   });
 });

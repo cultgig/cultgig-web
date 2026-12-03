@@ -7,6 +7,7 @@ const userSchema = new Schema(
     name: { type: String, required: true, trim: true, maxlength: 120 },
     avatarUrl: { type: String, default: "", maxlength: 2_048 },
     roles: { type: [{ type: String, enum: ["artist", "client"] }], default: [] },
+    activeRole: { type: String, enum: ["artist", "client"], default: null },
     onboarding: {
       type: new Schema({
         artist: {
