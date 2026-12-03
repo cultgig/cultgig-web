@@ -562,4 +562,11 @@ export const tables: readonly TableSchema[] = [
   ], [
     uniqueIndex("key_unique", "key"),
   ]),
+  table("idempotencyKeys", [
+    str("key", 64),
+    enm("status", ["pending", "completed"]),
+    str("resultJson", 16_384, false),
+  ], [
+    uniqueIndex("key_unique", "key"),
+  ], "Server-only idempotency results for money-related actions."),
 ];

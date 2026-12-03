@@ -45,6 +45,29 @@
             }
         }
     },
+    "functions": [
+        {
+            "$id": "cultgig-api",
+            "execute": [
+                "any"
+            ],
+            "name": "Cultgig API",
+            "enabled": true,
+            "logging": true,
+            "runtime": "node-20.0",
+            "events": [],
+            "schedule": "",
+            "timeout": 30,
+            "entrypoint": "dist/index.js",
+            "commands": "npm install && npm run build",
+            "path": "functions/cultgig-api",
+            "scopes": [
+                "databases.read",
+                "tables.read",
+                "tables.write"
+            ]
+        }
+    ],
     "tablesDB": [
         {
             "$id": "cultgigdb-waitlist",

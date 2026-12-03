@@ -115,6 +115,16 @@ them inside the Functions.
 Give Functions an API key with only the scopes they need. Store keys in **Function variables**, never
 in `VITE_*`. Add rate limits on support tickets, messages, inquiries and reports.
 
+The initial `cultgig-api` Function is a Node 20 TypeScript scaffold: only `ping` is implemented;
+public marketplace actions return `not_configured` until their business rules are added. It trusts
+the caller ID only from Appwrite's `x-appwrite-user-id` header. The Function also uses the
+`rateLimits`, `auditEvents` and `idempotencyKeys` tables; provision them with
+`npm run appwrite:setup`.
+
+The CLI configuration is in `appwrite.config.json`. `npm run fn:deploy` synchronizes the shared
+domain/types, then runs `appwrite push functions`; deployment compiles TypeScript to JavaScript.
+`npm run verify` checks that the committed shared copies match `src/domain/` and `src/types/`.
+
 ## 6. Connect the app
 
 1. Implement the `MarketplaceApi` methods in `src/services/backend/appwriteBackend.ts` by calling your
