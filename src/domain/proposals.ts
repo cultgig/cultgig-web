@@ -1,6 +1,6 @@
 import type { ConversationThread, MarketplaceRole, ProposalVersion } from "../types/marketplace";
 import { DomainError } from "./errors";
-import { isValidPaise } from "./money";
+import { isValidPaise, MAX_AGREED_PAISE } from "./money";
 
 /**
  * Versioned proposal rules.
@@ -69,7 +69,7 @@ export function validateProposalDraft(draft: ProposalDraft, today: string): void
   if (!isValidPaise(draft.amountPaise)) {
     throw new DomainError("invalid_input", "Enter an amount greater than zero.");
   }
-  if (draft.amountPaise > 10_000_000_00) {
+  if (draft.amountPaise > MAX_AGREED_PAISE) {
     throw new DomainError("invalid_input", "That amount is above the ₹1 crore limit for a single booking.");
   }
   if (!draft.eventDate) throw new DomainError("invalid_input", "Add the event date.");

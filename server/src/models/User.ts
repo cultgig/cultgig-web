@@ -2,20 +2,52 @@ import { model, models, Schema } from "mongoose";
 
 const userSchema = new Schema(
   {
-    clerkUserId: { type: String, required: true, unique: true, index: true },
-    email: { type: String, default: "" },
-    displayName: { type: String, default: "" },
-    phone: { type: String, default: "" },
-    city: { type: String, default: "" },
-    avatarUrl: { type: String, default: "" },
-    emailVerified: { type: Boolean, default: false },
-    roles: { type: [String], default: ["client"] },
-    activeRole: { type: String, enum: ["artist", "client"], default: "client" },
-    onboardingArtist: { type: String, enum: ["not_started", "draft", "complete"], default: "not_started" },
-    onboardingClient: { type: String, enum: ["not_started", "draft", "complete"], default: "not_started" },
-    status: { type: String, enum: ["active", "deactivated", "suspended"], default: "active" },
+    clerkUserId: { type: String, required: true, trim: true },
+    email: { type: String, required: true, trim: true, lowercase: true, maxlength: 320 },
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    avatarUrl: { type: String, default: "", maxlength: 2_048 },
+    roles: { type: [{ type: String, enum: ["artist", "client"] }], default: [] },
+    onboarding: {
+      type: new Schema({
+        artist: {
+          type: new Schema({
+            step: { type: Number, min: 0, max: 30, default: 0, validate: Number.isInteger },
+            completedAt: { type: Date, default: null },
+          }, { _id: false, strict: true }),
+          default: () => ({}),
+        },
+        client: {
+          type: new Schema({
+            step: { type: Number, min: 0, max: 30, default: 0, validate: Number.isInteger },
+            completedAt: { type: Date, default: null },
+          }, { _id: false, strict: true }),
+          default: () => ({}),
+        },
+      }, { _id: false, strict: true }),
+      default: () => ({}),
+    },
+    consents: {
+      type: new Schema({
+        termsAt: { type: Date, default: null },
+        privacyAt: { type: Date, default: null },
+        termsVersion: { type: String, default: "", maxlength: 40 },
+        privacyVersion: { type: String, default: "", maxlength: 40 },
+      }, { _id: false, strict: true }),
+      default: () => ({}),
+    },
+    strikes: { type: Number, min: 0, default: 0, validate: Number.isInteger },
+    status: { type: String, enum: ["active", "suspended", "deleted"], default: "active" },
+    notificationPrefs: {
+      type: new Schema({
+        emailCritical: { type: Boolean, default: true },
+        inApp: { type: Boolean, default: true },
+      }, { _id: false, strict: true }),
+      default: () => ({}),
+    },
   },
   { timestamps: true, strict: true },
 );
+
+userSchema.index({ clerkUserId: 1 }, { unique: true });
 
 export const UserModel = models.User ?? model("User", userSchema, "users");

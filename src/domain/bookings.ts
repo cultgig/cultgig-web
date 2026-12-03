@@ -29,7 +29,7 @@ export const BOOKING_TRANSITIONS: Record<BookingLifecycleStatus, TransitionRule[
   offer_accepted: [{ to: "awaiting_payment", by: ["system"], label: "Move to payment" }],
   awaiting_payment: [
     { to: "confirmed", by: ["system", "demo"], label: "Confirm booking" },
-    { to: "cancelled", by: ["client", "artist"], label: "Cancel booking", requiresReason: true },
+    { to: "cancelled", by: ["client", "artist", "system"], label: "Cancel booking", requiresReason: true },
   ],
   confirmed: [
     { to: "in_progress", by: ["artist"], label: "Start work" },
@@ -40,7 +40,7 @@ export const BOOKING_TRANSITIONS: Record<BookingLifecycleStatus, TransitionRule[
     { to: "disputed", by: ["client", "artist"], label: "Raise a dispute", requiresReason: true },
   ],
   completion_pending: [
-    { to: "completed", by: ["client"], label: "Confirm completion" },
+    { to: "completed", by: ["client", "system"], label: "Confirm completion" },
     { to: "disputed", by: ["client", "artist"], label: "Raise a dispute", requiresReason: true },
   ],
   completed: [],

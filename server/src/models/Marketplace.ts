@@ -1,25 +1,449 @@
-import { model, models, Schema, type Model } from "mongoose";
+import { model, models, Schema } from "mongoose";
+import { agreedPaiseField, allowedSocialUrl, derivedPaiseField, isSmallJsonObject, safeWebsiteUrl } from "./fields";
 
-const marketplaceSchema = new Schema({}, { timestamps: true, strict: false });
+const objectId = Schema.Types.ObjectId;
+const timestamped = { timestamps: true, strict: true } as const;
+const noIdStrict = { _id: false, strict: true } as const;
 
-function collectionModel(name: string, collection: string): Model<Record<string, unknown>> {
-  return models[name] as Model<Record<string, unknown>> | undefined ??
-    model<Record<string, unknown>>(name, marketplaceSchema, collection);
-}
+const imageSchema = new Schema({
+  publicId: { type: String, default: "", maxlength: 256 },
+  url: { type: String, default: "", maxlength: 2_048 },
+}, noIdStrict);
 
-export const ArtistProfileModel = collectionModel("ArtistProfile", "artistProfiles");
-export const ClientProfileModel = collectionModel("ClientProfile", "clientProfiles");
-export const ServicePackageModel = collectionModel("ServicePackage", "servicePackages");
-export const PortfolioItemModel = collectionModel("PortfolioItem", "portfolioItems");
-export const AvailabilityBlockModel = collectionModel("AvailabilityBlock", "availabilityBlocks");
-export const GigModel = collectionModel("Gig", "gigs");
-export const ApplicationModel = collectionModel("Application", "applications");
-export const ConversationModel = collectionModel("Conversation", "conversations");
-export const MessageModel = collectionModel("Message", "messages");
-export const ProposalModel = collectionModel("Proposal", "proposals");
-export const BookingModel = collectionModel("Booking", "bookings");
-export const NotificationModel = collectionModel("Notification", "notifications");
-export const SavedArtistModel = collectionModel("SavedArtist", "savedArtists");
-export const ReviewModel = collectionModel("Review", "reviews");
-export const SupportTicketModel = collectionModel("SupportTicket", "supportTickets");
-export const UserSettingsModel = collectionModel("UserSettings", "userSettings");
+const socialsSchema = new Schema({
+  instagram: {
+    type: String,
+    default: "",
+    maxlength: 200,
+    validate: {
+      validator: (value: string) => allowedSocialUrl(value, ["instagram.com", "www.instagram.com"]),
+      message: "Instagram URLs must use an allowed secure host.",
+    },
+  },
+  youtube: {
+    type: String,
+    default: "",
+    maxlength: 200,
+    validate: {
+      validator: (value: string) => allowedSocialUrl(value, ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"]),
+      message: "YouTube URLs must use an allowed secure host.",
+    },
+  },
+  website: {
+    type: String,
+    default: "",
+    maxlength: 200,
+    validate: {
+      validator: safeWebsiteUrl,
+      message: "Website URLs must be secure public web addresses without credentials or IP hosts.",
+    },
+  },
+}, noIdStrict);
+
+const responseStatsSchema = new Schema({
+  medianReplyMinutes: { type: Number, min: 0, default: null, validate: Number.isInteger },
+}, noIdStrict);
+
+const artistProfileSchema = new Schema({
+  userId: { type: objectId, ref: "User", required: true },
+  slug: {
+    type: String,
+    required: true,
+    trim: true,
+    lowercase: true,
+    minlength: 3,
+    maxlength: 40,
+    match: /^[a-z0-9-]+$/,
+    validate: {
+      validator: (value: string) => !new Set([
+        "admin", "api", "artist", "artists", "auth", "about", "bookings", "categories",
+        "checkout", "client", "dashboard", "explore", "gigs", "help", "legal", "login",
+        "messages", "notifications", "onboarding", "privacy", "root", "search", "settings",
+        "signup", "support", "system", "terms", "www",
+      ]).has(value),
+      message: "This profile slug is reserved.",
+    },
+  },
+  displayName: { type: String, required: true, trim: true, maxlength: 120 },
+  tagline: { type: String, default: "", maxlength: 90 },
+  bio: { type: String, default: "", maxlength: 1_500 },
+  primaryCategory: { type: String, required: true, trim: true, maxlength: 80 },
+  secondaryCategories: {
+    type: [{ type: String, trim: true, maxlength: 80 }],
+    default: [],
+    validate: { validator: (values: string[]) => values.length <= 3, message: "Choose no more than three secondary categories." },
+  },
+  city: { type: String, required: true, trim: true, maxlength: 80 },
+  state: { type: String, default: "", trim: true, maxlength: 80 },
+  serviceCities: { type: [{ type: String, trim: true, maxlength: 80 }], default: [] },
+  travel: { type: String, enum: ["local", "regional", "nationwide", "remote", "flexible"], default: "local" },
+  languages: { type: [{ type: String, trim: true, maxlength: 60 }], default: [] },
+  experienceYears: { type: Number, min: 0, max: 80, default: 0, validate: Number.isInteger },
+  socials: { type: socialsSchema, default: () => ({}) },
+  avatar: { type: imageSchema, default: () => ({}) },
+  cover: { type: imageSchema, default: () => ({}) },
+  quickAnswers: {
+    type: Schema.Types.Mixed,
+    default: () => ({}),
+    validate: {
+      validator: (value: unknown) => isSmallJsonObject(value),
+      message: "Quick answers must be a small JSON object.",
+    },
+  },
+  tattooHygieneConfirmedAt: { type: Date, default: null },
+  status: { type: String, enum: ["draft", "published", "paused", "suspended"], default: "draft" },
+  publishedAt: { type: Date, default: null },
+  ratingAvg: { type: Number, min: 0, max: 5, default: 0 },
+  ratingCount: { type: Number, min: 0, default: 0, validate: Number.isInteger },
+  completedBookings: { type: Number, min: 0, default: 0, validate: Number.isInteger },
+  responseStats: { type: responseStatsSchema, default: () => ({}) },
+}, timestamped);
+artistProfileSchema.index({ userId: 1 }, { unique: true });
+artistProfileSchema.index({ slug: 1 }, { unique: true });
+export const ArtistProfileModel = models.ArtistProfile ?? model("ArtistProfile", artistProfileSchema, "artistProfiles");
+
+const portfolioItemSchema = new Schema({
+  artistId: { type: objectId, ref: "ArtistProfile", required: true },
+  kind: { type: String, enum: ["image", "video", "audio", "link"], required: true },
+  publicId: { type: String, default: "", maxlength: 256 },
+  url: { type: String, required: true, maxlength: 2_048 },
+  posterUrl: { type: String, default: "", maxlength: 2_048 },
+  durationSec: { type: Number, min: 0, default: null, validate: Number.isInteger },
+  bytes: { type: Number, min: 0, max: 1_000_000_000, default: 0, validate: Number.isInteger },
+  title: { type: String, required: true, trim: true, maxlength: 80 },
+  caption: { type: String, default: "", maxlength: 240 },
+  order: { type: Number, min: 0, default: 0, validate: Number.isInteger },
+  isCover: { type: Boolean, default: false },
+  status: { type: String, enum: ["active", "removed"], default: "active" },
+}, timestamped);
+portfolioItemSchema.index({ artistId: 1, order: 1 });
+export const PortfolioItemModel = models.PortfolioItem ?? model("PortfolioItem", portfolioItemSchema, "portfolioItems");
+
+const addOnSchema = new Schema({
+  title: { type: String, required: true, trim: true, maxlength: 100 },
+  pricePaise: agreedPaiseField,
+}, noIdStrict);
+
+const serviceSchema = new Schema({
+  artistId: { type: objectId, ref: "ArtistProfile", required: true },
+  title: { type: String, required: true, trim: true, maxlength: 120 },
+  category: { type: String, required: true, trim: true, maxlength: 80 },
+  description: { type: String, default: "", maxlength: 2_000 },
+  basePricePaise: agreedPaiseField,
+  unit: { type: String, enum: ["per_event", "per_hour", "per_day", "per_piece"], required: true },
+  minHours: { type: Number, min: 0, default: null },
+  durationMinutes: { type: Number, min: 0, default: null, validate: Number.isInteger },
+  inclusions: { type: [{ type: String, trim: true, maxlength: 200 }], default: [] },
+  addOns: { type: [addOnSchema], default: [] },
+  travelFeePaise: { ...agreedPaiseField, default: 0 },
+  isActive: { type: Boolean, default: true },
+}, timestamped);
+serviceSchema.index({ artistId: 1, isActive: 1 });
+export const ServiceModel = models.Service ?? model("Service", serviceSchema, "services");
+
+const weeklyRuleSchema = new Schema({
+  day: { type: Number, required: true, min: 0, max: 6, validate: Number.isInteger },
+  available: { type: Boolean, required: true },
+}, noIdStrict);
+
+const availabilityRuleSchema = new Schema({
+  artistId: { type: objectId, ref: "ArtistProfile", required: true },
+  weekly: { type: [weeklyRuleSchema], default: [] },
+  leadTimeDays: { type: Number, min: 0, default: 0, validate: Number.isInteger },
+  maxBookingsPerDay: { type: Number, min: 1, default: 1, validate: Number.isInteger },
+}, timestamped);
+availabilityRuleSchema.index({ artistId: 1 }, { unique: true });
+export const AvailabilityRuleModel = models.AvailabilityRule ?? model("AvailabilityRule", availabilityRuleSchema, "availabilityRules");
+
+const blockedDateSchema = new Schema({
+  artistId: { type: objectId, ref: "ArtistProfile", required: true },
+  date: { type: Date, required: true, validate: (value: Date) => value.getUTCHours() === 0 && value.getUTCMinutes() === 0 && value.getUTCSeconds() === 0 && value.getUTCMilliseconds() === 0 },
+  reason: { type: String, enum: ["manual", "booking", "hold"], required: true },
+  bookingId: { type: objectId, ref: "Booking", default: undefined },
+}, timestamped);
+blockedDateSchema.index({ artistId: 1, date: 1, reason: 1, bookingId: 1 }, { unique: true });
+export const BlockedDateModel = models.BlockedDate ?? model("BlockedDate", blockedDateSchema, "blockedDates");
+
+const gigSchema = new Schema({
+  clientId: { type: objectId, ref: "User", required: true },
+  title: { type: String, required: true, trim: true, maxlength: 160 },
+  category: { type: String, required: true, trim: true, maxlength: 80 },
+  secondaryCategories: { type: [{ type: String, trim: true, maxlength: 80 }], default: [] },
+  description: { type: String, required: true, maxlength: 4_000 },
+  city: { type: String, required: true, trim: true, maxlength: 80 },
+  venueType: { type: String, required: true, maxlength: 80 },
+  eventDate: { type: Date, required: true },
+  startTime: { type: String, required: true, match: /^(?:[01]\d|2[0-3]):[0-5]\d$/ },
+  durationHours: { type: Number, required: true, min: 0.25, max: 24 },
+  budgetMinPaise: agreedPaiseField,
+  budgetMaxPaise: agreedPaiseField,
+  status: { type: String, enum: ["draft", "open", "paused", "filled", "closed"], default: "draft" },
+  expiresAt: { type: Date, required: true },
+}, timestamped);
+gigSchema.index({ status: 1, category: 1, city: 1, eventDate: 1 });
+export const GigModel = models.Gig ?? model("Gig", gigSchema, "gigs");
+
+const applicationSchema = new Schema({
+  gigId: { type: objectId, ref: "Gig", required: true },
+  artistId: { type: objectId, ref: "ArtistProfile", required: true },
+  coverNote: { type: String, default: "", maxlength: 800 },
+  quotePaise: agreedPaiseField,
+  serviceId: { type: objectId, ref: "Service", default: undefined },
+  status: { type: String, enum: ["submitted", "shortlisted", "in_negotiation", "accepted", "declined", "withdrawn"], default: "submitted" },
+}, timestamped);
+applicationSchema.index({ gigId: 1, artistId: 1 }, { unique: true });
+applicationSchema.index({ gigId: 1, status: 1 });
+applicationSchema.index({ artistId: 1, status: 1 });
+export const ApplicationModel = models.Application ?? model("Application", applicationSchema, "applications");
+
+const inquirySchema = new Schema({
+  artistId: { type: objectId, ref: "ArtistProfile", required: true },
+  clientId: { type: objectId, ref: "User", required: true },
+  serviceId: { type: objectId, ref: "Service", default: undefined },
+  eventDate: { type: Date, required: true },
+  city: { type: String, required: true, maxlength: 80 },
+  budgetPaise: { ...agreedPaiseField, required: false, default: undefined },
+  message: { type: String, required: true, maxlength: 2_000 },
+  status: { type: String, required: true, maxlength: 40 },
+}, timestamped);
+inquirySchema.index({ artistId: 1, clientId: 1, createdAt: -1 });
+export const InquiryModel = models.Inquiry ?? model("Inquiry", inquirySchema, "inquiries");
+
+const conversationContextSchema = new Schema({
+  type: { type: String, enum: ["gig", "inquiry", "booking"], required: true },
+  refId: { type: objectId, required: true },
+}, noIdStrict);
+
+const conversationSchema = new Schema({
+  participants: {
+    type: [{ type: objectId, ref: "User" }],
+    required: true,
+    validate: { validator: (users: unknown[]) => users.length === 2, message: "A conversation must have exactly two participants." },
+  },
+  participantsKey: { type: String, required: true, select: false },
+  context: { type: conversationContextSchema, required: true },
+  lastMessageAt: { type: Date, default: null },
+  lastMessagePreview: { type: String, default: "", maxlength: 240 },
+  unread: { type: Map, of: { type: Number, min: 0, validate: Number.isInteger }, default: () => new Map() },
+}, timestamped);
+conversationSchema.pre("validate", function setParticipantsKey() {
+  if (this.participants?.length === 2) {
+    this.participantsKey = this.participants.map((participant) => participant.toString()).sort().join(":");
+  }
+});
+conversationSchema.index({ participantsKey: 1 }, { unique: true });
+conversationSchema.index({ participants: 1, lastMessageAt: -1 });
+export const ConversationModel = models.Conversation ?? model("Conversation", conversationSchema, "conversations");
+
+const messageAttachmentSchema = new Schema({
+  publicId: { type: String, required: true, maxlength: 256 },
+  url: { type: String, required: true, maxlength: 2_048 },
+  kind: { type: String, enum: ["image", "video", "audio", "link"], required: true },
+}, noIdStrict);
+
+const messageSchema = new Schema({
+  conversationId: { type: objectId, ref: "Conversation", required: true },
+  senderId: { type: objectId, ref: "User", required: true },
+  body: { type: String, required: true, maxlength: 2_000 },
+  flags: {
+    type: new Schema({
+      masked: { type: Boolean, default: false },
+      reason: { type: [{ type: String, maxlength: 60 }], default: [] },
+    }, noIdStrict),
+    default: () => ({}),
+  },
+  attachments: { type: [messageAttachmentSchema], default: [] },
+}, timestamped);
+messageSchema.index({ conversationId: 1, createdAt: 1 });
+export const MessageModel = models.Message ?? model("Message", messageSchema, "messages");
+
+const messageOriginalSchema = new Schema({
+  messageId: { type: objectId, ref: "Message", required: true },
+  body: { type: String, required: true, maxlength: 2_000 },
+}, timestamped);
+messageOriginalSchema.index({ messageId: 1 }, { unique: true });
+export const MessageOriginalModel = models.MessageOriginal ?? model("MessageOriginal", messageOriginalSchema, "messageOriginals");
+
+const offerSchema = new Schema({
+  bookingId: { type: objectId, ref: "Booking", required: true },
+  version: { type: Number, required: true, min: 1, validate: Number.isInteger },
+  fromRole: { type: String, enum: ["artist", "client"], required: true },
+  amountPaise: agreedPaiseField,
+  message: { type: String, default: "", maxlength: 2_000 },
+  status: { type: String, enum: ["pending", "accepted", "declined", "superseded", "expired"], default: "pending" },
+  expiresAt: { type: Date, required: true },
+}, timestamped);
+offerSchema.index({ bookingId: 1, version: 1 }, { unique: true });
+offerSchema.index({ bookingId: 1 }, { unique: true, partialFilterExpression: { status: "pending" } });
+export const OfferModel = models.Offer ?? model("Offer", offerSchema, "offers");
+
+const feeSnapshotSchema = new Schema({
+  clientFeePaise: derivedPaiseField,
+  clientTotalPaise: derivedPaiseField,
+  artistCommissionPaise: derivedPaiseField,
+  artistPayoutPaise: derivedPaiseField,
+  cultgigRevenuePaise: derivedPaiseField,
+}, noIdStrict);
+
+const bookingSchema = new Schema({
+  artistId: { type: objectId, ref: "User", required: true },
+  clientId: { type: objectId, ref: "User", required: true },
+  gigId: { type: objectId, ref: "Gig", default: undefined },
+  applicationId: { type: objectId, ref: "Application", default: undefined },
+  inquiryId: { type: objectId, ref: "Inquiry", default: undefined },
+  serviceId: { type: objectId, ref: "Service", default: undefined },
+  status: { type: String, enum: ["inquiry", "proposal_received", "negotiating", "offer_accepted", "awaiting_payment", "confirmed", "in_progress", "completion_pending", "completed", "cancelled", "disputed"], required: true },
+  eventDate: { type: Date, required: true },
+  eventStartsAt: { type: Date, required: true },
+  city: { type: String, required: true, maxlength: 80 },
+  agreedPaise: agreedPaiseField,
+  feeSnapshot: { type: feeSnapshotSchema, required: true },
+  awaitingPaymentUntil: { type: Date, default: null },
+  completionDueAt: { type: Date, default: null },
+  cancelledBy: { type: String, enum: ["artist", "client", "system"], default: null },
+  cancelReason: { type: String, default: "", maxlength: 600 },
+  paymentStatus: { type: String, enum: ["provider_unavailable", "not_collected_demo", "pending", "paid", "failed", "refund_pending", "refunded"], default: "provider_unavailable" },
+  version: { type: Number, min: 1, default: 1, validate: Number.isInteger },
+}, timestamped);
+bookingSchema.index({ clientId: 1, status: 1, eventStartsAt: 1 });
+bookingSchema.index({ artistId: 1, status: 1, eventStartsAt: 1 });
+bookingSchema.index({ gigId: 1 });
+export const BookingModel = models.Booking ?? model("Booking", bookingSchema, "bookings");
+
+const paymentSchema = new Schema({
+  bookingId: { type: objectId, ref: "Booking", required: true },
+  razorpayOrderId: { type: String, required: true, trim: true, maxlength: 128 },
+  razorpayPaymentId: { type: String, default: "", maxlength: 128 },
+  amountPaise: derivedPaiseField,
+  status: { type: String, enum: ["created", "pending", "authorized", "captured", "failed", "refund_pending", "refunded"], required: true },
+  refundedPaise: { ...derivedPaiseField, default: 0 },
+  capturedAt: { type: Date, default: null },
+  lastEventId: { type: String, default: "", maxlength: 160 },
+}, timestamped);
+paymentSchema.index({ razorpayOrderId: 1 }, { unique: true });
+paymentSchema.index({ bookingId: 1 });
+export const PaymentModel = models.Payment ?? model("Payment", paymentSchema, "payments");
+
+const webhookEventSchema = new Schema({
+  provider: { type: String, required: true, trim: true, maxlength: 40 },
+  eventId: { type: String, required: true, trim: true, maxlength: 200 },
+  type: { type: String, required: true, maxlength: 160 },
+  receivedAt: { type: Date, required: true, default: Date.now },
+  processedAt: { type: Date, default: null },
+  payloadHash: { type: String, required: true, maxlength: 128 },
+}, timestamped);
+webhookEventSchema.index({ provider: 1, eventId: 1 }, { unique: true });
+webhookEventSchema.index({ receivedAt: 1 }, { expireAfterSeconds: 90 * 24 * 60 * 60 });
+export const WebhookEventModel = models.WebhookEvent ?? model("WebhookEvent", webhookEventSchema, "webhookEvents");
+
+const payoutSchema = new Schema({
+  bookingId: { type: objectId, ref: "Booking", required: true },
+  artistId: { type: objectId, ref: "User", required: true },
+  amountPaise: derivedPaiseField,
+  mode: { type: String, enum: ["route", "manual"], required: true },
+  status: { type: String, enum: ["held", "releasable", "released", "pending_manual", "paid", "failed", "reversed"], default: "held" },
+  razorpayTransferId: { type: String, default: "", maxlength: 128 },
+  utr: { type: String, default: "", maxlength: 128 },
+  paidAt: { type: Date, default: null },
+  releaseAfter: { type: Date, required: true },
+}, timestamped);
+payoutSchema.index({ bookingId: 1 }, { unique: true });
+payoutSchema.index({ status: 1, releaseAfter: 1 });
+export const PayoutModel = models.Payout ?? model("Payout", payoutSchema, "payouts");
+
+const refundSchema = new Schema({
+  bookingId: { type: objectId, ref: "Booking", required: true },
+  paymentId: { type: objectId, ref: "Payment", required: true },
+  amountPaise: derivedPaiseField,
+  reason: { type: String, required: true, maxlength: 600 },
+  status: { type: String, enum: ["pending", "processed", "failed"], default: "pending" },
+  razorpayRefundId: { type: String, default: "", maxlength: 128 },
+}, timestamped);
+refundSchema.index({ bookingId: 1, createdAt: -1 });
+export const RefundModel = models.Refund ?? model("Refund", refundSchema, "refunds");
+
+const reviewSchema = new Schema({
+  bookingId: { type: objectId, ref: "Booking", required: true },
+  artistId: { type: objectId, ref: "User", required: true },
+  clientId: { type: objectId, ref: "User", required: true },
+  rating: { type: Number, required: true, min: 1, max: 5, validate: Number.isInteger },
+  text: { type: String, default: "", maxlength: 1_000 },
+  artistReply: { type: String, default: "", maxlength: 600 },
+  status: { type: String, enum: ["visible", "hidden", "reported"], default: "visible" },
+}, timestamped);
+reviewSchema.index({ bookingId: 1 }, { unique: true });
+reviewSchema.index({ artistId: 1, status: 1, createdAt: -1 });
+export const ReviewModel = models.Review ?? model("Review", reviewSchema, "reviews");
+
+const notificationSchema = new Schema({
+  userId: { type: objectId, ref: "User", required: true },
+  type: { type: String, required: true, maxlength: 60 },
+  title: { type: String, required: true, maxlength: 160 },
+  body: { type: String, required: true, maxlength: 1_000 },
+  link: { type: String, default: "", maxlength: 2_048 },
+  readAt: { type: Date, default: null },
+  dedupeKey: { type: String, default: undefined, maxlength: 200 },
+}, timestamped);
+notificationSchema.index({ userId: 1, createdAt: -1 });
+notificationSchema.index(
+  { userId: 1, dedupeKey: 1 },
+  { unique: true, partialFilterExpression: { dedupeKey: { $type: "string" } } },
+);
+notificationSchema.index({ createdAt: 1 }, { expireAfterSeconds: 180 * 24 * 60 * 60 });
+export const NotificationModel = models.Notification ?? model("Notification", notificationSchema, "notifications");
+
+const reportSchema = new Schema({
+  reporterId: { type: objectId, ref: "User", required: true },
+  targetType: { type: String, required: true, maxlength: 60 },
+  targetId: { type: objectId, required: true },
+  reason: { type: String, required: true, maxlength: 160 },
+  details: { type: String, default: "", maxlength: 2_000 },
+  status: { type: String, required: true, maxlength: 40, default: "open" },
+  resolvedBy: { type: objectId, ref: "User", default: null },
+}, timestamped);
+reportSchema.index({ status: 1, createdAt: -1 });
+export const ReportModel = models.Report ?? model("Report", reportSchema, "reports");
+
+const mediaAssetSchema = new Schema({
+  ownerId: { type: objectId, ref: "User", required: true },
+  publicId: { type: String, required: true, trim: true, maxlength: 256 },
+  resourceType: { type: String, enum: ["image", "video", "raw"], required: true },
+  bytes: { type: Number, required: true, min: 0, max: 1_000_000_000, validate: Number.isInteger },
+  status: { type: String, enum: ["pending", "linked", "orphan", "deleted"], default: "pending" },
+}, timestamped);
+mediaAssetSchema.index({ publicId: 1 }, { unique: true });
+mediaAssetSchema.index({ ownerId: 1, status: 1 });
+export const MediaAssetModel = models.MediaAsset ?? model("MediaAsset", mediaAssetSchema, "mediaAssets");
+
+const auditLogSchema = new Schema({
+  actorId: { type: objectId, ref: "User", default: null },
+  action: { type: String, required: true, maxlength: 100 },
+  targetType: { type: String, required: true, maxlength: 80 },
+  targetId: { type: objectId, default: null },
+  meta: {
+    type: Schema.Types.Mixed,
+    default: () => ({}),
+    validate: {
+      validator: (value: unknown) => isSmallJsonObject(value, 2_000),
+      message: "Audit metadata must be a small JSON object.",
+    },
+  },
+}, timestamped);
+auditLogSchema.index({ actorId: 1, createdAt: -1 });
+auditLogSchema.index({ createdAt: 1 }, { expireAfterSeconds: 365 * 24 * 60 * 60 });
+export const AuditLogModel = models.AuditLog ?? model("AuditLog", auditLogSchema, "auditLogs");
+
+const emailLogSchema = new Schema({
+  day: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+  count: { type: Number, required: true, min: 0, default: 0, validate: Number.isInteger },
+}, timestamped);
+emailLogSchema.index({ day: 1 }, { unique: true });
+export const EmailLogModel = models.EmailLog ?? model("EmailLog", emailLogSchema, "emailLog");
+
+const jobLockSchema = new Schema({
+  name: { type: String, required: true, trim: true, maxlength: 120 },
+  lockedUntil: { type: Date, required: true },
+}, timestamped);
+jobLockSchema.index({ name: 1 }, { unique: true });
+jobLockSchema.index({ lockedUntil: 1 });
+export const JobLockModel = models.JobLock ?? model("JobLock", jobLockSchema, "jobLocks");
