@@ -38,7 +38,10 @@ async function main(): Promise<void> {
   const issues: string[] = [];
 
   try {
-    await databases.get({ databaseId: DATABASE_ID });
+    const database = await databases.get({ databaseId: DATABASE_ID });
+    if (database.name !== "cultgigdb") {
+      issues.push(`Expected database "${DATABASE_ID}" to be named "cultgigdb".`);
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(`Database "${DATABASE_ID}" is unavailable: ${message}`);
