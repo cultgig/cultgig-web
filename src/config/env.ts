@@ -20,6 +20,8 @@ function resolveMode(): AppMode {
   return import.meta.env.DEV ? "demo" : "production";
 }
 
+const paymentsEnabledValue = readEnv("VITE_PAYMENTS_ENABLED");
+
 export const appConfig = {
   mode: resolveMode(),
   siteUrl: readEnv("VITE_SITE_URL") || "https://www.cultgig.com",
@@ -38,10 +40,14 @@ export const appConfig = {
       messages: readEnv("VITE_APPWRITE_MESSAGES_COLLECTION_ID"),
       proposals: readEnv("VITE_APPWRITE_PROPOSALS_COLLECTION_ID"),
       bookings: readEnv("VITE_APPWRITE_BOOKINGS_COLLECTION_ID"),
+      notifications: readEnv("VITE_APPWRITE_NOTIFICATIONS_COLLECTION_ID"),
     },
+    functionId: readEnv("VITE_APPWRITE_API_FUNCTION_ID"),
+    cloudinaryCloudName: readEnv("VITE_CLOUDINARY_CLOUD_NAME"),
   },
   googleOAuthEnabled: readEnv("VITE_GOOGLE_OAUTH_ENABLED") === "true",
-  paymentsEnabled: readEnv("VITE_PAYMENTS_ENABLED") === "true",
+  paymentsEnabled: paymentsEnabledValue === "true",
+  paymentsEnabledConfigured: paymentsEnabledValue === "true" || paymentsEnabledValue === "false",
   razorpayKeyId: readEnv("VITE_RAZORPAY_KEY_ID"),
 } as const;
 
@@ -52,60 +58,103 @@ export interface ReadinessItem {
   label: string;
   status: "ready" | "missing" | "demo" | "blocked";
   detail: string;
+  required: boolean;
 }
 
 /** Developer checklist shown at /system/readiness. Never marks provider features active without config. */
 export function configurationReadiness(): ReadinessItem[] {
   const aw = appConfig.appwrite;
-  const appwriteCore = Boolean(aw.endpoint && aw.projectId);
-  const collectionIds = Object.values(aw.collections);
-  const collectionsReady = collectionIds.every(Boolean) && Boolean(aw.databaseId);
-  return [
-    {
-      id: "mode",
-      label: "Application mode",
-      status: isDemoMode ? "demo" : "ready",
-      detail: isDemoMode
-        ? "VITE_APP_MODE=demo — sample data and demo accounts stored in this browser. Not production."
-        : "VITE_APP_MODE=production — requires a configured Appwrite backend.",
-    },
+  const inDemo = isDemoMode;
+  const endpointProjectReady = Boolean(aw.endpoint && aw.projectId);
+  const requiredCollections = [
+    ["messages", aw.collections.messages, "VITE_APPWRITE_MESSAGES_COLLECTION_ID"],
+    ["proposals", aw.collections.proposals, "VITE_APPWRITE_PROPOSALS_COLLECTION_ID"],
+    ["bookings", aw.collections.bookings, "VITE_APPWRITE_BOOKINGS_COLLECTION_ID"],
+    ["notifications", aw.collections.notifications, "VITE_APPWRITE_NOTIFICATIONS_COLLECTION_ID"],
+    ["conversations", aw.collections.conversations, "VITE_APPWRITE_CONVERSATIONS_COLLECTION_ID"],
+  ] as const;
+  const items: ReadinessItem[] = [
     {
       id: "appwrite-core",
-      label: "Appwrite endpoint and project",
-      status: appwriteCore ? "ready" : isDemoMode ? "demo" : "missing",
-      detail: appwriteCore ? `Endpoint ${aw.endpoint}` : "Set VITE_APPWRITE_ENDPOINT and VITE_APPWRITE_PROJECT_ID.",
+      label: "Appwrite endpoint + project",
+      status: endpointProjectReady ? "ready" : inDemo ? "demo" : "missing",
+      detail: endpointProjectReady ? `Endpoint ${aw.endpoint}` : "Set VITE_APPWRITE_ENDPOINT and VITE_APPWRITE_PROJECT_ID.",
+      required: true,
     },
     {
-      id: "appwrite-collections",
-      label: "Appwrite database and marketplace collections",
-      status: collectionsReady ? "ready" : isDemoMode ? "demo" : "missing",
-      detail: collectionsReady
-        ? "All collection IDs present. Permissions and Functions must still be verified (docs/APPWRITE_SETUP.md)."
-        : "Set VITE_APPWRITE_DATABASE_ID and every VITE_APPWRITE_*_COLLECTION_ID.",
+      id: "appwrite-database",
+      label: "Appwrite database",
+      status: aw.databaseId ? "ready" : inDemo ? "demo" : "missing",
+      detail: aw.databaseId ? `Database ID ${aw.databaseId}` : "Set VITE_APPWRITE_DATABASE_ID.",
+      required: true,
+    },
+    ...requiredCollections.map(([name, id, variable]): ReadinessItem => ({
+      id: `appwrite-${name}`,
+      label: `Appwrite ${name} collection ID`,
+      status: id ? "ready" : inDemo ? "demo" : "missing",
+      detail: id ? `Collection ID ${id}` : `Set ${variable}.`,
+      required: true,
+    })),
+    {
+      id: "appwrite-function",
+      label: "Appwrite API Function",
+      status: aw.functionId ? "ready" : inDemo ? "demo" : "missing",
+      detail: aw.functionId ? `Function ID ${aw.functionId}` : "Set VITE_APPWRITE_API_FUNCTION_ID (expected: cultgig-api).",
+      required: true,
     },
     {
-      id: "storage",
-      label: "Portfolio storage bucket",
-      status: aw.storageBucketId ? "ready" : isDemoMode ? "demo" : "missing",
-      detail: aw.storageBucketId ? "Bucket configured." : "Set VITE_APPWRITE_STORAGE_BUCKET_ID. Demo mode keeps uploads in this browser only.",
-    },
-    {
-      id: "google",
-      label: "Google sign-in",
-      status: appConfig.googleOAuthEnabled && appwriteCore ? "ready" : "missing",
-      detail: "Enable the Google provider in the Appwrite console, then set VITE_GOOGLE_OAUTH_ENABLED=true.",
+      id: "cloudinary",
+      label: "Cloudinary cloud name",
+      status: aw.cloudinaryCloudName ? "ready" : inDemo ? "demo" : "missing",
+      detail: aw.cloudinaryCloudName ? "Cloudinary configured." : "Set VITE_CLOUDINARY_CLOUD_NAME.",
+      required: true,
     },
     {
       id: "smtp",
       label: "Transactional email (SMTP)",
-      status: "missing",
-      detail: "Configure SMTP in Appwrite (Settings → SMTP). Delivery must be tested before it is marked active.",
+      status: "blocked",
+      detail: "Manual check: configure SMTP in Appwrite (Settings → SMTP) and verify delivery.",
+      required: false,
     },
     {
-      id: "payments",
-      label: "Marketplace payments",
-      status: "blocked",
-      detail: "No provider approved. Requires Razorpay Route or Cashfree Easy Split approval plus server-side order, webhook and transfer Functions.",
+      id: "google",
+      label: "Google OAuth",
+      status: appConfig.googleOAuthEnabled ? "ready" : "blocked",
+      detail: appConfig.googleOAuthEnabled
+        ? "Google OAuth is enabled; verify the provider is configured in Appwrite."
+        : "Optional: enable the Appwrite Google provider and set VITE_GOOGLE_OAUTH_ENABLED=true.",
+      required: false,
+    },
+    {
+      id: "razorpay-key",
+      label: "Razorpay public key",
+      status: appConfig.razorpayKeyId ? "ready" : appConfig.paymentsEnabled ? "missing" : "blocked",
+      detail: appConfig.razorpayKeyId
+        ? "Public checkout key configured."
+        : appConfig.paymentsEnabled
+          ? "Payments are enabled; set VITE_RAZORPAY_KEY_ID."
+          : "Optional while payments are disabled; set VITE_RAZORPAY_KEY_ID before enabling payments.",
+      required: appConfig.paymentsEnabled,
+    },
+    {
+      id: "payments-enabled",
+      label: "PAYMENTS_ENABLED",
+      status: appConfig.paymentsEnabledConfigured
+        ? appConfig.paymentsEnabled ? "ready" : "blocked"
+        : inDemo ? "demo" : "missing",
+      detail: !appConfig.paymentsEnabledConfigured
+        ? "Set VITE_PAYMENTS_ENABLED explicitly to true or false."
+        : appConfig.paymentsEnabled
+          ? "Payments are enabled; server-side payment controls must still be verified."
+          : "Payments are disabled. Keep disabled until provider approval and server-side controls are ready.",
+      required: !inDemo && !appConfig.paymentsEnabledConfigured,
     },
   ];
+  return items;
+}
+
+export function getMissingRequiredConfiguration(): string[] {
+  return configurationReadiness()
+    .filter((item) => item.required && item.status !== "ready")
+    .map((item) => item.label);
 }

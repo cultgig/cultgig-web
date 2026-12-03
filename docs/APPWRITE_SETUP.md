@@ -39,14 +39,14 @@ with Appwrite.
 5. **Google sign-in:** see `docs/INTEGRATIONS.md` → Google OAuth. Then set
    `VITE_GOOGLE_OAUTH_ENABLED=true`.
 
-## 3. Database and collections
+## 3. Database and TablesDB tables
 
 Reuse the existing Appwrite database **`cultgigdb`** (ID: **`cultgigdb-waitlist`**). The
-`Waitlist` and `contacts` collections contain existing user data; do not create another database,
-or delete, rename, or modify those collections. The setup script only creates or completes the
-Cultgig collections declared in `scripts/appwrite/schema.ts`.
+`Waitlist` and `contacts` tables contain existing user data; do not create another database,
+or delete, rename, or modify those tables. The setup script only creates or completes the Cultgig
+tables declared in `scripts/appwrite/schema.ts`, using the supported TablesDB API.
 
-The collection schema is declared in `scripts/appwrite/schema.ts` and mirrors
+The table schema is declared in `scripts/appwrite/schema.ts` and mirrors
 `src/types/marketplace.ts`. Set these server-only variables in `.env.local` before provisioning:
 
 ```
@@ -56,22 +56,28 @@ APPWRITE_API_KEY=<server API key>
 APPWRITE_DATABASE_ID=cultgigdb-waitlist
 ```
 
-Never prefix the API key with `VITE_` or commit `.env.local`. Give this key only the
-`databases.read` and `databases.write` scopes. From the project root, run:
+Never prefix the API key with `VITE_` or commit `.env.local`. Give this key only these
+TablesDB scopes:
+
+- `databases.read`
+- `tables.read`, `tables.write`
+- `columns.read`, `columns.write`
+- `indexes.read`, `indexes.write`
+
+Do not grant or request any legacy Collections API scope. From the project root, run:
 
 ```sh
 npm run appwrite:setup
 ```
 
 The script reuses the existing database; it never creates or deletes a database. It provisions the
-declared Cultgig collections, attributes and indexes, enables document security, and leaves
-collection-level permissions empty. It does not touch `Waitlist` or `contacts`; existing data is
-preserved. Documents receive no permissions from this setup; trusted Functions must assign any
-necessary document read permissions. It is safe to run again; when no changes are needed it prints
-`up to date`. The script prints the database and collection IDs to add to your public `.env` /
-deployment environment variables.
+declared Cultgig tables, columns and indexes, enables row security, and leaves table-level
+permissions empty. It does not touch `Waitlist` or `contacts`; existing data is preserved.
+Documents receive no permissions from this setup; trusted Functions must assign any necessary
+row read permissions. It is safe to run again; when no changes are needed it prints `up to date`.
+The script prints the database and table IDs for the environment.
 
-Verify the provisioned schema and collection permissions with:
+Verify the provisioned schema and table permissions with:
 
 ```sh
 npm run appwrite:check
@@ -109,10 +115,22 @@ them inside the Functions.
 Give Functions an API key with only the scopes they need. Store keys in **Function variables**, never
 in `VITE_*`. Add rate limits on support tickets, messages, inquiries and reports.
 
+The initial `cultgig-api` Function is a Node 20 TypeScript scaffold: only `ping` is implemented;
+public marketplace actions return `not_configured` until their business rules are added. It trusts
+the caller ID only from Appwrite's `x-appwrite-user-id` header. It uses the Function API key from
+environment variables, with Appwrite's runtime-provided `x-appwrite-key` as a fallback. The Function also uses the
+`rateLimits`, `auditEvents` and `idempotencyKeys` tables; provision them with
+`npm run appwrite:setup`.
+
+The CLI configuration is in `appwrite.config.json`. `npm run fn:deploy` synchronizes the shared
+domain/types, then runs `appwrite push functions`; deployment compiles TypeScript to JavaScript.
+`npm run verify` checks that the committed shared copies match `src/domain/` and `src/types/`.
+
 ## 6. Connect the app
 
 1. Implement the `MarketplaceApi` methods in `src/services/backend/appwriteBackend.ts` by calling your
-   Functions (`functions.createExecution`) and reading permitted documents (`databases.listDocuments`).
+   Functions (`functions.createExecution`) and reading permitted rows through TablesDB
+   (`tablesDB.listRows`).
    `snapshot()` should return only what the signed-in user may see — the same shape the demo backend
    returns.
 2. Set `VITE_APP_MODE=production` and all Appwrite variables in Vercel → Project → Environment

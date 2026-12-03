@@ -12,9 +12,12 @@
     "test:watch": "vitest",
     "test:api": "node --test api/",
     "typecheck": "tsc --noEmit",
-    "verify": "npm run lint && npm run test && npm run test:api && npm run build",
+    "verify": "npm run sync-domain:check && npm run lint && npm run test && npm run test:api && npm run build",
     "appwrite:setup": "tsx scripts/appwrite/setup.ts",
-    "appwrite:check": "tsx scripts/appwrite/check.ts"
+    "appwrite:check": "tsx scripts/appwrite/check.ts",
+    "sync-domain:check": "node scripts/sync-domain.mjs --check",
+    "predeploy": "node scripts/sync-domain.mjs",
+    "fn:deploy": "npm run predeploy && appwrite push functions --all"
   },
   "keywords": [],
   "author": "",

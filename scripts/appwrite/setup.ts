@@ -1,33 +1,33 @@
 import {
-  DatabasesIndexType,
-  type Databases,
+  TablesDBIndexType,
+  type TablesDB,
   type Models,
 } from "node-appwrite";
 
 import {
   createAppwriteAdminClient,
   getErrorCode,
-  listAllAttributes,
+  listAllColumns,
   listAllIndexes,
 } from "./client.ts";
 import {
   DATABASE_ID,
-  schema,
-  type AttributeSchema,
-  type CollectionSchema,
+  tables,
+  type ColumnSchema,
+  type TableSchema,
   type IndexSchema,
 } from "./schema.ts";
 
 const MAX_PARALLEL_CREATES = 6;
 const WAIT_TIMEOUT_MS = 120_000;
 
-type ExistingAttribute = Models.AttributeList["attributes"][number];
-type ExistingIndex = Models.IndexList["indexes"][number];
+type ExistingColumn = Models.ColumnList["columns"][number];
+type ExistingIndex = Models.ColumnIndexList["indexes"][number];
 
-function assertAttributeMatches(
-  collectionId: string,
-  expected: AttributeSchema,
-  actual: ExistingAttribute,
+function assertColumnMatches(
+  tableId: string,
+  expected: ColumnSchema,
+  actual: ExistingColumn,
 ): void {
   const matches =
     actual.type === expected.type &&
@@ -40,18 +40,18 @@ function assertAttributeMatches(
 
   if (!matches) {
     throw new Error(
-      `Schema mismatch for ${collectionId}.${expected.key}: expected ${expected.type}, ` +
+      `Schema mismatch for ${tableId}.${expected.key}: expected ${expected.type}, ` +
       `required=${expected.required}, array=${Boolean(expected.array)}${expected.size ? `, size=${expected.size}` : ""}.`,
     );
   }
 }
 
-function assertIndexMatches(collectionId: string, expected: IndexSchema, actual: ExistingIndex): void {
+function assertIndexMatches(tableId: string, expected: IndexSchema, actual: ExistingIndex): void {
   if (
     actual.type !== expected.type ||
-    JSON.stringify(actual.attributes) !== JSON.stringify(expected.attributes)
+    JSON.stringify(actual.columns) !== JSON.stringify(expected.columns)
   ) {
-    throw new Error(`Schema mismatch for index ${collectionId}.${expected.key}.`);
+    throw new Error(`Schema mismatch for index ${tableId}.${expected.key}.`);
   }
 }
 
@@ -64,215 +64,215 @@ async function inBatches<T>(
   }
 }
 
-async function createAttribute(
-  databases: Databases,
-  collectionId: string,
-  attribute: AttributeSchema,
+async function createColumn(
+  tablesDB: TablesDB,
+  tableId: string,
+  column: ColumnSchema,
 ): Promise<void> {
   const common = {
     databaseId: DATABASE_ID,
-    collectionId,
-    key: attribute.key,
-    required: attribute.required,
-    array: attribute.array ?? false,
-    ...(attribute.description ? { description: attribute.description } : {}),
+    tableId,
+    key: column.key,
+    required: column.required,
+    array: column.array ?? false,
+    ...(column.description ? { description: column.description } : {}),
   };
 
-  switch (attribute.type) {
+  switch (column.type) {
     case "string":
-      await databases.createStringAttribute({
+      await tablesDB.createStringColumn({
         ...common,
-        size: attribute.size!,
+        size: column.size!,
       });
       return;
     case "enum":
-      await databases.createEnumAttribute({
+      await tablesDB.createEnumColumn({
         ...common,
-        elements: [...(attribute.elements ?? [])],
+        elements: [...(column.elements ?? [])],
       });
       return;
     case "integer":
-      await databases.createIntegerAttribute({
+      await tablesDB.createIntegerColumn({
         ...common,
-        ...(attribute.min !== undefined ? { min: attribute.min } : {}),
-        ...(attribute.max !== undefined ? { max: attribute.max } : {}),
+        ...(column.min !== undefined ? { min: column.min } : {}),
+        ...(column.max !== undefined ? { max: column.max } : {}),
       });
       return;
     case "float":
-      await databases.createFloatAttribute({
+      await tablesDB.createFloatColumn({
         ...common,
-        ...(attribute.min !== undefined ? { min: attribute.min } : {}),
-        ...(attribute.max !== undefined ? { max: attribute.max } : {}),
+        ...(column.min !== undefined ? { min: column.min } : {}),
+        ...(column.max !== undefined ? { max: column.max } : {}),
       });
       return;
     case "boolean":
-      await databases.createBooleanAttribute(common);
+      await tablesDB.createBooleanColumn(common);
   }
 }
 
-async function waitForAttributes(
-  databases: Databases,
-  collection: CollectionSchema,
+async function waitForColumns(
+  tablesDB: TablesDB,
+  table: TableSchema,
 ): Promise<void> {
   const deadline = Date.now() + WAIT_TIMEOUT_MS;
   while (true) {
     const current = new Map(
-      (await listAllAttributes(databases, collection.id)).map((attribute) => [attribute.key, attribute]),
+      (await listAllColumns(tablesDB, table.id)).map((column) => [column.key, column]),
     );
     const pending: string[] = [];
 
-    for (const expected of collection.attributes) {
+    for (const expected of table.columns) {
       const actual = current.get(expected.key);
       if (!actual) {
         pending.push(expected.key);
         continue;
       }
       if (actual.status === "failed" || actual.status === "stuck") {
-        throw new Error(`Appwrite could not provision attribute ${collection.id}.${expected.key} (${actual.status}).`);
+        throw new Error(`Appwrite could not provision column ${table.id}.${expected.key} (${actual.status}).`);
       }
-      assertAttributeMatches(collection.id, expected, actual);
+      assertColumnMatches(table.id, expected, actual);
       if (actual.status !== "available") pending.push(expected.key);
     }
 
     if (pending.length === 0) return;
     if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for attributes in ${collection.id}: ${pending.join(", ")}.`);
+      throw new Error(`Timed out waiting for columns in ${table.id}: ${pending.join(", ")}.`);
     }
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
 }
 
 async function createIndex(
-  databases: Databases,
-  collectionId: string,
+  tablesDB: TablesDB,
+  tableId: string,
   index: IndexSchema,
 ): Promise<void> {
   const types = {
-    key: DatabasesIndexType.Key,
-    unique: DatabasesIndexType.Unique,
-    fulltext: DatabasesIndexType.Fulltext,
+    key: TablesDBIndexType.Key,
+    unique: TablesDBIndexType.Unique,
+    fulltext: TablesDBIndexType.Fulltext,
   } as const;
-  await databases.createIndex({
+  await tablesDB.createIndex({
     databaseId: DATABASE_ID,
-    collectionId,
+    tableId,
     key: index.key,
     type: types[index.type],
-    attributes: [...index.attributes],
+    columns: [...index.columns],
   });
 }
 
 async function waitForIndexes(
-  databases: Databases,
-  collection: CollectionSchema,
+  tablesDB: TablesDB,
+  table: TableSchema,
 ): Promise<void> {
   const deadline = Date.now() + WAIT_TIMEOUT_MS;
   while (true) {
     const current = new Map(
-      (await listAllIndexes(databases, collection.id)).map((index) => [index.key, index]),
+      (await listAllIndexes(tablesDB, table.id)).map((index) => [index.key, index]),
     );
     const pending: string[] = [];
 
-    for (const expected of collection.indexes) {
+    for (const expected of table.indexes) {
       const actual = current.get(expected.key);
       if (!actual) {
         pending.push(expected.key);
         continue;
       }
       if (actual.status === "failed" || actual.status === "stuck") {
-        throw new Error(`Appwrite could not provision index ${collection.id}.${expected.key} (${actual.status}).`);
+        throw new Error(`Appwrite could not provision index ${table.id}.${expected.key} (${actual.status}).`);
       }
-      assertIndexMatches(collection.id, expected, actual);
+      assertIndexMatches(table.id, expected, actual);
       if (actual.status !== "available") pending.push(expected.key);
     }
 
     if (pending.length === 0) return;
     if (Date.now() >= deadline) {
-      throw new Error(`Timed out waiting for indexes in ${collection.id}: ${pending.join(", ")}.`);
+      throw new Error(`Timed out waiting for indexes in ${table.id}: ${pending.join(", ")}.`);
     }
     await new Promise((resolve) => setTimeout(resolve, 1_000));
   }
 }
 
-async function ensureCollection(
-  databases: Databases,
-  collection: CollectionSchema,
+async function ensureTable(
+  tablesDB: TablesDB,
+  table: TableSchema,
 ): Promise<boolean> {
   let changed = false;
-  let current: Models.Collection;
+  let current: Models.Table;
 
   try {
-    current = await databases.getCollection(DATABASE_ID, collection.id);
+    current = await tablesDB.getTable({ databaseId: DATABASE_ID, tableId: table.id });
   } catch (error) {
     if (getErrorCode(error) !== 404) throw error;
     try {
-      current = await databases.createCollection({
+      current = await tablesDB.createTable({
         databaseId: DATABASE_ID,
-        collectionId: collection.id,
-        name: collection.id,
-        permissions: [...collection.collectionPermissions],
-        documentSecurity: collection.documentSecurity,
+        tableId: table.id,
+        name: table.id,
+        permissions: [...table.tablePermissions],
+        rowSecurity: table.rowSecurity,
       });
       changed = true;
     } catch (createError) {
       if (getErrorCode(createError) !== 409) throw createError;
-      current = await databases.getCollection(DATABASE_ID, collection.id);
+      current = await tablesDB.getTable({ databaseId: DATABASE_ID, tableId: table.id });
     }
   }
 
   const permissions = current.$permissions ?? [];
   if (
-    permissions.length !== collection.collectionPermissions.length ||
-    permissions.some((permission, index) => permission !== collection.collectionPermissions[index]) ||
-    current.documentSecurity !== collection.documentSecurity
+    permissions.length !== table.tablePermissions.length ||
+    permissions.some((permission, index) => permission !== table.tablePermissions[index]) ||
+    current.rowSecurity !== table.rowSecurity
   ) {
-    await databases.updateCollection({
+    await tablesDB.updateTable({
       databaseId: DATABASE_ID,
-      collectionId: collection.id,
-      permissions: [...collection.collectionPermissions],
-      documentSecurity: collection.documentSecurity,
+      tableId: table.id,
+      permissions: [...table.tablePermissions],
+      rowSecurity: table.rowSecurity,
     });
     changed = true;
   }
 
-  const attributes = new Map(
-    (await listAllAttributes(databases, collection.id)).map((attribute) => [attribute.key, attribute]),
+  const columns = new Map(
+    (await listAllColumns(tablesDB, table.id)).map((column) => [column.key, column]),
   );
-  const missingAttributes: AttributeSchema[] = [];
-  for (const expected of collection.attributes) {
-    const actual = attributes.get(expected.key);
-    if (actual) assertAttributeMatches(collection.id, expected, actual);
-    else missingAttributes.push(expected);
+  const missingColumns: ColumnSchema[] = [];
+  for (const expected of table.columns) {
+    const actual = columns.get(expected.key);
+    if (actual) assertColumnMatches(table.id, expected, actual);
+    else missingColumns.push(expected);
   }
 
-  await inBatches(missingAttributes, async (attribute) => {
-    await createAttribute(databases, collection.id, attribute);
+  await inBatches(missingColumns, async (column) => {
+    await createColumn(tablesDB, table.id, column);
     changed = true;
   });
-  await waitForAttributes(databases, collection);
+  await waitForColumns(tablesDB, table);
 
   const indexes = new Map(
-    (await listAllIndexes(databases, collection.id)).map((index) => [index.key, index]),
+    (await listAllIndexes(tablesDB, table.id)).map((index) => [index.key, index]),
   );
   const missingIndexes: IndexSchema[] = [];
-  for (const expected of collection.indexes) {
+  for (const expected of table.indexes) {
     const actual = indexes.get(expected.key);
-    if (actual) assertIndexMatches(collection.id, expected, actual);
+    if (actual) assertIndexMatches(table.id, expected, actual);
     else missingIndexes.push(expected);
   }
 
   await inBatches(missingIndexes, async (index) => {
-    await createIndex(databases, collection.id, index);
+    await createIndex(tablesDB, table.id, index);
     changed = true;
   });
-  await waitForIndexes(databases, collection);
+  await waitForIndexes(tablesDB, table);
 
   return changed;
 }
 
-async function verifyExistingDatabase(databases: Databases): Promise<void> {
+async function verifyExistingDatabase(tablesDB: TablesDB): Promise<void> {
   let database: Models.Database;
   try {
-    database = await databases.get({ databaseId: DATABASE_ID });
+    database = await tablesDB.get({ databaseId: DATABASE_ID });
   } catch (error) {
     if (getErrorCode(error) === 404) {
       throw new Error(
@@ -287,26 +287,26 @@ async function verifyExistingDatabase(databases: Databases): Promise<void> {
   }
 }
 
-function envCollectionName(collectionId: string): string {
-  return collectionId
+function envTableName(tableId: string): string {
+  return tableId
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
     .toUpperCase();
 }
 
 async function main(): Promise<void> {
-  const databases = createAppwriteAdminClient();
-  await verifyExistingDatabase(databases);
+  const tablesDB = createAppwriteAdminClient();
+  await verifyExistingDatabase(tablesDB);
   let changed = false;
 
-  for (const collection of schema) {
-    changed = (await ensureCollection(databases, collection)) || changed;
+  for (const table of tables) {
+    changed = (await ensureTable(tablesDB, table)) || changed;
   }
 
   console.log(changed ? "Appwrite schema applied." : "up to date");
-  console.log("\nCollection IDs to add to your VITE environment:");
+  console.log("\nTable IDs to add to your VITE environment:");
   console.log(`VITE_APPWRITE_DATABASE_ID=${DATABASE_ID}`);
-  for (const collection of schema) {
-    console.log(`VITE_APPWRITE_${envCollectionName(collection.id)}_COLLECTION_ID=${collection.id}`);
+  for (const table of tables) {
+    console.log(`VITE_APPWRITE_${envTableName(table.id)}_TABLE_ID=${table.id}`);
   }
 }
 

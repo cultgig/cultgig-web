@@ -1,4 +1,4 @@
-import { appConfig } from "../../config/env";
+import { appConfig, getMissingRequiredConfiguration } from "../../config/env";
 import type { Backend } from "./types";
 
 export type { Backend, MarketplaceSnapshot } from "./types";
@@ -16,6 +16,13 @@ export async function initBackend(): Promise<BackendInit> {
     if (appConfig.mode === "demo") {
       const [{ createDemoBackend }, { createBrowserStore }] = await Promise.all([import("./demoBackend"), import("../storage")]);
       return { ok: true, backend: createDemoBackend({ store: createBrowserStore() }) };
+    }
+    const missingConfiguration = getMissingRequiredConfiguration();
+    if (missingConfiguration.length > 0) {
+      return {
+        ok: false,
+        reason: `Missing required production configuration: ${missingConfiguration.join(", ")}.`,
+      };
     }
     const { createAppwriteBackend } = await import("./appwriteBackend");
     return { ok: true, backend: createAppwriteBackend() };

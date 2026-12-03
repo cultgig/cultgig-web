@@ -5,13 +5,13 @@
  * recovery, Google OAuth). Marketplace data is NOT read or written from the browser directly:
  * privileged state changes (proposal acceptance, booking transitions, payments, application status)
  * must run in Appwrite Functions that enforce ownership and status rules server-side
- * (see docs/APPWRITE_SETUP.md). Until those Functions are deployed, every marketplace method fails
- * safely with a clear "not provisioned" error — it never falls back to demo data.
+ * (see docs/APPWRITE_SETUP.md). Marketplace requests never fall back to demo data.
  */
 import { Account, Client, ID, OAuthProvider, type Models } from "appwrite";
 import { appConfig } from "../../config/env";
 import { DomainError } from "../../domain/errors";
-import type { UserAccount } from "../../types/marketplace";
+import type { EventGig, GigApplication, SupportTicket, UserAccount } from "../../types/marketplace";
+import { callApi } from "./serverClient";
 import type { AuthApi, Backend, MarketplaceApi, MarketplaceSnapshot } from "./types";
 
 function toAccount(user: Models.User<Models.Preferences>): UserAccount {
@@ -43,12 +43,6 @@ function mapAppwriteError(error: unknown): never {
   throw new DomainError("conflict", "We couldn't reach Cultgig right now. Check your connection and try again.");
 }
 
-const notProvisioned = () =>
-  new DomainError(
-    "not_configured",
-    "The Cultgig marketplace backend isn't connected yet. Your account works, but marketplace features need the Appwrite collections and Functions described in docs/APPWRITE_SETUP.md.",
-  );
-
 export function createAppwriteBackend(): Backend {
   const { endpoint, projectId } = appConfig.appwrite;
   if (!endpoint || !projectId) {
@@ -59,6 +53,11 @@ export function createAppwriteBackend(): Backend {
   const origin = typeof window !== "undefined" ? window.location.origin : appConfig.siteUrl;
   const listeners = new Set<() => void>();
   const emit = () => listeners.forEach((l) => l());
+  const rpc = <T = void>(action: string) => async (payload?: unknown): Promise<T> => {
+    const result = await callApi<T>(action, payload);
+    emit();
+    return result;
+  };
 
   const auth: AuthApi = {
     provider: "appwrite",
@@ -148,30 +147,10 @@ export function createAppwriteBackend(): Backend {
     },
   };
 
-  const reject = async (): Promise<never> => {
-    throw notProvisioned();
-  };
-
   const market: MarketplaceApi = {
     provider: "appwrite",
     async snapshot(): Promise<MarketplaceSnapshot> {
-      const viewer = await auth.getSessionUser();
-      // Public data and viewer-scoped data load from Appwrite Functions once provisioned.
-      return {
-        viewer,
-        settings: null,
-        artists: [],
-        myArtistProfile: null,
-        myClientProfile: null,
-        gigs: [],
-        applications: [],
-        conversations: [],
-        bookings: [],
-        notifications: [],
-        savedArtistIds: [],
-        reviews: [],
-        supportTickets: [],
-      };
+      return callApi<MarketplaceSnapshot>("snapshot");
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -197,44 +176,51 @@ export function createAppwriteBackend(): Backend {
         mapAppwriteError(error);
       }
     },
-    updateSettings: reject,
-    requestDeactivation: reject,
-    saveArtistOnboarding: reject,
-    saveClientOnboarding: reject,
-    updateArtistProfile: reject,
-    upsertServicePackage: reject,
-    deleteServicePackage: reject,
-    addPortfolioItem: reject,
-    updatePortfolioItem: reject,
-    removePortfolioItem: reject,
-    reorderPortfolio: reject,
-    setUnavailableDates: reject,
-    toggleSavedArtist: reject,
-    saveGig: reject,
-    setGigStatus: reject,
-    applyToGig: reject,
-    withdrawApplication: reject,
-    setApplicationStatus: reject,
-    openApplicationConversation: reject,
-    startInquiry: reject,
-    sendMessage: reject,
-    markConversationRead: async () => undefined,
-    sendProposal: reject,
-    respondToProposal: reject,
-    withdrawProposal: reject,
-    transitionBooking: reject,
+    updateSettings: rpc("updateSettings"),
+    requestDeactivation: rpc("requestDeactivation"),
+    async saveArtistOnboarding(input, complete) {
+      await rpc("saveArtistOnboarding")({ input, complete });
+    },
+    async saveClientOnboarding(input, complete) {
+      await rpc("saveClientOnboarding")({ input, complete });
+    },
+    updateArtistProfile: rpc("updateArtistProfile"),
+    upsertServicePackage: rpc("upsertServicePackage"),
+    deleteServicePackage: async (packageId) => rpc("deleteServicePackage")({ packageId }),
+    addPortfolioItem: rpc("addPortfolioItem"),
+    updatePortfolioItem: async (itemId, patch) => rpc("updatePortfolioItem")({ itemId, patch }),
+    removePortfolioItem: async (itemId) => rpc("removePortfolioItem")({ itemId }),
+    reorderPortfolio: async (itemIds) => rpc("reorderPortfolio")({ itemIds }),
+    setUnavailableDates: async (dates) => rpc("setUnavailableDates")({ dates }),
+    toggleSavedArtist: async (artistProfileId) => rpc<boolean>("toggleSavedArtist")({ artistProfileId }),
+    async saveGig(input, options) {
+      return rpc<EventGig>("saveGig")({ input, ...options });
+    },
+    setGigStatus: async (gigId, status) => rpc("setGigStatus")({ gigId, status }),
+    applyToGig: rpc<GigApplication>("applyToGig"),
+    withdrawApplication: async (applicationId) => rpc("withdrawApplication")({ applicationId }),
+    setApplicationStatus: async (applicationId, status) => rpc("setApplicationStatus")({ applicationId, status }),
+    openApplicationConversation: async (applicationId) => rpc<string>("openApplicationConversation")({ applicationId }),
+    startInquiry: rpc<string>("startInquiry"),
+    sendMessage: async (conversationId, body) => rpc("sendMessage")({ conversationId, body }),
+    markConversationRead: async (conversationId) => rpc("markConversationRead")({ conversationId }),
+    sendProposal: async (conversationId, draft) => rpc("sendProposal")({ conversationId, draft }),
+    respondToProposal: async (conversationId, proposalId, expectedVersion, response) =>
+      rpc<string | null>("respondToProposal")({ conversationId, proposalId, expectedVersion, response }),
+    withdrawProposal: async (conversationId, proposalId) => rpc("withdrawProposal")({ conversationId, proposalId }),
+    transitionBooking: async (bookingId, to, reason) => rpc("transitionBooking")({ bookingId, to, reason }),
     async confirmBookingWithoutPayment() {
       throw new DomainError("forbidden", "Bookings are confirmed only after a verified payment.");
     },
     async createPaymentOrder() {
       throw new DomainError("not_configured", "Online payment isn't available yet.");
     },
-    markNotificationRead: reject,
-    markAllNotificationsRead: reject,
-    submitReview: reject,
-    report: reject,
-    blockUser: reject,
-    createSupportTicket: reject,
+    markNotificationRead: async (notificationId) => rpc("markNotificationRead")({ notificationId }),
+    markAllNotificationsRead: rpc("markAllNotificationsRead"),
+    submitReview: async (bookingId, ratings, text) => rpc("submitReview")({ bookingId, ratings, text }),
+    report: rpc("report"),
+    blockUser: async (userId) => rpc("blockUser")({ userId }),
+    createSupportTicket: rpc<SupportTicket>("createSupportTicket"),
   };
 
   return { auth, market };
