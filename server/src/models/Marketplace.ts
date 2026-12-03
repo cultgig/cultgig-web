@@ -41,7 +41,12 @@ const socialsSchema = new Schema({
 }, noIdStrict);
 
 const responseStatsSchema = new Schema({
-  medianReplyMinutes: { type: Number, min: 0, default: null, validate: Number.isInteger },
+  medianReplyMinutes: {
+    type: Number,
+    min: 0,
+    default: null,
+    validate: (value: number | null) => value === null || Number.isInteger(value),
+  },
 }, noIdStrict);
 
 const artistProfileSchema = new Schema({

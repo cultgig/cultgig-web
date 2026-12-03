@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { Types } from "mongoose";
 import {
   ApplicationModel,
   ArtistProfileModel,
@@ -7,13 +8,14 @@ import {
   GigModel,
   MessageModel,
   NotificationModel,
-  ProposalModel,
   ReviewModel,
 } from "../models/Marketplace";
 import { buildSnapshot } from "../modules/snapshot";
 import { clearCollections, seedUser, startTestDatabase, stopTestDatabase } from "./helpers";
 
 const createdAt = new Date("2026-12-03T08:00:00.000Z");
+const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1_000);
+const category = "music-and-bands";
 
 describe("marketplace snapshot visibility", () => {
   beforeAll(startTestDatabase);
@@ -21,131 +23,146 @@ describe("marketplace snapshot visibility", () => {
   afterAll(stopTestDatabase);
 
   async function seedMarketplace() {
-    await Promise.all([
-      seedUser({ clerkUserId: "artist-a", email: "artist-a@example.test", displayName: "Artist A", roles: ["artist"], activeRole: "artist" }),
-      seedUser({ clerkUserId: "artist-b", email: "artist-b@example.test", displayName: "Artist B", roles: ["artist"], activeRole: "artist" }),
-      seedUser({ clerkUserId: "client-c", email: "client@example.test", displayName: "Client C", roles: ["client"] }),
+    const [artistAUser, artistBUser, clientUser] = await Promise.all([
+      seedUser({ clerkUserId: "artist-a", email: "artist-a@example.test", name: "Artist A", roles: ["artist"] }),
+      seedUser({ clerkUserId: "artist-b", email: "artist-b@example.test", name: "Artist B", roles: ["artist"] }),
+      seedUser({ clerkUserId: "client-c", email: "client@example.test", name: "Client C", roles: ["client"] }),
     ]);
 
     const [artistA, artistB] = await Promise.all([
       ArtistProfileModel.create({
-        ownerUserId: "artist-a",
+        userId: artistAUser._id,
         slug: "artist-a",
         status: "published",
-        published: true,
         displayName: "Artist A",
-        email: "artist-a@example.test",
-        phone: "+91-1111111111",
-        createdAt,
+        primaryCategory: category,
+        city: "Mumbai",
+        publishedAt: createdAt,
       }),
       ArtistProfileModel.create({
-        ownerUserId: "artist-b",
+        userId: artistBUser._id,
         slug: "artist-b",
         status: "published",
-        published: true,
         displayName: "Artist B",
-        email: "artist-b@example.test",
-        phone: "+91-2222222222",
-        createdAt,
+        primaryCategory: category,
+        city: "Delhi",
+        publishedAt: createdAt,
       }),
     ]);
-    const profileAId = String(artistA._id);
-    const profileBId = String(artistB._id);
-    await GigModel.create({
-      clientId: "client-c",
+    const publicGig = await GigModel.create({
+      clientId: clientUser._id,
       title: "Public gig",
+      category,
+      description: "A public event",
+      city: "Mumbai",
+      venueType: "indoor",
+      eventDate: new Date("2027-01-01T00:00:00.000Z"),
+      startTime: "09:00",
+      durationHours: 2,
+      budgetMinPaise: 10_000,
+      budgetMaxPaise: 20_000,
       status: "open",
-      reviewStatus: "approved",
-      createdAt,
+      expiresAt,
     });
     const privateGig = await GigModel.create({
-      clientId: "client-c",
+      clientId: clientUser._id,
       title: "Private gig",
+      category,
+      description: "A draft event",
+      city: "Mumbai",
+      venueType: "indoor",
+      eventDate: new Date("2027-01-02T00:00:00.000Z"),
+      startTime: "10:00",
+      durationHours: 2,
+      budgetMinPaise: 10_000,
+      budgetMaxPaise: 20_000,
       status: "draft",
-      reviewStatus: "pending",
-      createdAt,
+      expiresAt,
     });
-    const privateGigId = String(privateGig._id);
-
+    const profileAId = artistA._id;
+    const profileBId = artistB._id;
     await Promise.all([
       ApplicationModel.create({
-        gigId: privateGigId,
-        artistProfileId: profileBId,
-        artistUserId: "artist-b",
-        message: "Private application from B",
-        createdAt,
+        gigId: privateGig._id,
+        artistId: profileBId,
+        coverNote: "Private application from B",
+        quotePaise: 20_000,
       }),
       ApplicationModel.create({
-        gigId: privateGigId,
-        artistProfileId: profileAId,
-        artistUserId: "artist-a",
-        message: "Application from A",
-        createdAt,
+        gigId: privateGig._id,
+        artistId: profileAId,
+        coverNote: "Application from A",
+        quotePaise: 20_000,
       }),
       ConversationModel.create({
-        clientUserId: "client-c",
-        artistUserId: "artist-b",
-        artistProfileId: profileBId,
-        createdAt,
+        participants: [clientUser._id, artistBUser._id],
+        context: { type: "gig", refId: publicGig._id },
       }),
       ConversationModel.create({
-        clientUserId: "client-c",
-        artistUserId: "artist-a",
-        artistProfileId: profileAId,
-        createdAt,
+        participants: [clientUser._id, artistAUser._id],
+        context: { type: "gig", refId: publicGig._id },
       }),
       BookingModel.create({
-        clientUserId: "client-c",
-        artistUserId: "artist-b",
-        artistProfileId: profileBId,
-        eventDate: "2027-01-01",
+        clientId: clientUser._id,
+        artistId: artistBUser._id,
+        eventDate: new Date("2027-01-01T00:00:00.000Z"),
+        eventStartsAt: new Date("2027-01-01T09:00:00.000Z"),
+        city: "Mumbai",
+        agreedPaise: 20_000,
+        feeSnapshot: {
+          clientFeePaise: 4_900,
+          clientTotalPaise: 24_900,
+          artistCommissionPaise: 2_000,
+          artistPayoutPaise: 18_000,
+          cultgigRevenuePaise: 6_900,
+        },
         status: "confirmed",
-        createdAt,
       }),
       BookingModel.create({
-        clientUserId: "client-c",
-        artistUserId: "artist-a",
-        artistProfileId: profileAId,
-        eventDate: "2027-01-02",
+        clientId: clientUser._id,
+        artistId: artistAUser._id,
+        eventDate: new Date("2027-01-02T00:00:00.000Z"),
+        eventStartsAt: new Date("2027-01-02T09:00:00.000Z"),
+        city: "Mumbai",
+        agreedPaise: 20_000,
+        feeSnapshot: {
+          clientFeePaise: 4_900,
+          clientTotalPaise: 24_900,
+          artistCommissionPaise: 2_000,
+          artistPayoutPaise: 18_000,
+          cultgigRevenuePaise: 6_900,
+        },
         status: "confirmed",
-        createdAt,
       }),
-      NotificationModel.create({ userId: "artist-a", kind: "system", title: "For A", createdAt }),
-      NotificationModel.create({ userId: "artist-b", kind: "system", title: "For B", createdAt }),
+      NotificationModel.create({ userId: artistAUser._id, type: "system", title: "For A", body: "A notification" }),
+      NotificationModel.create({ userId: artistBUser._id, type: "system", title: "For B", body: "Private notification" }),
       ReviewModel.create({
-        reviewerUserId: "client-c",
-        artistProfileId: profileAId,
-        bookingId: "booking-public",
-        status: "published",
+        clientId: clientUser._id,
+        artistId: artistAUser._id,
+        bookingId: new Types.ObjectId(),
+        rating: 5,
+        status: "visible",
         text: "Public review",
-        createdAt,
       }),
     ]);
     const conversations = await ConversationModel.find().lean().exec();
-    const conversationA = conversations.find((row) => row.artistUserId === "artist-a");
-    const conversationB = conversations.find((row) => row.artistUserId === "artist-b");
+    const conversationA = conversations.find((row) => row.participants.some((id: Types.ObjectId) => id.toString() === artistAUser._id.toString()));
+    const conversationB = conversations.find((row) => row.participants.some((id: Types.ObjectId) => id.toString() === artistBUser._id.toString()));
     if (!conversationA || !conversationB) throw new Error("Test conversation seed failed.");
 
     await Promise.all([
       MessageModel.create({
-        conversationId: String(conversationB._id),
-        senderUserId: "artist-b",
+        conversationId: conversationB._id,
+        senderId: artistBUser._id,
         body: "Private conversation message",
-        createdAt,
-      }),
-      ProposalModel.create({
-        conversationId: String(conversationB._id),
-        version: 1,
-        proposedByUserId: "artist-b",
-        createdAt,
       }),
       MessageModel.create({
-        conversationId: String(conversationA._id),
-        senderUserId: "artist-a",
+        conversationId: conversationA._id,
+        senderId: artistAUser._id,
         body: "Artist A message",
-        createdAt,
       }),
     ]);
+    return { artistA, artistAUser, artistBUser, clientUser };
   }
 
   it("limits private records and contact details to the signed-in artist", async () => {
@@ -165,7 +182,6 @@ describe("marketplace snapshot visibility", () => {
 
     const serialized = JSON.stringify(snapshot);
     expect(serialized).not.toContain("artist-b@example.test");
-    expect(serialized).not.toContain("+91-2222222222");
     expect(serialized).not.toContain("Private conversation message");
     expect(serialized).not.toContain("Private application from B");
     expect(serialized).not.toContain("For B");
@@ -187,7 +203,5 @@ describe("marketplace snapshot visibility", () => {
     const serialized = JSON.stringify(snapshot);
     expect(serialized).not.toContain("artist-a@example.test");
     expect(serialized).not.toContain("artist-b@example.test");
-    expect(serialized).not.toContain("+91-1111111111");
-    expect(serialized).not.toContain("+91-2222222222");
   });
 });
