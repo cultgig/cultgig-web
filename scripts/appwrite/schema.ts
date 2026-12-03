@@ -160,6 +160,20 @@ export const tables: readonly TableSchema[] = [
     enm("profileVisibility", ["public", "hidden"]),
     bool("showCityOnProfile"),
     strArray("blockedUserIds", 64),
+  ], [
+    keyIndex("user_id", "userId"),
+  ]),
+  table("clientProfiles", [
+    str("userId", 64),
+    enm("accountType", ["individual", "business", "planner"]),
+    str("organisationName", 256),
+    str("organisationRole", 128),
+    str("website", 512),
+    strArray("hiringInterests", 64),
+    strArray("typicalEventTypes", 128),
+    int("typicalBudgetInr", false),
+  ], [
+    uniqueIndex("user_unique", "userId"),
   ]),
   table("artistProfiles", [
     str("ownerUserId", 64),
@@ -200,6 +214,7 @@ export const tables: readonly TableSchema[] = [
   ], [
     uniqueIndex("slug_unique", "slug"),
     uniqueIndex("owner_unique", "ownerUserId"),
+    keyIndex("status_published_created", "status", "published", "createdAt"),
     keyIndex("status_category", "status", "primaryCategory"),
     keyIndex("city", "city"),
     keyIndex("rating_avg", "ratingAverage"),
@@ -281,6 +296,7 @@ export const tables: readonly TableSchema[] = [
     enm("reviewStatus", ["approved", "pending", "rejected"]),
   ], [
     keyIndex("status", "status"),
+    keyIndex("status_review_created", "status", "reviewStatus", "createdAt"),
     keyIndex("category", "category"),
     keyIndex("city", "city"),
     keyIndex("event_date", "eventDate"),
@@ -508,6 +524,8 @@ export const tables: readonly TableSchema[] = [
     str("createdAt", 64),
   ], [
     keyIndex("artist_profile", "artistProfileId"),
+    keyIndex("status_created", "status", "createdAt"),
+    keyIndex("reviewer_user", "reviewerUserId"),
     uniqueIndex("booking_unique", "bookingId"),
   ]),
   table("reports", [
@@ -533,12 +551,21 @@ export const tables: readonly TableSchema[] = [
     str("email", 320),
     str("message", 4000),
     enm("status", ["recorded_demo", "submitted"]),
+  ], [
+    keyIndex("user_id", "userId"),
   ]),
   table("savedGigs", [
     str("artistUserId", 64),
     str("gigId", 64),
   ], [
     uniqueIndex("artist_gig_unique", "artistUserId", "gigId"),
+  ]),
+  table("savedArtists", [
+    str("userId", 64),
+    str("artistProfileId", 64),
+  ], [
+    keyIndex("user_id", "userId"),
+    uniqueIndex("user_artist_unique", "userId", "artistProfileId"),
   ]),
   table("webhookEvents", [
     str("eventKey", 256),
