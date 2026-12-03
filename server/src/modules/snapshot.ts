@@ -17,6 +17,7 @@ import {
   SavedArtistModel,
   ServicePackageModel,
   SupportTicketModel,
+  UserSettingsModel,
 } from "../models/Marketplace";
 import { UserModel } from "../models/User";
 
@@ -124,7 +125,7 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
   const userId = viewer ? viewer.id : null;
 
   const [settings, clientProfile, artists, gigs, conversations, bookings, notifications, savedArtists, reviews, supportTickets, ownedGigs] = await Promise.all([
-    userId ? UserModel.findOne({ clerkUserId: userId }, { settings: 1 }).lean().exec() : null,
+    userId ? UserSettingsModel.findOne({ userId }).lean().exec() : null,
     userId && viewerRoles.has("client") ? ClientProfileModel.findOne({ userId }).lean().exec() : null,
     ArtistProfileModel.find(userId
       ? { $or: [{ status: "published" }, { ownerUserId: userId }] }
@@ -166,7 +167,7 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
     threadRecords(conversationIds, ProposalModel, THREAD_PROPOSAL_LIMIT),
   ]);
 
-  const relatedByArtist = (records: unknown[], key: string) => {
+  const relatedByArtist = (records: unknown[]) => {
     const map = new Map<string, unknown[]>();
     for (const record of records) {
       const artistId = readString(record, "artistProfileId");
@@ -176,15 +177,15 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
     }
     return map;
   };
-  const packagesByArtist = relatedByArtist(packages, "artistProfileId");
-  const portfolioByArtist = relatedByArtist(portfolio, "artistProfileId");
-  const availabilityByArtist = relatedByArtist(availability, "artistProfileId");
+  const packagesByArtist = relatedByArtist(packages);
+  const portfolioByArtist = relatedByArtist(portfolio);
+  const availabilityByArtist = relatedByArtist(availability);
   const publicAndOwnArtists = artists.map((artist) => {
     const artistId = documentId(artist);
     return {
-      ...toApiRecord(artist),
-      packages: (packagesByArtist.get(artistId) ?? []).map(toApiRecord),
-      portfolio: (portfolioByArtist.get(artistId) ?? []).map(toApiRecord),
+      ...toApiRecord<Record<string, unknown>>(artist),
+      packages: (packagesByArtist.get(artistId) ?? []).map((item) => toApiRecord(item)),
+      portfolio: (portfolioByArtist.get(artistId) ?? []).map((item) => toApiRecord(item)),
       unavailableDates: (availabilityByArtist.get(artistId) ?? []).map((item) => readString(item, "date")).filter(Boolean),
     };
   });
@@ -196,11 +197,11 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
     const conversationId = documentId(conversation);
     const messages = (threadMessages.get(conversationId) ?? [])
       .sort((a, b) => readString(b, "createdAt").localeCompare(readString(a, "createdAt")))
-      .map(toApiRecord);
+      .map((item) => toApiRecord(item));
     const proposals = (threadProposals.get(conversationId) ?? [])
       .sort((a, b) => Number(toPlain(b).version ?? 0) - Number(toPlain(a).version ?? 0))
-      .map(toApiRecord);
-    return { ...toApiRecord(conversation), messages, proposals };
+      .map((item) => toApiRecord(item));
+    return { ...toApiRecord<Record<string, unknown>>(conversation), messages, proposals };
   });
 
   const applicationData = [...artistApplications, ...clientApplications];
@@ -208,7 +209,7 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
 
   return {
     viewer,
-    settings: settings && settings.settings ? settings.settings as MarketplaceSnapshot["settings"] : null,
+    settings: settings ? toApiRecord(settings) as MarketplaceSnapshot["settings"] : null,
     artists: scrubPrivateContactFields(publicAndOwnArtists) as MarketplaceSnapshot["artists"],
     myArtistProfile: myArtistProfile as MarketplaceSnapshot["myArtistProfile"],
     myClientProfile: clientProfile ? toApiRecord(clientProfile) as MarketplaceSnapshot["myClientProfile"] : null,

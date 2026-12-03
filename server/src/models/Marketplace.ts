@@ -22,3 +22,4 @@ export const NotificationModel = collectionModel("Notification", "notifications"
 export const SavedArtistModel = collectionModel("SavedArtist", "savedArtists");
 export const ReviewModel = collectionModel("Review", "reviews");
 export const SupportTicketModel = collectionModel("SupportTicket", "supportTickets");
+export const UserSettingsModel = collectionModel("UserSettings", "userSettings");

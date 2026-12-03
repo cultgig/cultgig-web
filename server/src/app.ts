@@ -7,6 +7,7 @@ import { logger } from "./lib/logger";
 import { errorHandler } from "./middleware/errorHandler";
 import { clerkAuthMiddleware } from "./middleware/auth";
 import { globalRateLimit } from "./middleware/rateLimit";
+import { DomainError } from "./lib/errors";
 import { healthRouter } from "./routes/health";
 import { jobsRouter } from "./routes/jobs";
 import { mediaRouter } from "./routes/media";
@@ -41,7 +42,7 @@ export function createApp() {
   app.use("/media", mediaRouter);
 
   app.use((_request, _response, next) => {
-    next(Object.assign(new Error("Route not found."), { status: 404 }));
+    next(new DomainError("not_found", "Route not found."));
   });
   app.use(errorHandler);
   return app;

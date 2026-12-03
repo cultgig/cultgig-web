@@ -57,7 +57,7 @@ const productionRequired: (keyof typeof raw)[] = [
   "EMAIL_FROM",
   "CRON_SECRET",
 ];
-const missingProduction = raw.NODE_ENV === "production"
+const missingProduction: string[] = raw.NODE_ENV === "production"
   ? productionRequired.filter((key) => !raw[key])
   : [];
 

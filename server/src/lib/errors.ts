@@ -1,2 +1,2 @@
-export { DomainError, isDomainError, toUserMessage } from "@domain/errors";
-export type { DomainErrorCode } from "@domain/errors";
+export { DomainError, isDomainError, toUserMessage } from "../../../src/domain/errors.js";
+export type { DomainErrorCode } from "../../../src/domain/errors.js";

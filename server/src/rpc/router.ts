@@ -29,7 +29,10 @@ rpcRouter.post("/", async (request, _response, next) => {
       if (!userId) throw new DomainError("unauthenticated", "Sign in to continue.");
       const user = await UserModel.findOne({ clerkUserId: userId, status: "active" }).select({ roles: 1 }).lean().exec();
       if (!user) throw new DomainError("not_found", "Your account could not be found.");
-      roles = (user.roles ?? []).filter((role): role is "artist" | "client" => role === "artist" || role === "client");
+      const savedRoles: unknown = user.roles;
+      roles = Array.isArray(savedRoles)
+        ? savedRoles.filter((role): role is "artist" | "client" => role === "artist" || role === "client")
+        : [];
       if (!action.roles.some((role) => roles.includes(role))) {
         throw new DomainError("forbidden", "You don't have permission to use this action.");
       }
