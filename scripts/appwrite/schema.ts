@@ -1,6 +1,6 @@
 export const DATABASE_ID = "cultgigdb-waitlist";
 
-export type ColumnType = "string" | "integer" | "float" | "boolean" | "enum";
+export type ColumnType = "string" | "mediumtext" | "integer" | "float" | "boolean" | "enum";
 export type IndexType = "key" | "unique" | "fulltext";
 
 export interface ColumnSchema {
@@ -43,6 +43,14 @@ const strArray = (key: string, size = 255): ColumnSchema => ({
   size,
   required: true,
   array: true,
+});
+
+const mediumtext = (key: string, maxLength: number, description: string): ColumnSchema => ({
+  key,
+  type: "mediumtext",
+  required: true,
+  size: maxLength,
+  description,
 });
 
 const int = (key: string, required = true): ColumnSchema => ({
@@ -204,7 +212,7 @@ export const tables: readonly TableSchema[] = [
     str("coverPublicId", 256),
     str("coverAlt", 512),
     str("quickAnswers", 4000, true, "JSON-encoded object."),
-    str("searchText", 4000, true, "Lowercase denormalized name, tagline, category, city, and services."),
+    mediumtext("searchText", 4000, "Lowercase denormalized name, tagline, category, city, and services; maximum 4,000 characters enforced by the Function."),
     int("completeness"),
     int("completedBookings"),
     int("cancellationCount"),

@@ -85,6 +85,9 @@ async function createColumn(
         size: column.size!,
       });
       return;
+    case "mediumtext":
+      await tablesDB.createMediumtextColumn(common);
+      return;
     case "enum":
       await tablesDB.createEnumColumn({
         ...common,
