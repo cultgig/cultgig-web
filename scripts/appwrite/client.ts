@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { AppwriteException, Client, Databases, Query, type Models } from "node-appwrite";
+import { AppwriteException, Client, Query, TablesDB, type Models } from "node-appwrite";
 
 import { DATABASE_ID } from "./schema.ts";
 
@@ -34,7 +34,7 @@ export function createAppwriteAdminClient() {
     .setProject(projectId!)
     .setKey(apiKey!);
 
-  return new Databases(client);
+  return new TablesDB(client);
 }
 
 export function getErrorCode(error: unknown): number | undefined {
@@ -46,36 +46,36 @@ export function getErrorCode(error: unknown): number | undefined {
   return undefined;
 }
 
-export async function listAllAttributes(
-  databases: Databases,
-  collectionId: string,
-): Promise<Models.AttributeList["attributes"]> {
-  const attributes: Models.AttributeList["attributes"] = [];
+export async function listAllColumns(
+  tablesDB: TablesDB,
+  tableId: string,
+): Promise<Models.ColumnList["columns"]> {
+  const columns: Models.ColumnList["columns"] = [];
   let offset = 0;
 
   while (true) {
-    const page = await databases.listAttributes({
+    const page = await tablesDB.listColumns({
       databaseId: DATABASE_ID,
-      collectionId,
+      tableId,
       queries: [Query.limit(PAGE_SIZE), Query.offset(offset)],
     });
-    attributes.push(...page.attributes);
-    if (page.attributes.length < PAGE_SIZE || attributes.length >= page.total) return attributes;
-    offset += page.attributes.length;
+    columns.push(...page.columns);
+    if (page.columns.length < PAGE_SIZE || columns.length >= page.total) return columns;
+    offset += page.columns.length;
   }
 }
 
 export async function listAllIndexes(
-  databases: Databases,
-  collectionId: string,
-): Promise<Models.IndexList["indexes"]> {
-  const indexes: Models.IndexList["indexes"] = [];
+  tablesDB: TablesDB,
+  tableId: string,
+): Promise<Models.ColumnIndexList["indexes"]> {
+  const indexes: Models.ColumnIndexList["indexes"] = [];
   let offset = 0;
 
   while (true) {
-    const page = await databases.listIndexes({
+    const page = await tablesDB.listIndexes({
       databaseId: DATABASE_ID,
-      collectionId,
+      tableId,
       queries: [Query.limit(PAGE_SIZE), Query.offset(offset)],
     });
     indexes.push(...page.indexes);

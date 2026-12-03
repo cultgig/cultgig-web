@@ -3,20 +3,20 @@ import type { Models } from "node-appwrite";
 import {
   createAppwriteAdminClient,
   getErrorCode,
-  listAllAttributes,
+  listAllColumns,
   listAllIndexes,
 } from "./client.ts";
 import {
   DATABASE_ID,
-  schema,
-  type AttributeSchema,
+  tables,
+  type ColumnSchema,
   type IndexSchema,
 } from "./schema.ts";
 
-type ExistingAttribute = Models.AttributeList["attributes"][number];
-type ExistingIndex = Models.IndexList["indexes"][number];
+type ExistingColumn = Models.ColumnList["columns"][number];
+type ExistingIndex = Models.ColumnIndexList["indexes"][number];
 
-function attributeMatches(expected: AttributeSchema, actual: ExistingAttribute): boolean {
+function columnMatches(expected: ColumnSchema, actual: ExistingColumn): boolean {
   return (
     actual.type === expected.type &&
     actual.required === expected.required &&
@@ -30,15 +30,15 @@ function attributeMatches(expected: AttributeSchema, actual: ExistingAttribute):
 
 function indexMatches(expected: IndexSchema, actual: ExistingIndex): boolean {
   return actual.type === expected.type &&
-    JSON.stringify(actual.attributes) === JSON.stringify(expected.attributes);
+    JSON.stringify(actual.columns) === JSON.stringify(expected.columns);
 }
 
 async function main(): Promise<void> {
-  const databases = createAppwriteAdminClient();
+  const tablesDB = createAppwriteAdminClient();
   const issues: string[] = [];
 
   try {
-    const database = await databases.get({ databaseId: DATABASE_ID });
+    const database = await tablesDB.get({ databaseId: DATABASE_ID });
     if (database.name !== "cultgigdb") {
       issues.push(`Expected database "${DATABASE_ID}" to be named "cultgigdb".`);
     }
@@ -47,13 +47,13 @@ async function main(): Promise<void> {
     throw new Error(`Database "${DATABASE_ID}" is unavailable: ${message}`);
   }
 
-  for (const collection of schema) {
-    let remote: Models.Collection;
+  for (const table of tables) {
+    let remote: Models.Table;
     try {
-      remote = await databases.getCollection(DATABASE_ID, collection.id);
+      remote = await tablesDB.getTable({ databaseId: DATABASE_ID, tableId: table.id });
     } catch (error) {
       if (getErrorCode(error) === 404) {
-        issues.push(`Missing collection: ${collection.id}`);
+        issues.push(`Missing table: ${table.id}`);
         continue;
       }
       throw error;
@@ -61,40 +61,40 @@ async function main(): Promise<void> {
 
     const permissions = remote.$permissions ?? [];
     if (permissions.length > 0) {
-      issues.push(`${collection.id}: collection-level permissions must be empty (found ${permissions.length}).`);
+      issues.push(`${table.id}: table-level permissions must be empty (found ${permissions.length}).`);
     }
     if (permissions.some((permission) => /read\s*\(\s*["']?any["']?\s*\)/i.test(permission))) {
-      issues.push(`${collection.id}: collection-level read permission for "any" is not allowed.`);
+      issues.push(`${table.id}: table-level read permission for "any" is not allowed.`);
     }
-    if (remote.documentSecurity !== true) {
-      issues.push(`${collection.id}: documentSecurity must be true.`);
+    if (remote.rowSecurity !== true) {
+      issues.push(`${table.id}: rowSecurity must be true.`);
     }
 
-    const attributes = new Map(
-      (await listAllAttributes(databases, collection.id)).map((attribute) => [attribute.key, attribute]),
+    const columns = new Map(
+      (await listAllColumns(tablesDB, table.id)).map((column) => [column.key, column]),
     );
-    for (const expected of collection.attributes) {
-      const actual = attributes.get(expected.key);
+    for (const expected of table.columns) {
+      const actual = columns.get(expected.key);
       if (!actual) {
-        issues.push(`${collection.id}: missing attribute "${expected.key}".`);
-      } else if (!attributeMatches(expected, actual)) {
-        issues.push(`${collection.id}.${expected.key}: attribute definition does not match schema.`);
+        issues.push(`${table.id}: missing column "${expected.key}".`);
+      } else if (!columnMatches(expected, actual)) {
+        issues.push(`${table.id}.${expected.key}: column definition does not match schema.`);
       } else if (actual.status !== "available") {
-        issues.push(`${collection.id}.${expected.key}: attribute status is ${actual.status}.`);
+        issues.push(`${table.id}.${expected.key}: column status is ${actual.status}.`);
       }
     }
 
     const indexes = new Map(
-      (await listAllIndexes(databases, collection.id)).map((index) => [index.key, index]),
+      (await listAllIndexes(tablesDB, table.id)).map((index) => [index.key, index]),
     );
-    for (const expected of collection.indexes) {
+    for (const expected of table.indexes) {
       const actual = indexes.get(expected.key);
       if (!actual) {
-        issues.push(`${collection.id}: missing index "${expected.key}".`);
+        issues.push(`${table.id}: missing index "${expected.key}".`);
       } else if (!indexMatches(expected, actual)) {
-        issues.push(`${collection.id}.${expected.key}: index definition does not match schema.`);
+        issues.push(`${table.id}.${expected.key}: index definition does not match schema.`);
       } else if (actual.status !== "available") {
-        issues.push(`${collection.id}.${expected.key}: index status is ${actual.status}.`);
+        issues.push(`${table.id}.${expected.key}: index status is ${actual.status}.`);
       }
     }
   }
@@ -106,7 +106,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  console.log(`Appwrite schema verified: ${schema.length} collections; collection permissions are empty.`);
+  console.log(`Appwrite schema verified: ${tables.length} tables; table permissions are empty.`);
 }
 
 void main().catch((error: unknown) => {

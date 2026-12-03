@@ -1,11 +1,11 @@
 export const DATABASE_ID = "cultgigdb-waitlist";
 
-export type AttributeType = "string" | "integer" | "float" | "boolean" | "enum";
+export type ColumnType = "string" | "integer" | "float" | "boolean" | "enum";
 export type IndexType = "key" | "unique" | "fulltext";
 
-export interface AttributeSchema {
+export interface ColumnSchema {
   key: string;
-  type: AttributeType;
+  type: ColumnType;
   required: boolean;
   size?: number;
   array?: boolean;
@@ -18,14 +18,14 @@ export interface AttributeSchema {
 export interface IndexSchema {
   key: string;
   type: IndexType;
-  attributes: readonly string[];
+  columns: readonly string[];
 }
 
-export interface CollectionSchema {
+export interface TableSchema {
   id: string;
-  documentSecurity: true;
-  collectionPermissions: readonly string[];
-  attributes: readonly AttributeSchema[];
+  rowSecurity: true;
+  tablePermissions: readonly string[];
+  columns: readonly ColumnSchema[];
   indexes: readonly IndexSchema[];
   securityNote?: string;
 }
@@ -35,9 +35,9 @@ const str = (
   size = 255,
   required = true,
   description?: string,
-): AttributeSchema => ({ key, type: "string", size, required, description });
+): ColumnSchema => ({ key, type: "string", size, required, description });
 
-const strArray = (key: string, size = 255): AttributeSchema => ({
+const strArray = (key: string, size = 255): ColumnSchema => ({
   key,
   type: "string",
   size,
@@ -45,64 +45,64 @@ const strArray = (key: string, size = 255): AttributeSchema => ({
   array: true,
 });
 
-const int = (key: string, required = true): AttributeSchema => ({
+const int = (key: string, required = true): ColumnSchema => ({
   key,
   type: "integer",
   required,
 });
 
-const float = (key: string, required = true): AttributeSchema => ({
+const float = (key: string, required = true): ColumnSchema => ({
   key,
   type: "float",
   required,
 });
 
-const bool = (key: string): AttributeSchema => ({
+const bool = (key: string): ColumnSchema => ({
   key,
   type: "boolean",
   required: true,
 });
 
-const enm = (key: string, elements: readonly string[], required = true): AttributeSchema => ({
+const enm = (key: string, elements: readonly string[], required = true): ColumnSchema => ({
   key,
   type: "enum",
   required,
   elements,
 });
 
-const keyIndex = (key: string, ...attributes: string[]): IndexSchema => ({
+const keyIndex = (key: string, ...columns: string[]): IndexSchema => ({
   key,
   type: "key",
-  attributes,
+  columns,
 });
 
-const uniqueIndex = (key: string, ...attributes: string[]): IndexSchema => ({
+const uniqueIndex = (key: string, ...columns: string[]): IndexSchema => ({
   key,
   type: "unique",
-  attributes,
+  columns,
 });
 
-const fulltextIndex = (key: string, attribute: string): IndexSchema => ({
+const fulltextIndex = (key: string, column: string): IndexSchema => ({
   key,
   type: "fulltext",
-  attributes: [attribute],
+  columns: [column],
 });
 
 const timestamps = [str("createdAt", 64), str("updatedAt", 64)] as const;
 
-function collection(
+function table(
   id: string,
-  attributes: readonly AttributeSchema[],
+  columns: readonly ColumnSchema[],
   indexes: readonly IndexSchema[] = [],
   securityNote?: string,
-): CollectionSchema {
-  const keys = new Set(attributes.map(({ key }) => key));
+): TableSchema {
+  const keys = new Set(columns.map(({ key }) => key));
   return {
     id,
-    documentSecurity: true,
-    collectionPermissions: [],
-    attributes: [
-      ...attributes,
+    rowSecurity: true,
+    tablePermissions: [],
+    columns: [
+      ...columns,
       ...timestamps.filter(({ key }) => !keys.has(key)),
     ],
     indexes,
@@ -128,8 +128,8 @@ const categories = [
   "other-creative-professionals",
 ] as const;
 
-export const schema: readonly CollectionSchema[] = [
-  collection("users", [
+export const tables: readonly TableSchema[] = [
+  table("users", [
     str("email", 320),
     str("displayName", 128),
     str("phone", 32),
@@ -150,7 +150,7 @@ export const schema: readonly CollectionSchema[] = [
   ], [
     uniqueIndex("email_unique", "email"),
   ]),
-  collection("userSettings", [
+  table("userSettings", [
     str("userId", 64),
     bool("notifEmail"),
     bool("notifMessages"),
@@ -161,7 +161,7 @@ export const schema: readonly CollectionSchema[] = [
     bool("showCityOnProfile"),
     strArray("blockedUserIds", 64),
   ]),
-  collection("artistProfiles", [
+  table("artistProfiles", [
     str("ownerUserId", 64),
     str("slug", 128),
     bool("isSample"),
@@ -207,7 +207,7 @@ export const schema: readonly CollectionSchema[] = [
     keyIndex("starting_price", "startingPriceInr"),
     fulltextIndex("search_text_fulltext", "searchText"),
   ]),
-  collection("servicePackages", [
+  table("servicePackages", [
     str("artistProfileId", 64),
     str("ownerUserId", 64),
     str("title", 128),
@@ -223,7 +223,7 @@ export const schema: readonly CollectionSchema[] = [
   ], [
     keyIndex("artist_profile", "artistProfileId"),
   ]),
-  collection("portfolioItems", [
+  table("portfolioItems", [
     str("artistProfileId", 64),
     str("ownerUserId", 64),
     enm("type", ["image", "audio", "video"]),
@@ -239,7 +239,7 @@ export const schema: readonly CollectionSchema[] = [
   ], [
     keyIndex("artist_profile", "artistProfileId"),
   ]),
-  collection("availabilityBlocks", [
+  table("availabilityBlocks", [
     str("artistProfileId", 64),
     str("ownerUserId", 64),
     str("date", 10, true, "Calendar date in YYYY-MM-DD format."),
@@ -248,7 +248,7 @@ export const schema: readonly CollectionSchema[] = [
   ], [
     uniqueIndex("artist_date_unique", "artistProfileId", "date"),
   ]),
-  collection("gigs", [
+  table("gigs", [
     bool("isSample"),
     str("clientId", 64),
     str("clientDisplayName", 128),
@@ -288,7 +288,7 @@ export const schema: readonly CollectionSchema[] = [
     keyIndex("client", "clientId"),
     fulltextIndex("title_fulltext", "title"),
   ]),
-  collection("applications", [
+  table("applications", [
     str("gigId", 64),
     str("artistProfileId", 64),
     str("artistUserId", 64),
@@ -307,7 +307,7 @@ export const schema: readonly CollectionSchema[] = [
     keyIndex("artist_user", "artistUserId"),
     uniqueIndex("gig_profile_unique", "gigId", "artistProfileId"),
   ]),
-  collection("conversations", [
+  table("conversations", [
     bool("isSample"),
     str("subject", 256),
     str("clientUserId", 64),
@@ -328,7 +328,7 @@ export const schema: readonly CollectionSchema[] = [
     keyIndex("artist_user", "artistUserId"),
     uniqueIndex("thread_participants_unique", "gigId", "applicationId", "clientUserId", "artistUserId"),
   ]),
-  collection("messages", [
+  table("messages", [
     str("conversationId", 64),
     str("senderUserId", 64, false),
     enm("senderRole", ["artist", "client", "system"]),
@@ -339,7 +339,7 @@ export const schema: readonly CollectionSchema[] = [
   ], [
     keyIndex("conversation_created", "conversationId", "createdAt"),
   ]),
-  collection("messageOriginals", [
+  table("messageOriginals", [
     str("messageId", 64),
     str("conversationId", 64),
     str("senderUserId", 64),
@@ -348,7 +348,7 @@ export const schema: readonly CollectionSchema[] = [
   ], [
     uniqueIndex("message_unique", "messageId"),
   ], "Server-only. Never grant participants document read permissions."),
-  collection("proposals", [
+  table("proposals", [
     str("conversationId", 64),
     int("version"),
     str("proposedByUserId", 64),
@@ -371,7 +371,7 @@ export const schema: readonly CollectionSchema[] = [
   ], [
     uniqueIndex("conversation_version_unique", "conversationId", "version"),
   ]),
-  collection("bookings", [
+  table("bookings", [
     bool("isSample"),
     str("conversationId", 64),
     str("gigId", 64, false),
@@ -436,7 +436,7 @@ export const schema: readonly CollectionSchema[] = [
     keyIndex("event_date", "eventDate"),
     uniqueIndex("order_unique", "providerOrderId"),
   ]),
-  collection("paymentRecords", [
+  table("paymentRecords", [
     str("bookingId", 64),
     str("clientUserId", 64),
     str("artistUserId", 64),
@@ -448,7 +448,7 @@ export const schema: readonly CollectionSchema[] = [
     str("rawEventId", 128, false),
     str("createdAt", 64),
   ]),
-  collection("payoutAccounts", [
+  table("payoutAccounts", [
     str("artistUserId", 64),
     str("providerAccountId", 128, false),
     enm("status", ["not_started", "details_needed", "in_review", "active", "rejected"]),
@@ -458,7 +458,7 @@ export const schema: readonly CollectionSchema[] = [
   ], [
     uniqueIndex("artist_user_unique", "artistUserId"),
   ]),
-  collection("payoutRecords", [
+  table("payoutRecords", [
     str("bookingId", 64),
     str("artistUserId", 64),
     int("amountPaise"),
@@ -466,7 +466,7 @@ export const schema: readonly CollectionSchema[] = [
     enm("status", ["held", "released", "failed", "reversed"]),
     str("releasedAt", 64, false),
   ]),
-  collection("notifications", [
+  table("notifications", [
     str("userId", 64),
     enm("kind", [
       "message",
@@ -490,7 +490,7 @@ export const schema: readonly CollectionSchema[] = [
   ], [
     keyIndex("user_created", "userId", "createdAt"),
   ]),
-  collection("reviews", [
+  table("reviews", [
     str("bookingId", 64),
     str("reviewerUserId", 64),
     str("reviewerName", 128),
@@ -510,7 +510,7 @@ export const schema: readonly CollectionSchema[] = [
     keyIndex("artist_profile", "artistProfileId"),
     uniqueIndex("booking_unique", "bookingId"),
   ]),
-  collection("reports", [
+  table("reports", [
     str("reporterUserId", 64, false),
     enm("targetType", ["user", "artist_profile", "gig", "review", "booking"]),
     str("targetId", 64),
@@ -518,7 +518,7 @@ export const schema: readonly CollectionSchema[] = [
     str("details", 2000),
     enm("status", ["open", "reviewing", "closed"]),
   ]),
-  collection("supportTickets", [
+  table("supportTickets", [
     str("userId", 64, false),
     enm("issueType", [
       "booking_issue",
@@ -534,20 +534,20 @@ export const schema: readonly CollectionSchema[] = [
     str("message", 4000),
     enm("status", ["recorded_demo", "submitted"]),
   ]),
-  collection("savedGigs", [
+  table("savedGigs", [
     str("artistUserId", 64),
     str("gigId", 64),
   ], [
     uniqueIndex("artist_gig_unique", "artistUserId", "gigId"),
   ]),
-  collection("webhookEvents", [
+  table("webhookEvents", [
     str("eventKey", 256),
     str("type", 128),
     str("receivedAt", 64),
   ], [
     uniqueIndex("event_key_unique", "eventKey"),
   ]),
-  collection("auditEvents", [
+  table("auditEvents", [
     str("actorUserId", 64, false),
     str("action", 128),
     str("entityType", 128),
@@ -555,7 +555,7 @@ export const schema: readonly CollectionSchema[] = [
     str("meta", 4000, true, "JSON-encoded audit metadata."),
     str("createdAt", 64),
   ]),
-  collection("rateLimits", [
+  table("rateLimits", [
     str("key", 256),
     int("count"),
     str("windowStart", 64),
