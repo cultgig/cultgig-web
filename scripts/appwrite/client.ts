@@ -15,6 +15,7 @@ export function createAppwriteAdminClient() {
   const endpoint = process.env.APPWRITE_ENDPOINT?.trim();
   const projectId = process.env.APPWRITE_PROJECT_ID?.trim();
   const apiKey = process.env.APPWRITE_API_KEY?.trim();
+  const configuredDatabaseId = process.env.APPWRITE_DATABASE_ID?.trim();
   const missing = [
     !endpoint && "APPWRITE_ENDPOINT",
     !projectId && "APPWRITE_PROJECT_ID",
@@ -23,6 +24,9 @@ export function createAppwriteAdminClient() {
 
   if (missing.length) {
     throw new Error(`Missing server environment variable(s): ${missing.join(", ")}. Set them in .env.local.`);
+  }
+  if (configuredDatabaseId && configuredDatabaseId !== DATABASE_ID) {
+    throw new Error(`APPWRITE_DATABASE_ID must be "${DATABASE_ID}" or unset for this schema.`);
   }
 
   const client = new Client()

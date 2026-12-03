@@ -2,6 +2,7 @@ import type { Models } from "node-appwrite";
 
 import {
   createAppwriteAdminClient,
+  getErrorCode,
   listAllAttributes,
   listAllIndexes,
 } from "./client.ts";
@@ -48,8 +49,11 @@ async function main(): Promise<void> {
     try {
       remote = await databases.getCollection(DATABASE_ID, collection.id);
     } catch (error) {
-      issues.push(`Missing collection: ${collection.id}`);
-      continue;
+      if (getErrorCode(error) === 404) {
+        issues.push(`Missing collection: ${collection.id}`);
+        continue;
+      }
+      throw error;
     }
 
     const permissions = remote.$permissions ?? [];

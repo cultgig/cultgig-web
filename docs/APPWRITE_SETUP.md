@@ -50,14 +50,16 @@ APPWRITE_PROJECT_ID=<project id>
 APPWRITE_API_KEY=<server API key>
 ```
 
-Never prefix the API key with `VITE_`. From the project root, run:
+Never prefix the API key with `VITE_` or commit `.env.local`. Give this key only the
+`databases.read` and `databases.write` scopes. From the project root, run:
 
 ```sh
 npm run appwrite:setup
 ```
 
 The script creates database `cultgig`, provisions every declared collection, attribute and index,
-enables document security, and leaves collection-level and default document permissions empty.
+enables document security, and leaves collection-level permissions empty. Documents receive no
+permissions from this setup; trusted Functions must assign any necessary document read permissions.
 It is safe to run again; when no changes are needed it prints `up to date`. The script prints the
 database and collection IDs to add to your public `.env` / deployment environment variables.
 

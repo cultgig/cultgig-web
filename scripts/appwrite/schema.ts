@@ -25,7 +25,6 @@ export interface CollectionSchema {
   id: string;
   documentSecurity: true;
   collectionPermissions: readonly string[];
-  defaultDocumentPermissions: readonly string[];
   attributes: readonly AttributeSchema[];
   indexes: readonly IndexSchema[];
   securityNote?: string;
@@ -102,7 +101,6 @@ function collection(
     id,
     documentSecurity: true,
     collectionPermissions: [],
-    defaultDocumentPermissions: [],
     attributes: [
       ...attributes,
       ...timestamps.filter(({ key }) => !keys.has(key)),
