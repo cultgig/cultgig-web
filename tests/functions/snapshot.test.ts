@@ -153,12 +153,57 @@ function seedMarketplace(db: FakeDb) {
     email: "private@example.test",
     phone: "+91-1111111111",
   });
+  db.seed("conversations", "conversation-a-c", {
+    clientUserId: "client-c",
+    clientName: "Client C",
+    artistUserId: "artist-a",
+    artistProfileId: "profile-a",
+    artistName: "Artist A",
+    artistSlug: "artist-a",
+    category: "music-and-bands",
+    city: "Mumbai",
+    lastReadAt: "{}",
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  });
   db.seed("messages", "message-b-c", {
     conversationId: "conversation-b-c",
     senderUserId: "artist-b",
     senderRole: "artist",
     senderName: "Artist B",
     body: "Private conversation message",
+    createdAt: timestamp,
+  });
+  for (let index = 0; index < 205; index += 1) {
+    db.seed("messages", `message-a-${index}`, {
+      conversationId: "conversation-a-c",
+      senderUserId: "artist-a",
+      senderRole: "artist",
+      senderName: "Artist A",
+      body: `Message ${index}`,
+      createdAt: new Date(Date.parse(timestamp) + index * 1_000).toISOString(),
+    });
+  }
+  db.seed("proposals", "proposal-a-v1", {
+    conversationId: "conversation-a-c",
+    version: 1,
+    proposedByUserId: "artist-a",
+    proposedByRole: "artist",
+    proposedByName: "Artist A",
+    amountPaise: 100_000,
+    currency: "INR",
+    status: "pending",
+    createdAt: timestamp,
+  });
+  db.seed("proposals", "proposal-a-v2", {
+    conversationId: "conversation-a-c",
+    version: 2,
+    proposedByUserId: "artist-a",
+    proposedByRole: "artist",
+    proposedByName: "Artist A",
+    amountPaise: 120_000,
+    currency: "INR",
+    status: "pending",
     createdAt: timestamp,
   });
   db.seed("bookings", "booking-b-c", {
@@ -265,7 +310,12 @@ describe("snapshot action visibility", () => {
     });
     expect(data.gigs.map((gig) => gig.id)).toEqual(["public-gig"]);
     expect(data.applications.map((application) => application.id)).toEqual(["application-a"]);
-    expect(data.conversations).toEqual([]);
+    expect(data.conversations).toHaveLength(1);
+    expect(data.conversations[0]?.id).toBe("conversation-a-c");
+    expect(data.conversations[0]?.messages).toHaveLength(200);
+    expect(data.conversations[0]?.messages[0]?.body).toBe("Message 5");
+    expect(data.conversations[0]?.messages.at(-1)?.body).toBe("Message 204");
+    expect(data.conversations[0]?.proposals.map((proposal) => proposal.version)).toEqual([1, 2]);
     expect(data.bookings.map((booking) => booking.id)).toEqual(["booking-a"]);
     expect(data.notifications.map((notification) => notification.id)).toEqual(["notification-a"]);
     expect(data.reviews.map((review) => review.id)).toEqual(["published-review", "private-review"]);
