@@ -138,6 +138,34 @@ describe("Cultgig Function router", () => {
       expect(await db.getRow("users", "user-1")).toMatchObject({ activeRole: "client" });
     });
 
+    it("adds a selected second role and only switches to roles already enabled", async () => {
+      const db = new FakeDb();
+      db.seed("users", "user-1", {
+        status: "active",
+        roles: ["client"],
+        activeRole: "client",
+        onboardingArtist: "complete",
+      });
+      const dependencies = createRouterDependencies(db, () => undefined, () => fixedNow);
+
+      await expect(routeRequest(
+        { action: "setActiveRole", payload: { role: "artist" } },
+        "user-1",
+        dependencies,
+      )).resolves.toMatchObject({ ok: false, code: "forbidden" });
+      await expect(routeRequest(
+        { action: "addRole", payload: { role: "artist" } },
+        "user-1",
+        dependencies,
+      )).resolves.toMatchObject({ ok: true });
+
+      expect(await db.getRow("users", "user-1")).toMatchObject({
+        roles: ["client", "artist"],
+        activeRole: "artist",
+        onboardingArtist: "not_started",
+      });
+    });
+
     it("only completes artist onboarding through the validated artist action", async () => {
       const db = new FakeDb();
       db.seed("users", "artist-user", {

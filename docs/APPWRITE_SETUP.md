@@ -123,6 +123,14 @@ identity only from Appwrite's `x-appwrite-user-id` header. It uses the Function 
 environment variables, with Appwrite's runtime-provided `x-appwrite-key` as a fallback. Provision
 the schema, including `clientProfiles` and `savedArtists`, with `npm run appwrite:setup`.
 
+Account roles and onboarding state are stored only in the server-owned `users` row, never in
+editable Appwrite account preferences. `bootstrapUser` creates the user and default settings
+idempotently; `setActiveRole` can only select an enabled role; `addRole` is the only way to enable
+the second role. `updateAccount` validates profile fields on the server, and only a valid
+`saveArtistOnboarding` request from an account with the artist role can change artist onboarding
+state. First-time Google sign-ins are bootstrapped as clients and can choose another role from
+`/onboarding`.
+
 The CLI configuration is in `appwrite.config.json`. `npm run fn:deploy` synchronizes the shared
 domain/types, then runs `appwrite push functions`; deployment compiles TypeScript to JavaScript.
 `npm run verify` checks that the committed shared copies match `src/domain/` and `src/types/`.
