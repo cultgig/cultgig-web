@@ -20,6 +20,8 @@ function resolveMode(): AppMode {
   return import.meta.env.DEV ? "demo" : "production";
 }
 
+const paymentsEnabledValue = readEnv("VITE_PAYMENTS_ENABLED");
+
 export const appConfig = {
   mode: resolveMode(),
   siteUrl: readEnv("VITE_SITE_URL") || "https://www.cultgig.com",
@@ -44,7 +46,8 @@ export const appConfig = {
     cloudinaryCloudName: readEnv("VITE_CLOUDINARY_CLOUD_NAME"),
   },
   googleOAuthEnabled: readEnv("VITE_GOOGLE_OAUTH_ENABLED") === "true",
-  paymentsEnabled: readEnv("VITE_PAYMENTS_ENABLED") === "true",
+  paymentsEnabled: paymentsEnabledValue === "true",
+  paymentsEnabledConfigured: paymentsEnabledValue === "true" || paymentsEnabledValue === "false",
   razorpayKeyId: readEnv("VITE_RAZORPAY_KEY_ID"),
 } as const;
 
@@ -136,11 +139,15 @@ export function configurationReadiness(): ReadinessItem[] {
     {
       id: "payments-enabled",
       label: "PAYMENTS_ENABLED",
-      status: appConfig.paymentsEnabled ? "ready" : "blocked",
-      detail: appConfig.paymentsEnabled
-        ? "Payments are enabled; server-side payment controls must still be verified."
-        : "Payments are disabled. Keep disabled until provider approval and server-side controls are ready.",
-      required: false,
+      status: appConfig.paymentsEnabledConfigured
+        ? appConfig.paymentsEnabled ? "ready" : "blocked"
+        : inDemo ? "demo" : "missing",
+      detail: !appConfig.paymentsEnabledConfigured
+        ? "Set VITE_PAYMENTS_ENABLED explicitly to true or false."
+        : appConfig.paymentsEnabled
+          ? "Payments are enabled; server-side payment controls must still be verified."
+          : "Payments are disabled. Keep disabled until provider approval and server-side controls are ready.",
+      required: !inDemo && !appConfig.paymentsEnabledConfigured,
     },
   ];
   return items;

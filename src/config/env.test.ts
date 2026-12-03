@@ -92,4 +92,12 @@ describe("configurationReadiness", () => {
       reason: expect.stringContaining("Missing required production configuration"),
     });
   });
+
+  it("requires PAYMENTS_ENABLED to be explicitly configured in production", async () => {
+    stubConfig({ VITE_PAYMENTS_ENABLED: "" });
+    const { configurationReadiness, getMissingRequiredConfiguration } = await loadEnvironment();
+
+    expect(getMissingRequiredConfiguration()).toContain("PAYMENTS_ENABLED");
+    expect(configurationReadiness().find(({ id }) => id === "payments-enabled")?.status).toBe("missing");
+  });
 });
