@@ -117,7 +117,7 @@ async function optionalRow(db: Database, tableId: string, id: string): Promise<D
   }
 }
 
-function mapViewer(row: DbRow | null, account: AppwriteUser | null, userId: string): UserAccount | null {
+export function mapViewer(row: DbRow | null, account: AppwriteUser | null, userId: string): UserAccount | null {
   if (!row && !account) return null;
   if (row && row.status !== undefined && row.status !== "active") return null;
 

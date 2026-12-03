@@ -413,7 +413,17 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
 
     async setActiveRole(role) {
       mutate((_db, viewer) => {
-        ensureRole(viewer, role);
+        if (!viewer.roles.includes(role)) throw new DomainError("forbidden", "You haven't enabled that role.");
+        viewer.activeRole = role;
+      });
+    },
+
+    async addRole(role) {
+      mutate((_db, viewer) => {
+        if (!viewer.roles.includes(role)) {
+          viewer.roles = [...viewer.roles, role];
+          viewer.onboarding = { ...viewer.onboarding, [role]: "not_started" };
+        }
         viewer.activeRole = role;
       });
     },
