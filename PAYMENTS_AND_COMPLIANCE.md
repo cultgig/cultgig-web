@@ -36,7 +36,7 @@ Cultgig is evaluating the following India-compliant split-payment architectures:
    │ 1. Accepts versioned proposal (Proposal vN)
    │ 2. Requests checkout order (POST /api/payments/create-order { bookingId })
    ▼
-[Trusted Backend / Appwrite Function]
+[Trusted Express API]
    │ 3. Verifies auth session, buyer == booking.clientId, booking.status == 'awaiting_payment'
    │ 4. Computes grossAmount (paise), disclosed platformFee (paise), taxes, artistShare (paise)
    │    from immutable server-side accepted proposal record (NEVER trusts client amounts)

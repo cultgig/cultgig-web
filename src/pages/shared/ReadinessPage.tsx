@@ -33,7 +33,7 @@ export default function ReadinessPage() {
           );
         })}
       </ul>
-      <p className="type-body-sm text-ink-secondary">Setup guides: docs/APPWRITE_SETUP.md, docs/INTEGRATIONS.md in the repository.</p>
+      <p className="type-body-sm text-ink-secondary">Setup guide: docs/INTEGRATIONS.md in the repository.</p>
     </main>
   );
 }

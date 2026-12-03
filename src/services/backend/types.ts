@@ -61,7 +61,7 @@ export interface AuthResult {
 }
 
 export interface AuthApi {
-  readonly provider: "demo" | "appwrite";
+  readonly provider: "demo" | "clerk";
   getSessionUser(): Promise<UserAccount | null>;
   signUp(input: SignUpInput): Promise<AuthResult>;
   signIn(email: string, password: string): Promise<UserAccount>;
@@ -102,7 +102,7 @@ export interface ApplicationInput {
 }
 
 export interface MarketplaceApi {
-  readonly provider: "demo" | "appwrite";
+  readonly provider: "demo" | "clerk";
   snapshot(): Promise<MarketplaceSnapshot>;
 
   // Account & roles

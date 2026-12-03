@@ -3,9 +3,8 @@ import { DomainError } from "@/domain/errors";
 /**
  * Portfolio media handling.
  * - Validates type and size before anything is read.
- * - Images are downscaled in the browser (max 1600px, JPEG) so demo storage stays small; in
- *   production the same prepared blob is uploaded to the Appwrite storage bucket, whose own
- *   server-side file-type and size limits are the real enforcement.
+ * - Images are downscaled in the browser (max 1600px, JPEG) so demo storage stays small; production
+ *   uploads are validated and signed by the API before going to Cloudinary.
  * - Audio and video are linked (https only) rather than uploaded in demo mode.
  */
 

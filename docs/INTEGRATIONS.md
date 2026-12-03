@@ -1,101 +1,51 @@
-# Integrations: Google sign-in, email (SMTP) and payments
+# Integrations
 
-Each integration is **off** until it is configured and tested. The app never pretends an
-integration works: Google sign-in shows as unavailable, demo mode never sends email, and checkout
-never marks anything as paid.
+Provider features stay off until configured, tested end to end, and approved for launch. Demo mode
+does not send email or collect real payments.
 
----
+## API and database
 
-## Google OAuth (via Appwrite)
+The API is a Node.js/Express service in `server/`, authenticated with Clerk and backed by MongoDB.
+Set the server-only variables from `.env.example` in the API environment. The production frontend
+adapter is not wired yet; keep `VITE_APP_MODE=demo` for normal local use.
 
-1. In **Google Cloud Console → APIs & Services → Credentials**, create an *OAuth client ID* of type
-   *Web application*.
-2. In the **Appwrite Console → Auth → Settings → OAuth2 Providers → Google**, enable Google and paste
-   the client ID and secret. Appwrite shows a **redirect URI** — add it to the Google client's
-   *Authorised redirect URIs*.
-3. Make sure your domains are added as Web platforms in Appwrite (see `APPWRITE_SETUP.md`).
-4. Set `VITE_GOOGLE_OAUTH_ENABLED=true` and redeploy.
-5. Test: *Continue with Google* → Google consent → back to `/auth/callback` → your workspace.
-   A failed or cancelled sign-in returns to `/sign-in?error=oauth` with a clear message.
+## Clerk and Google OAuth
 
-The Google client secret lives only in the Appwrite console. It must never appear in `.env`.
+1. Configure the Clerk application for the production frontend and API origins.
+2. Add Google as an OAuth provider in Clerk and configure its redirect URLs with Google Cloud.
+3. Set `VITE_CLERK_PUBLISHABLE_KEY` in the frontend and `CLERK_SECRET_KEY`,
+   `CLERK_PUBLISHABLE_KEY`, and `CLERK_WEBHOOK_SECRET` in the API environment.
+4. Set `VITE_GOOGLE_OAUTH_ENABLED=true` only after a complete sign-in and webhook test.
 
-## Email (SMTP)
+Keep all secret credentials in the server environment, never in `VITE_*` variables.
 
-Appwrite sends verification and password-recovery emails through your SMTP provider.
+## Transactional email
 
-1. Choose a transactional provider (e.g. Amazon SES, Postmark, SendGrid, Zoho ZeptoMail).
-2. Verify your sending domain (SPF, DKIM and DMARC records).
-3. In **Appwrite → Settings → SMTP**, enter the host, port, username, password and sender address.
-4. Send a test verification email to yourself. Only then treat email as live.
+Use Resend for transactional email. Verify the sending domain (SPF, DKIM and DMARC), then configure
+`RESEND_API_KEY` and `EMAIL_FROM` in the API environment and test delivery before enabling account
+verification or marketplace notifications.
 
-Marketplace emails (new inquiry, application, proposal received, counter-offer, offer accepted,
-booking confirmed, reminders, cancellation, review request) should be sent by the `notifications`
-Function, respecting each user's settings (`UserSettings.notifications`). The in-app notification
-centre already shows all of these events.
+## Cloudinary media
+
+Set `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` only in the API
+environment. The browser may use the cloud name; upload authorization must be generated server-side.
 
 ## Payments
 
-### Status: not active — and intentionally so
+### Status: disabled
 
-Cultgig sells human creative services from many independent artists. That is a **multi-vendor
-marketplace**, which most payment gateways treat as a separate, higher-scrutiny category. See
-`PAYMENTS_AND_COMPLIANCE.md` for the provider assessment (including why Dodo Payments is excluded).
+Cultgig is a multi-vendor marketplace and needs written provider approval, seller verification, and
+legal review before live transactions. Keep `PAYMENTS_ENABLED=false` and `VITE_PAYMENTS_ENABLED=false`.
 
-### Blockers before going live
+The existing Vercel order and verification routes are an unsafe integration prototype: they do not
+reconcile trusted booking state or verify the full server-side payment lifecycle. Do not deploy them
+for real booking collection. Production payment creation and webhook handling must live in Express,
+use server-calculated integer paise, verify Razorpay's raw-body signature, and be idempotent.
 
-1. A registered legal entity, bank account, PAN/GSTIN and published policies.
-2. **Written approval** from a marketplace provider such as **Razorpay Route** or **Cashfree Easy
-   Split** for Cultgig's categories and fund flow.
-3. Artist KYC and bank verification through the provider's linked-account onboarding.
-4. Server-side Functions (below) deployed and tested in the provider's test mode.
+Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in the API
+environment. `VITE_RAZORPAY_KEY_ID` is public and must never be treated as a secret.
 
-### How it plugs in
+## Free-tier deployment
 
-The UI already has: checkout (`/checkout/:bookingId`), payment pending/success/failure pages,
-transaction history (`/client/payments`), booking payment summaries and artist earnings. They read
-`BookingRecord.paymentStatus` and never decide payment success themselves.
-
-The Vercel API routes provide Razorpay Standard Checkout order creation and signature
-verification (`api/create-order.js`, `api/verify-payment.js`). They are an integration
-foundation only; they do not authorize a marketplace fund flow, persist payment records, or mark
-bookings as paid. Keep both `VITE_PAYMENTS_ENABLED` and `PAYMENTS_ENABLED` false until the blockers
-above are resolved and the full Appwrite payment/webhook Functions are deployed.
-
-Configure these variables in the server environment (and locally in ignored `.env`):
-
-- `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` (server only)
-- `VITE_RAZORPAY_KEY_ID` (public key ID only)
-- `PAYMENTS_ENABLED=true` and `VITE_PAYMENTS_ENABLED=true` only after approval
-
-Use `vercel dev` for local testing of `/api/*`; Vite's `npm run dev` serves only the frontend.
-The order endpoint validates integer paise and INR, but this interim route accepts the amount from
-the browser. Do not deploy it for real booking collection until it is changed to load the
-accepted-proposal amount from trusted server-side data, authenticate the booking owner, and add
-idempotency and webhook reconciliation.
-
-Implement a provider behind this interface in an Appwrite Function (never in the browser):
-
-```ts
-interface PaymentProvider {
-  createOrder(input: { bookingId: string; amountPaise: number; idempotencyKey: string }): Promise<{ orderId: string }>;
-  fetchPaymentStatus(orderId: string): Promise<"pending" | "paid" | "failed">;
-  verifyWebhook(rawBody: string, signature: string): boolean; // HMAC with the webhook secret
-  initiateRefund(paymentId: string, amountPaise: number, idempotencyKey: string): Promise<{ refundId: string }>;
-  createTransfer(paymentId: string, linkedAccountId: string, amountPaise: number): Promise<{ transferId: string }>;
-  fetchSettlement(settlementId: string): Promise<{ status: string; amountPaise: number }>;
-}
-```
-
-Rules the Functions must follow:
-- Read the amount from the **accepted proposal version** in the database. Never accept an amount from
-  the browser. All amounts are integer **paise**.
-- Use an idempotency key per booking so double-clicks can't create two orders.
-- Confirm a booking (`awaiting_payment → confirmed`, actor `system`) **only** from a webhook whose
-  signature you have verified. A browser redirect to `/payment/success` proves nothing — that page
-  says so.
-- Record every payment, refund and transfer in `paymentRecords` / `payoutRecords` and `auditEvents`.
-- Keep the provider key and webhook secret in Function variables only.
-
-When all of that is live, set `VITE_PAYMENTS_ENABLED=true` and replace `createPaymentOrder` in the
-Appwrite backend with a call to your payments Function.
+Use free plans only: a MongoDB Atlas free cluster, a free API service, and a static frontend host.
+Avoid paid database tiers, add-ons, or provider features until explicitly approved.

@@ -21,7 +21,7 @@ During Phase 0 inspection, the following files contained mismatched **Pronto** (
 The following genuine Cultgig modules and assets were preserved in the checkout and form the foundation of the evolved marketplace:
 - `src/styles/tokens.ts` (Authoritative `#6A2E62` plum palette + Lexend typography scale)
 - `src/assets/images/*` (15 local photographic assets) + 5 newly generated Indian creative photography assets (`category_mehendi_artist_*`, `category_mural_artist_*`, `category_saree_stylist_*`, `category_emcee_host_*`, `guide_creative_brief_*`)
-- `src/lib/appwrite.ts`, `appwriteAuth.ts`, `appwriteSubmissions.ts`, `appwriteStorage.ts`
+- Legacy provider integration files (superseded by the current Express API stack)
 - `src/state/onboardingContext.tsx`, `src/types/onboarding.ts`
 - `src/hooks/useFocusTrap.ts`, `usePageMeta.ts`, `useReducedMotion.ts`, `useClickOutside.ts`
 - `src/content/about.ts`, `src/content/faq.ts`, `src/content/images.ts`
@@ -36,7 +36,7 @@ The following genuine Cultgig modules and assets were preserved in the checkout 
 
 ## 2. Technical Gaps, Payment Risks & Legal Blockers
 
-1. **Appwrite Backend Provisioning**: Currently configured via `VITE_APPWRITE_*` env vars for email OTP and lead submission. Full marketplace collections (`artistProfiles`, `gigs`, `applications`, `proposals`, `conversations`, `messages`, `bookings`, `paymentRecords`, `reviews`) and server-side Appwrite Functions are NOT provisioned in this static frontend repo; workspaces operate in clearly labelled **Prototype / Local Preview Mode** backed by typed domain models and session/local persistence until Appwrite collections & functions are deployed.
+1. **API Backend Provisioning**: The Express API and MongoDB models are scaffolded, but production auth and marketplace actions are not yet wired; workspaces operate in clearly labelled **Prototype / Local Preview Mode** backed by typed domain models and browser persistence.
 2. **Cloudinary Signed Uploads**: Requires a server-side signature endpoint (`CLOUDINARY_API_SECRET` must never be placed in `VITE_*`). Client-side upload preview validates MIME type and 10 MB size limit.
 3. **Payment Provider Compliance Blocker**:
    - **Dodo Payments**: Published Merchant Acceptance Policy excludes manual human services (freelancing, custom creative services), multi-vendor marketplaces, and event booking models. Must NOT be used for Cultgig booking checkout without explicit written compliance approval.

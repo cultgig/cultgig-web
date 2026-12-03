@@ -48,7 +48,7 @@ export interface UserAccount {
   roles: MarketplaceRole[];
   activeRole: MarketplaceRole;
   onboarding: Record<MarketplaceRole, OnboardingState>;
-  authProvider: "demo" | "appwrite";
+  authProvider: "demo" | "clerk";
   /** Demo records are illustrative fixtures and never real users. */
   isSample: boolean;
   createdAt: string;

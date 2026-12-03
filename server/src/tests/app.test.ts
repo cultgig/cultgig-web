@@ -28,4 +28,17 @@ describe("API app", () => {
     });
     expect(response.body.requestId).toBeTruthy();
   });
+
+  it("rejects payload fields not accepted by the snapshot action", async () => {
+    const response = await request(app)
+      .post("/api/rpc")
+      .send({ action: "snapshot", payload: { userId: "another-user" } });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({
+      ok: false,
+      code: "invalid_input",
+      message: "The action payload is invalid.",
+    });
+  });
 });

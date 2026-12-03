@@ -96,7 +96,7 @@ details → a conversation opens. The artist replies with an offer, and you nego
 | Area | Status |
 |---|---|
 | Public marketplace: home, search & filters, categories, artist profiles | ✅ Working |
-| Sign up / sign in / verify email / forgot & reset password | ✅ Working in demo mode · ✅ Appwrite auth wired in production mode |
+| Sign up / sign in / verify email / forgot & reset password | ✅ Working in demo mode · ⏳ Production auth integration pending |
 | Artist and client onboarding (with draft save) | ✅ Working (demo) |
 | Artist workspace: profile, portfolio, services, gigs, applications, proposals, availability, earnings | ✅ Working (demo) |
 | Client workspace: dashboard, saved artists, gig wizard, applicants & comparison, bookings, payments | ✅ Working (demo) |
@@ -104,13 +104,13 @@ details → a conversation opens. The artist replies with an offer, and you nego
 | Booking lifecycle with timeline, cancellation, disputes | ✅ Working (demo) |
 | Notifications, verified reviews, reports, blocking, settings | ✅ Working (demo) |
 | Legal & compliance pages (terms, privacy, refunds, cancellation, grievance, cookies, payments, disputes, agreements, accessibility) | ✅ Published as **drafts pending legal review** |
-| Marketplace data on Appwrite (multi-device, multi-user) | ⏳ Needs collections + Functions (`docs/APPWRITE_SETUP.md`) |
-| Google sign-in | ⏳ Needs Google credentials in Appwrite (`docs/INTEGRATIONS.md`) |
-| Transactional email | ⏳ Needs SMTP in Appwrite |
+| Marketplace API and MongoDB data | ⏳ Express API scaffolded; marketplace actions are not wired yet |
+| Google sign-in | ⏳ Configure Google OAuth in Clerk (`docs/INTEGRATIONS.md`) |
+| Transactional email | ⏳ Configure Resend (`docs/INTEGRATIONS.md`) |
 | Online payments and payouts | ⛔ Blocked until a marketplace payment provider approves Cultgig |
 
 **Demo mode is a fully clickable product, but it is not a real backend.** Data lives in one
-browser. Two people on different computers can't talk to each other until Appwrite is connected.
+browser. Two people on different computers can't talk to each other until the API is wired.
 You *can* test both sides in two tabs of the same browser: changes sync between tabs.
 
 ---
@@ -148,14 +148,14 @@ Inquiry → Proposal received → Negotiating → Offer accepted → Awaiting pa
 ## 5. How the code is organised
 
 Stack: **React 18 + TypeScript + Vite**, Tailwind CSS, **shadcn/ui** components (Radix), **Phosphor**
-icons, a small built-in router, and an **Appwrite** adapter. Deployed on **Vercel**.
+icons, a small built-in router, and a typed backend adapter. The API stack is Express, Clerk and MongoDB.
 
 ```
 src/
   app/            App shell, route table (routes.tsx) and route guards
   domain/         ★ Business rules as pure functions: proposals, bookings, gigs, money (unit-tested)
   services/
-    backend/      ★ The Backend interface + demoBackend (browser) + appwriteBackend (production)
+    backend/      ★ The Backend interface + demoBackend (browser) + API adapter (pending)
     storage.ts    Typed browser/in-memory persistence (only services touch localStorage)
     media.ts      Image validation and resizing, https link checks
   state/          MarketplaceContext (loads the viewer's data, runs actions) and selectors
@@ -174,7 +174,7 @@ src/
 
 **The key idea:** pages never decide what's allowed. They call `run((b) => b.market.someAction())`.
 The backend checks who's signed in, applies the rules in `src/domain`, and returns only what that
-person may see. Replacing the demo backend with Appwrite doesn't require touching any page.
+person may see. Replacing the demo backend with the Express API doesn't require touching any page.
 
 ---
 
@@ -223,10 +223,12 @@ All variables are documented in [`.env.example`](.env.example). The important on
 
 | Variable | Meaning |
 |---|---|
-| `VITE_APP_MODE` | `demo` (sample data in the browser) or `production` (Appwrite). Unset: dev = demo, build = production |
-| `VITE_APPWRITE_*` | Public Appwrite endpoint, project, database, bucket and collection IDs |
-| `VITE_GOOGLE_OAUTH_ENABLED` | `true` only after Google is configured in Appwrite |
-| `VITE_PAYMENTS_ENABLED` | Keep `false` until a payment provider is approved and Functions are live |
+| `VITE_APP_MODE` | `demo` (sample data in the browser) or `production` (API). Unset: dev = demo, build = production |
+| `VITE_API_URL` | Public Express API base URL |
+| `VITE_CLERK_PUBLISHABLE_KEY` | Public Clerk browser key |
+| `VITE_GOOGLE_OAUTH_ENABLED` | `true` only after Google OAuth is configured in Clerk |
+| `VITE_PAYMENTS_ENABLED` | Keep `false` until a payment provider is approved and API webhooks are live |
+| `VITE_CLOUDINARY_CLOUD_NAME` | Public Cloudinary cloud name |
 | `VITE_LEGAL_*`, `VITE_SUPPORT_*`, `VITE_GRIEVANCE_*` | Business identity shown on legal pages |
 
 ⚠️ Anything starting with `VITE_` is visible to every visitor. **Never** put secrets there.
@@ -241,7 +243,7 @@ stand-ins, and what is blocked.
 1. Import the repository in Vercel. Build command `npm run build`, output directory `dist`.
 2. Add environment variables in **Project → Settings → Environment Variables**.
    - To publish a clickable preview: `VITE_APP_MODE=demo`.
-   - For the real launch: `VITE_APP_MODE=production` plus all Appwrite variables.
+   - For the real launch: `VITE_APP_MODE=production` plus the API URL and Clerk publishable key.
 3. `vercel.json` already handles deep links (e.g. `/artists/…`) and sets security headers (CSP, HSTS
    and more) and long-term caching for hashed assets.
 
@@ -253,12 +255,10 @@ page. It never silently shows demo data.
 ## 10. Going to production
 
 Follow these, in order:
-1. [`docs/APPWRITE_SETUP.md`](docs/APPWRITE_SETUP.md): project, auth, collections, permissions,
-   storage, Functions.
-2. [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md): Google OAuth, SMTP email, payment provider.
-3. [`PAYMENTS_AND_COMPLIANCE.md`](PAYMENTS_AND_COMPLIANCE.md): provider choice and Indian
+1. [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md): Clerk, MongoDB, Resend, Cloudinary and payment setup.
+2. [`PAYMENTS_AND_COMPLIANCE.md`](PAYMENTS_AND_COMPLIANCE.md): provider choice and Indian
    marketplace compliance.
-4. [`SECURITY.md`](SECURITY.md): the pre-launch security checklist.
+3. [`SECURITY.md`](SECURITY.md): the pre-launch security checklist.
 5. Have the legal pages (`/legal/*`) reviewed by Indian counsel, and fill in the business identity
    variables.
 
@@ -295,7 +295,7 @@ locations.
 
 | Problem | Fix |
 |---|---|
-| "Cultgig is temporarily unavailable" | You're in production mode without Appwrite. Set `VITE_APP_MODE=demo` for local work |
+| "Cultgig is temporarily unavailable" | You're in production mode without the API configuration. Set `VITE_APP_MODE=demo` for local work |
 | Demo data looks odd after many experiments | **Demo mode → Reset data** |
 | A demo account says "Use the one-click demo sign-in" | Sample accounts have no password. Use the buttons on the sign-in page |
 | Images missing after a deploy | Demo data reseeds automatically when bundled assets change. Reload once |

@@ -310,7 +310,7 @@ export function VerifyEmailPage() {
   const userId = query.get("userId");
   const secret = query.get("secret");
 
-  // Appwrite email links arrive with ?userId=&secret=.
+  // Verification links may provide their confirmation parameters in the query string.
   useEffect(() => {
     if (!userId || !secret || linkAttempted.current) return;
     linkAttempted.current = true;
