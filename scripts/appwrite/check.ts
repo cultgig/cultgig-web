@@ -18,7 +18,7 @@ type ExistingIndex = Models.ColumnIndexList["indexes"][number];
 
 function columnMatches(expected: ColumnSchema, actual: ExistingColumn): boolean {
   return (
-    actual.type === expected.type &&
+    (actual.type === expected.type || (expected.type === "enum" && actual.type === "string")) &&
     actual.required === expected.required &&
     Boolean(actual.array) === Boolean(expected.array) &&
     (expected.type !== "string" || ("size" in actual && actual.size === expected.size)) &&

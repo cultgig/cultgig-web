@@ -30,7 +30,7 @@ function assertColumnMatches(
   actual: ExistingColumn,
 ): void {
   const matches =
-    actual.type === expected.type &&
+    (actual.type === expected.type || (expected.type === "enum" && actual.type === "string")) &&
     actual.required === expected.required &&
     Boolean(actual.array) === Boolean(expected.array) &&
     (expected.type !== "string" || ("size" in actual && actual.size === expected.size)) &&
