@@ -300,16 +300,16 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
   });
   notifications.forEach((notification) => addUserId(asDoc(notification).userId));
   const userObjectIds = [...userIds].map(objectId).filter((id): id is Types.ObjectId => id !== null);
-  const userDocs = userObjectIds.length ? (await UserModel.find({ _id: { $in: userObjectIds } }).lean().exec()).map(asDoc) : [];
+  const userDocs = userObjectIds.length ? (await UserModel.find({ _id: { $in: userObjectIds } }).limit(3_000).lean().exec()).map(asDoc) : [];
   const usersById = new Map(userDocs.map((user) => [idOf(user._id), user]));
   if (viewerDocument) usersById.set(idOf(viewer._id), viewer);
   const profilesById = new Map(allProfileDocs.map((profile) => [idOf(profile._id), profile]));
   const profilesByUserId = new Map(allProfileDocs.map((profile) => [idOf(profile.userId), profile]));
   const profileIdsForListings = profileDocs.map((profile) => objectId(idOf(profile._id))).filter((id): id is Types.ObjectId => id !== null);
   const [services, portfolio, blockedDates] = await Promise.all([
-    profileIdsForListings.length ? ServiceModel.find({ artistId: { $in: profileIdsForListings }, isActive: true }).sort({ createdAt: 1 }).lean().exec() : Promise.resolve([]),
-    profileIdsForListings.length ? PortfolioItemModel.find({ artistId: { $in: profileIdsForListings }, status: "active" }).sort({ order: 1 }).lean().exec() : Promise.resolve([]),
-    profileIdsForListings.length ? BlockedDateModel.find({ artistId: { $in: profileIdsForListings }, date: { $gte: todayUtc } }).sort({ date: 1 }).lean().exec() : Promise.resolve([]),
+    profileIdsForListings.length ? ServiceModel.find({ artistId: { $in: profileIdsForListings }, isActive: true }).sort({ artistId: 1, createdAt: 1 }).limit(10_000).lean().exec() : Promise.resolve([]),
+    profileIdsForListings.length ? PortfolioItemModel.find({ artistId: { $in: profileIdsForListings }, status: "active" }).sort({ artistId: 1, order: 1 }).limit(20_000).lean().exec() : Promise.resolve([]),
+    profileIdsForListings.length ? BlockedDateModel.find({ artistId: { $in: profileIdsForListings }, date: { $gte: todayUtc } }).sort({ artistId: 1, date: 1 }).limit(20_000).lean().exec() : Promise.resolve([]),
   ]);
   const servicesByArtist = new Map<string, Doc[]>();
   const portfolioByArtist = new Map<string, Doc[]>();
@@ -362,7 +362,7 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
     messagesByConversation.set(conversationId, rows.map(asDoc).reverse());
   }));
   const offerBookingIds = [...new Set(bookingContextIds.map(String))].map(objectId).filter((id): id is Types.ObjectId => id !== null);
-  const offers = offerBookingIds.length ? await OfferModel.find({ bookingId: { $in: offerBookingIds } }).sort({ version: 1 }).lean().exec() : [];
+  const offers = offerBookingIds.length ? await OfferModel.find({ bookingId: { $in: offerBookingIds } }).sort({ bookingId: 1, version: 1 }).limit(10_000).lean().exec() : [];
   for (const row of offers) {
     const offer = asDoc(row);
     const key = idOf(offer.bookingId);
