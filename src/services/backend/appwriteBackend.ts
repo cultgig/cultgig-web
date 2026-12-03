@@ -14,24 +14,19 @@ import type { EventGig, GigApplication, SupportTicket, UserAccount } from "../..
 import { callApi } from "./serverClient";
 import type { AuthApi, Backend, MarketplaceApi, MarketplaceSnapshot } from "./types";
 
-function toAccount(user: Models.User<Models.Preferences>): UserAccount {
-  const prefs = user.prefs as Partial<Pick<UserAccount, "roles" | "activeRole" | "onboarding" | "city" | "phone" | "avatarUrl">>;
-  const roles = prefs.roles?.length ? prefs.roles : ["client" as const];
+function toAccount(user: Models.User<Models.Preferences>, profile: UserAccount): UserAccount {
   return {
+    ...profile,
     id: user.$id,
     email: user.email,
-    displayName: user.name || user.email.split("@")[0],
-    phone: prefs.phone ?? user.phone ?? "",
-    city: prefs.city ?? "",
-    avatarUrl: prefs.avatarUrl ?? "",
     emailVerified: user.emailVerification,
-    roles,
-    activeRole: prefs.activeRole && roles.includes(prefs.activeRole) ? prefs.activeRole : roles[0],
-    onboarding: prefs.onboarding ?? { artist: "not_started", client: "not_started" },
-    authProvider: "appwrite",
-    isSample: false,
     createdAt: user.$createdAt,
   };
+}
+
+function getAppwriteStatus(error: unknown): number | undefined {
+  if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
+  return typeof error.code === "number" ? error.code : undefined;
 }
 
 function mapAppwriteError(error: unknown): never {
@@ -59,35 +54,52 @@ export function createAppwriteBackend(): Backend {
     return result;
   };
 
+  const loadSessionAccount = async (user: Models.User<Models.Preferences>): Promise<UserAccount> => {
+    let profile: UserAccount;
+    try {
+      profile = await callApi<UserAccount>("getViewer");
+    } catch (error) {
+      if (!(error instanceof DomainError) || error.code !== "not_found") throw error;
+      profile = await callApi<UserAccount>("bootstrapUser");
+    }
+    return toAccount(user, profile);
+  };
+
   const auth: AuthApi = {
     provider: "appwrite",
     async getSessionUser() {
+      let user: Models.User<Models.Preferences>;
       try {
-        return toAccount(await account.get());
-      } catch {
-        return null; // No session or expired session.
+        user = await account.get();
+      } catch (error) {
+        if (getAppwriteStatus(error) === 401) return null;
+        mapAppwriteError(error);
       }
+      return loadSessionAccount(user);
     },
     async signUp({ email, password, displayName, role }) {
       try {
         await account.create({ userId: ID.unique(), email: email.trim(), password, name: displayName.trim() });
         await account.createEmailPasswordSession({ email: email.trim(), password });
-        await account.updatePrefs({ prefs: { roles: [role], activeRole: role, onboarding: { artist: "not_started", client: "not_started" } } });
         await account.createVerification({ url: `${origin}/verify-email` });
-        emit();
-        return { user: toAccount(await account.get()) };
       } catch (error) {
         mapAppwriteError(error);
       }
+      const user = await account.get();
+      const profile = await callApi<UserAccount>("bootstrapUser", { roleHint: role });
+      emit();
+      return { user: toAccount(user, profile) };
     },
     async signIn(email, password) {
       try {
         await account.createEmailPasswordSession({ email: email.trim(), password });
-        emit();
-        return toAccount(await account.get());
       } catch (error) {
         mapAppwriteError(error);
       }
+      const user = await account.get();
+      const profile = await loadSessionAccount(user);
+      emit();
+      return profile;
     },
     async signInWithGoogle() {
       if (!appConfig.googleOAuthEnabled) {
@@ -96,13 +108,10 @@ export function createAppwriteBackend(): Backend {
       account.createOAuth2Session({ provider: OAuthProvider.Google, success: `${origin}/auth/callback`, failure: `${origin}/sign-in?error=oauth` });
     },
     async completeOAuth() {
-      try {
-        const user = toAccount(await account.get());
-        emit();
-        return user;
-      } catch {
-        throw new DomainError("unauthenticated", "Google sign-in didn't complete. Please try again.");
-      }
+      const user = await auth.getSessionUser();
+      if (!user) throw new DomainError("unauthenticated", "Google sign-in didn't complete. Please try again.");
+      emit();
+      return user;
     },
     async signOut() {
       try {
@@ -124,10 +133,12 @@ export function createAppwriteBackend(): Backend {
       if (!userId || !secret) throw new DomainError("invalid_input", "This verification link is incomplete. Request a new one.");
       try {
         await account.updateVerification({ userId, secret });
-        return toAccount(await account.get());
       } catch (error) {
         mapAppwriteError(error);
       }
+      const user = await auth.getSessionUser();
+      if (!user) throw new DomainError("unauthenticated", "Your session has expired. Sign in and try again.");
+      return user;
     },
     async requestPasswordReset(email) {
       try {
@@ -157,25 +168,12 @@ export function createAppwriteBackend(): Backend {
       return () => listeners.delete(listener);
     },
     async updateAccount(patch) {
-      try {
-        if (patch.displayName) await account.updateName({ name: patch.displayName.trim() });
-        const current = await account.getPrefs();
-        await account.updatePrefs({ prefs: { ...current, ...(patch.city !== undefined ? { city: patch.city } : {}), ...(patch.phone !== undefined ? { phone: patch.phone } : {}) } });
-        emit();
-      } catch (error) {
-        mapAppwriteError(error);
-      }
+      await rpc("updateAccount")(patch);
     },
     async setActiveRole(role) {
-      try {
-        const current = await account.getPrefs();
-        const roles = Array.from(new Set([...(Array.isArray(current.roles) ? current.roles : []), role]));
-        await account.updatePrefs({ prefs: { ...current, roles, activeRole: role } });
-        emit();
-      } catch (error) {
-        mapAppwriteError(error);
-      }
+      await rpc("setActiveRole")({ role });
     },
+    addRole: async (role) => rpc("addRole")({ role }),
     updateSettings: rpc("updateSettings"),
     requestDeactivation: rpc("requestDeactivation"),
     async saveArtistOnboarding(input, complete) {

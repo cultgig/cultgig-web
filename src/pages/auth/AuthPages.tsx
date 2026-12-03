@@ -553,7 +553,8 @@ export function AuthCallbackPage() {
       .completeOAuth()
       .then(async (user) => {
         await refresh();
-        navigate(workspaceHome(user), { replace: true });
+        const destination = user.onboarding[user.activeRole] === "complete" ? workspaceHome(user) : "/onboarding";
+        navigate(destination, { replace: true });
       })
       .catch((e) => setError(toUserMessage(e)));
   }, [backend, refresh, navigate]);

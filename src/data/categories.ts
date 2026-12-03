@@ -1,5 +1,8 @@
 import { categoryImages } from "../content/images";
+import { indianCities } from "../domain/locations";
 import type { CategorySlug } from "../types/marketplace";
+
+export { indianCities };
 
 export interface CreativeCategory {
   slug: CategorySlug;
@@ -225,21 +228,6 @@ export const popularServiceShowcaseSlugs: CategorySlug[] = [
   "dance-and-choreography",
   "emcees-and-event-hosts",
 ];
-
-export const indianCities = [
-  "Mumbai",
-  "Bengaluru",
-  "New Delhi",
-  "Jaipur",
-  "Pune",
-  "Hyderabad",
-  "Chennai",
-  "Kolkata",
-  "Goa",
-  "Udaipur",
-  "Ahmedabad",
-  "Kochi",
-] as const;
 
 export function getCategoryBySlug(slug: string): CreativeCategory | undefined {
   return creativeCategories.find((c) => c.slug === slug);

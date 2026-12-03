@@ -55,12 +55,33 @@ function WizardNav({ step, total, onBack, onNext, onSaveDraft, nextLabel, busy }
 
 export function OnboardingChooserPage() {
   usePageMeta("Set up your account");
-  const { viewer } = useMarketplace();
+  const { viewer, run } = useMarketplace();
+  const { navigate } = useRouter();
+  const [choosingRole, setChoosingRole] = useState<MarketplaceRole | null>(null);
   if (!viewer) return null;
+  const chooseRole = async (role: MarketplaceRole, done: boolean) => {
+    if (choosingRole) return;
+    setChoosingRole(role);
+    const added = await run(async (backend) => {
+      await backend.market.addRole(role);
+      return true;
+    });
+    setChoosingRole(null);
+    if (added) navigate(done ? `/${role}/dashboard` : `/onboarding/${role}`);
+  };
   const option = (role: MarketplaceRole, icon: ReactNode, title: string, body: string) => {
     const done = viewer.onboarding[role] === "complete";
     return (
-      <Link to={done ? `/${role}/dashboard` : `/onboarding/${role}`} className="flex flex-col gap-2 rounded-2xl border border-line bg-surface p-6 hover:border-line-selected hover:bg-brand-subtle">
+      <Link
+        to={done ? `/${role}/dashboard` : `/onboarding/${role}`}
+        onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          void chooseRole(role, done);
+        }}
+        aria-busy={choosingRole === role}
+        className="flex flex-col gap-2 rounded-2xl border border-line bg-surface p-6 hover:border-line-selected hover:bg-brand-subtle"
+      >
         <span className="text-brand">{icon}</span>
         <span className="type-h3 text-ink">{title}</span>
         <span className="type-body-sm text-ink-secondary">{body}</span>
