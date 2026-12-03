@@ -54,7 +54,7 @@
             "name": "Cultgig API",
             "enabled": true,
             "logging": true,
-            "runtime": "node-20.0",
+            "runtime": "node-22",
             "events": [],
             "schedule": "",
             "timeout": 30,
@@ -66,7 +66,8 @@
                 "tables.read",
                 "tables.write",
                 "rows.read",
-                "rows.write"
+                "rows.write",
+                "users.read"
             ]
         }
     ],

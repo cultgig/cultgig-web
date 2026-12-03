@@ -1,6 +1,6 @@
 export const DATABASE_ID = "cultgigdb-waitlist";
 
-export type ColumnType = "string" | "integer" | "float" | "boolean" | "enum";
+export type ColumnType = "string" | "mediumtext" | "integer" | "float" | "boolean" | "enum";
 export type IndexType = "key" | "unique" | "fulltext";
 
 export interface ColumnSchema {
@@ -43,6 +43,14 @@ const strArray = (key: string, size = 255): ColumnSchema => ({
   size,
   required: true,
   array: true,
+});
+
+const mediumtext = (key: string, maxLength: number, description: string): ColumnSchema => ({
+  key,
+  type: "mediumtext",
+  required: true,
+  size: maxLength,
+  description,
 });
 
 const int = (key: string, required = true): ColumnSchema => ({
@@ -160,6 +168,20 @@ export const tables: readonly TableSchema[] = [
     enm("profileVisibility", ["public", "hidden"]),
     bool("showCityOnProfile"),
     strArray("blockedUserIds", 64),
+  ], [
+    keyIndex("user_id", "userId"),
+  ]),
+  table("clientProfiles", [
+    str("userId", 64),
+    enm("accountType", ["individual", "business", "planner"]),
+    str("organisationName", 256),
+    str("organisationRole", 128),
+    str("website", 512),
+    strArray("hiringInterests", 64),
+    strArray("typicalEventTypes", 128),
+    int("typicalBudgetInr", false),
+  ], [
+    uniqueIndex("user_unique", "userId"),
   ]),
   table("artistProfiles", [
     str("ownerUserId", 64),
@@ -190,7 +212,7 @@ export const tables: readonly TableSchema[] = [
     str("coverPublicId", 256),
     str("coverAlt", 512),
     str("quickAnswers", 4000, true, "JSON-encoded object."),
-    str("searchText", 4000, true, "Lowercase denormalized name, tagline, category, city, and services."),
+    mediumtext("searchText", 4000, "Lowercase denormalized name, tagline, category, city, and services; maximum 4,000 characters enforced by the Function."),
     int("completeness"),
     int("completedBookings"),
     int("cancellationCount"),
@@ -200,6 +222,7 @@ export const tables: readonly TableSchema[] = [
   ], [
     uniqueIndex("slug_unique", "slug"),
     uniqueIndex("owner_unique", "ownerUserId"),
+    keyIndex("status_published_created", "status", "published", "createdAt"),
     keyIndex("status_category", "status", "primaryCategory"),
     keyIndex("city", "city"),
     keyIndex("rating_avg", "ratingAverage"),
@@ -256,7 +279,7 @@ export const tables: readonly TableSchema[] = [
     str("title", 256),
     enm("category", categories),
     str("eventType", 128),
-    str("description", 4000),
+    mediumtext("description", 4000, "Maximum 4,000 characters; enforced by the Function."),
     str("eventDate", 64),
     str("startTime", 64),
     str("endTime", 64),
@@ -281,6 +304,7 @@ export const tables: readonly TableSchema[] = [
     enm("reviewStatus", ["approved", "pending", "rejected"]),
   ], [
     keyIndex("status", "status"),
+    keyIndex("status_review_created", "status", "reviewStatus", "createdAt"),
     keyIndex("category", "category"),
     keyIndex("city", "city"),
     keyIndex("event_date", "eventDate"),
@@ -418,7 +442,7 @@ export const tables: readonly TableSchema[] = [
       "refunded",
     ]),
     str("cancellationReason", 2000, false),
-    str("timeline", 16384, true, "JSON-encoded booking timeline."),
+    mediumtext("timeline", 16_384, "JSON-encoded booking timeline; maximum 16,384 characters enforced by the Function."),
     str("providerOrderId", 128, false),
     str("providerPaymentId", 128, false),
     int("clientFeePaise"),
@@ -508,6 +532,8 @@ export const tables: readonly TableSchema[] = [
     str("createdAt", 64),
   ], [
     keyIndex("artist_profile", "artistProfileId"),
+    keyIndex("status_created", "status", "createdAt"),
+    keyIndex("reviewer_user", "reviewerUserId"),
     uniqueIndex("booking_unique", "bookingId"),
   ]),
   table("reports", [
@@ -533,12 +559,21 @@ export const tables: readonly TableSchema[] = [
     str("email", 320),
     str("message", 4000),
     enm("status", ["recorded_demo", "submitted"]),
+  ], [
+    keyIndex("user_id", "userId"),
   ]),
   table("savedGigs", [
     str("artistUserId", 64),
     str("gigId", 64),
   ], [
     uniqueIndex("artist_gig_unique", "artistUserId", "gigId"),
+  ]),
+  table("savedArtists", [
+    str("userId", 64),
+    str("artistProfileId", 64),
+  ], [
+    keyIndex("user_id", "userId"),
+    uniqueIndex("user_artist_unique", "userId", "artistProfileId"),
   ]),
   table("webhookEvents", [
     str("eventKey", 256),
@@ -565,7 +600,10 @@ export const tables: readonly TableSchema[] = [
   table("idempotencyKeys", [
     str("key", 64),
     enm("status", ["pending", "completed"]),
-    str("resultJson", 16_384, false),
+    {
+      ...mediumtext("resultJson", 16_384, "JSON-encoded idempotent result; maximum 16,384 characters enforced by the Function."),
+      required: false,
+    },
   ], [
     uniqueIndex("key_unique", "key"),
   ], "Server-only idempotency results for money-related actions."),

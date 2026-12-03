@@ -7,6 +7,7 @@ import {
   requireUser,
   type UserDocument,
 } from "./helpers";
+import { createSnapshot } from "./snapshot";
 
 type AuthRequirement = "public" | "user" | "artist" | "client";
 
@@ -67,6 +68,11 @@ const notImplemented = async (): Promise<never> => {
 };
 
 export const actionRegistry: Record<string, ActionDefinition> = {
+  snapshot: {
+    auth: "public",
+    schema: emptyPayload,
+    handler: ({ db, userId }) => createSnapshot({ db, userId }),
+  },
   ping: {
     auth: "user",
     schema: emptyPayload,

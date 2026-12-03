@@ -29,8 +29,12 @@ function assertColumnMatches(
   expected: ColumnSchema,
   actual: ExistingColumn,
 ): void {
+  const typeMatches =
+    actual.type === expected.type ||
+    (expected.type === "enum" && actual.type === "string") ||
+    (expected.type === "float" && actual.type === "double");
   const matches =
-    actual.type === expected.type &&
+    typeMatches &&
     actual.required === expected.required &&
     Boolean(actual.array) === Boolean(expected.array) &&
     (expected.type !== "string" || ("size" in actual && actual.size === expected.size)) &&
@@ -84,6 +88,9 @@ async function createColumn(
         ...common,
         size: column.size!,
       });
+      return;
+    case "mediumtext":
+      await tablesDB.createMediumtextColumn(common);
       return;
     case "enum":
       await tablesDB.createEnumColumn({

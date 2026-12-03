@@ -17,7 +17,7 @@
     "appwrite:check": "tsx scripts/appwrite/check.ts",
     "sync-domain:check": "node scripts/sync-domain.mjs --check",
     "predeploy": "node scripts/sync-domain.mjs",
-    "fn:deploy": "npm run predeploy && appwrite push functions --all"
+    "fn:deploy": "npm run predeploy && appwrite push functions --all --force"
   },
   "keywords": [],
   "author": "",

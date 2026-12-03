@@ -112,15 +112,16 @@ them inside the Functions.
 | `reviews` | — | reviewer is the client of a *completed* booking, one per booking |
 | `notifications` | — | fan-out of in-app + email notifications respecting preferences |
 
-Give Functions an API key with only the scopes they need. Store keys in **Function variables**, never
-in `VITE_*`. Add rate limits on support tickets, messages, inquiries and reports.
+Give Functions an API key with only the scopes they need. The current snapshot read path requires
+`databases.read`, `tables.read`, `rows.read`, and `users.read`; mutation handlers also need
+`rows.write`. Store keys in **Function variables**, never in `VITE_*`. Add rate limits on support
+tickets, messages, inquiries and reports.
 
-The initial `cultgig-api` Function is a Node 20 TypeScript scaffold: only `ping` is implemented;
-public marketplace actions return `not_configured` until their business rules are added. It trusts
-the caller ID only from Appwrite's `x-appwrite-user-id` header. It uses the Function API key from
-environment variables, with Appwrite's runtime-provided `x-appwrite-key` as a fallback. The Function also uses the
-`rateLimits`, `auditEvents` and `idempotencyKeys` tables; provision them with
-`npm run appwrite:setup`.
+The `cultgig-api` Function is a Node 22 TypeScript backend. Its `snapshot` action returns published
+marketplace data publicly and adds only the signed-in viewer's own private data. It trusts caller
+identity only from Appwrite's `x-appwrite-user-id` header. It uses the Function API key from
+environment variables, with Appwrite's runtime-provided `x-appwrite-key` as a fallback. Provision
+the schema, including `clientProfiles` and `savedArtists`, with `npm run appwrite:setup`.
 
 The CLI configuration is in `appwrite.config.json`. `npm run fn:deploy` synchronizes the shared
 domain/types, then runs `appwrite push functions`; deployment compiles TypeScript to JavaScript.
