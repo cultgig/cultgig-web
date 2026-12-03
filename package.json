@@ -9,7 +9,10 @@
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "lint": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:api": "node --test api/",
+    "typecheck": "tsc --noEmit",
+    "verify": "npm run lint && npm run test && npm run test:api && npm run build"
   },
   "keywords": [],
   "author": "",

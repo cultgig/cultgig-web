@@ -1,6 +1,6 @@
 # Implementation status
 
-Last updated: 23 November 2026 (branch `feat/marketplace-rebuild`).
+Last updated: 3 December 2026 (branch `feat/marketplace-rebuild`).
 
 Legend: ✅ done and tested · 🧪 done in demo mode (needs the Appwrite backend for multi-user use) ·
 ⏳ waiting on external setup · ⛔ blocked by a third party.
@@ -18,10 +18,13 @@ Legend: ✅ done and tested · 🧪 done in demo mode (needs the Appwrite backen
 | Messaging + versioned negotiation | 🧪 | Rules in `src/domain/proposals.ts` (unit-tested) |
 | Booking lifecycle | 🧪 | State machine in `src/domain/bookings.ts` (unit-tested) |
 | Notifications, reviews, reports, blocking, settings | 🧪 | |
-| Appwrite marketplace data + Functions | ⏳ | `docs/APPWRITE_SETUP.md` |
+| Appwrite marketplace backend | 🧪 auth only | Appwrite authentication is connected; marketplace collections and Functions are not implemented/deployed. `docs/APPWRITE_SETUP.md` |
 | Google OAuth | ⏳ | Code done, needs credentials (`docs/INTEGRATIONS.md`) |
 | SMTP email | ⏳ | Configure in Appwrite and test delivery |
+| Razorpay checkout | 🧪 unsafe, being replaced | Existing order and client-side signature flow is not production-safe; replace with server-verified payment state before enabling. |
 | Payments, refunds, payouts | ⛔ | Needs provider approval (Razorpay Route / Cashfree Easy Split) |
+| PostHog | ✅ | SDK integration supports page views, identity and exception capture; requires `VITE_POSTHOG_KEY` at runtime. |
+| Cloudinary | ⏳ | Server-side signing/upload integration is still needed; credentials belong in server environment variables. |
 
 ## Verification (23 Nov 2026)
 - `tsc --noEmit`: 0 errors · `vite build`: passes (entry chunk 325 kB / 87 kB gzip).

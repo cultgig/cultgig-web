@@ -47,7 +47,7 @@ export const footerColumns: FooterColumn[] = [
     links: [
       { label: "Join as an artist", path: "/for-artists" },
       { label: "Artist dashboard", path: "/artist/dashboard" },
-      { label: "Browse open gigs", path: "/artist/opportunities" },
+      { label: "Browse open gigs", path: "/artist/gigs" },
       { label: "Portfolio standards", path: "/guides/building-an-artist-portfolio" },
       { label: "Artist agreement", path: "/legal/artist-agreement" },
       { label: "Pricing & launch fees", path: "/pricing" },
