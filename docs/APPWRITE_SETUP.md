@@ -41,38 +41,36 @@ with Appwrite.
 
 ## 3. Database and collections
 
-Create one database and copy its ID to `VITE_APPWRITE_DATABASE_ID`. Create these collections. The
-attribute lists mirror the TypeScript types in `src/types/marketplace.ts` — keep them in sync.
+The collection schema is declared in `scripts/appwrite/schema.ts` and mirrors
+`src/types/marketplace.ts`. Set these server-only variables in `.env.local` before provisioning:
 
-| Collection | Mirrors type | Document permissions (who can read / write) |
-|---|---|---|
-| `users` | `UserAccount` | read: the user only · write: **Functions only** (roles and onboarding state are server-controlled) |
-| `artistProfiles` | `ArtistProfile` | read: `any` **only when `published=true`** (use a Function or a separate public view) · write: owner via Function |
-| `clientProfiles` | `ClientProfile` | read/write: the owner only |
-| `services` / `servicePackages` | `ServicePackage` | read: `any` · write: owner via Function |
-| `portfolioItems` | `PortfolioItem` | read: `any` · write: owner via Function |
-| `gigs` | `EventGig` | read: `any` when `status=open`, owner always · write: owner via Function |
-| `applications` | `GigApplication` | read: the artist and the gig owner · write: **Functions only** |
-| `conversations` | `ConversationThread` | read: the two participants · write: Functions only |
-| `messages` | `ChatMessage` | read: the two participants · create: participants via Function (blocks enforced) |
-| `proposals` | `ProposalVersion` | read: the two participants · write: **Functions only** (append-only) |
-| `bookings` | `BookingRecord` | read: the two participants · write: **Functions only** |
-| `paymentRecords` | — | read: the payer · write: payment webhook Function only |
-| `payoutRecords` | — | read: the artist · write: payout Function only |
-| `availability` | `unavailableDates` | read: `any` · write: owner via Function |
-| `savedArtists` | — | read/write: the owner only |
-| `notifications` | `MarketplaceNotification` | read/update(`read` flag): the recipient · create: Functions only |
-| `reviews` | `Review` | read: `any` when `status=published` · create: Function only (verified booking check) |
-| `reports` | `SafetyReport` | create: any signed-in user via Function · read: moderators only |
-| `supportTickets` | `SupportTicket` | create: anyone via Function (rate-limited) · read: the creator and support team |
-| `auditEvents` | `AuditEvent` | write: Functions only · read: admins only |
+```
+APPWRITE_ENDPOINT=https://<region>.cloud.appwrite.io/v1
+APPWRITE_PROJECT_ID=<project id>
+APPWRITE_API_KEY=<server API key>
+```
 
-Rules:
-- **Never** grant guests (`any`) read access to private data (emails, phones, messages, bookings).
-- Use document-level permissions (`Permission.read(Role.user(<id>))`) for participant data.
-- Add indexes for every field you filter on (e.g. `gigs.status`, `gigs.category`, `applications.gigId`,
-  `conversations.clientUserId`, `conversations.artistUserId`, `bookings.eventDate`).
-- Copy each collection ID to the matching `VITE_APPWRITE_*_COLLECTION_ID` variable.
+Never prefix the API key with `VITE_` or commit `.env.local`. Give this key only the
+`databases.read` and `databases.write` scopes. From the project root, run:
+
+```sh
+npm run appwrite:setup
+```
+
+The script creates database `cultgig`, provisions every declared collection, attribute and index,
+enables document security, and leaves collection-level permissions empty. Documents receive no
+permissions from this setup; trusted Functions must assign any necessary document read permissions.
+It is safe to run again; when no changes are needed it prints `up to date`. The script prints the
+database and collection IDs to add to your public `.env` / deployment environment variables.
+
+Verify the provisioned schema and collection permissions with:
+
+```sh
+npm run appwrite:check
+```
+
+Only Appwrite Functions should write marketplace documents. Functions may grant narrowly scoped
+document read permissions where needed; never grant participant read access to `messageOriginals`.
 
 ## 4. Storage
 

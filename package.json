@@ -12,7 +12,9 @@
     "test:watch": "vitest",
     "test:api": "node --test api/",
     "typecheck": "tsc --noEmit",
-    "verify": "npm run lint && npm run test && npm run test:api && npm run build"
+    "verify": "npm run lint && npm run test && npm run test:api && npm run build",
+    "appwrite:setup": "tsx scripts/appwrite/setup.ts",
+    "appwrite:check": "tsx scripts/appwrite/check.ts"
   },
   "keywords": [],
   "author": "",
@@ -49,6 +51,7 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^4.4.0",
+    "node-appwrite": "^32.6.0",
     "posthog-js": "^1.455.4",
     "razorpay": "^2.9.8",
     "react": "^18.3.1",
@@ -63,6 +66,7 @@
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.13",
+    "@types/node": "^26.6.11",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^6.0.5",
@@ -70,6 +74,7 @@
     "jsdom": "^31.0.1",
     "postcss": "^8.5.26",
     "tailwindcss": "^3.4.19",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.2.1",
     "vitest": "^5.1.1"
