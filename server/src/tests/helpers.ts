@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
+import type { Request } from "express";
 import { MongoMemoryServer } from "mongodb-memory-server";
+import type { AuthDependencies, ClerkUserData } from "../middleware/auth";
 import { UserModel } from "../models/User";
 
 let memoryServer: MongoMemoryServer | undefined;
@@ -34,4 +36,39 @@ export async function seedUser(overrides: Partial<{
     roles: ["client"],
     ...overrides,
   });
+}
+
+export function createFakeAuthSession() {
+  const sessions = new Map<string, string>();
+  const profiles = new Map<string, ClerkUserData>();
+  const deletedClerkUsers: string[] = [];
+
+  const authDependencies: AuthDependencies = {
+    getSessionUserId(request: Request) {
+      const authorization = request.get("authorization") ?? "";
+      const token = authorization.startsWith("Bearer ") ? authorization.slice(7) : "";
+      return sessions.get(token) ?? null;
+    },
+    async getClerkUser(clerkUserId) {
+      return profiles.get(clerkUserId) ?? {
+        email: `${clerkUserId}@example.test`,
+        name: `User ${clerkUserId}`,
+        imageUrl: "",
+      };
+    },
+    async deleteClerkUser(clerkUserId) {
+      deletedClerkUsers.push(clerkUserId);
+    },
+  };
+
+  return {
+    authDependencies,
+    deletedClerkUsers,
+    authenticate(clerkUserId: string, profile?: ClerkUserData): { Authorization: string } {
+      const token = `test-session-${sessions.size + 1}`;
+      sessions.set(token, clerkUserId);
+      if (profile) profiles.set(clerkUserId, profile);
+      return { Authorization: `Bearer ${token}` };
+    },
+  };
 }

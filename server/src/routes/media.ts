@@ -2,13 +2,13 @@ import { v2 as cloudinary } from "cloudinary";
 import { Router } from "express";
 import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
-import { requireAuthenticatedUser } from "../middleware/auth";
+import { requireUser } from "../middleware/auth";
 
 export const mediaRouter = Router();
 
-mediaRouter.post("/upload-signature", (request, response, next) => {
+mediaRouter.post("/upload-signature", async (request, response, next) => {
   try {
-    const userId = requireAuthenticatedUser(request);
+    const user = await requireUser(request);
     if (!env.CLOUDINARY_CLOUD_NAME || !env.CLOUDINARY_API_KEY || !env.CLOUDINARY_API_SECRET) {
       throw new DomainError("not_configured", "Media uploads are not configured.");
     }
@@ -19,7 +19,7 @@ mediaRouter.post("/upload-signature", (request, response, next) => {
       secure: true,
     });
     const timestamp = Math.floor(Date.now() / 1_000);
-    const params = { folder: `cultgig/${userId}`, timestamp };
+    const params = { folder: `cultgig/${user.clerkUserId}`, timestamp };
     const signature = cloudinary.utils.api_sign_request(params, env.CLOUDINARY_API_SECRET);
     response.json({ ok: true, data: { ...params, signature, apiKey: env.CLOUDINARY_API_KEY, cloudName: env.CLOUDINARY_CLOUD_NAME } });
   } catch (error) {

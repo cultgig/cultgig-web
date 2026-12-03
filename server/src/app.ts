@@ -11,12 +11,15 @@ import { DomainError } from "./lib/errors";
 import { healthRouter } from "./routes/health";
 import { jobsRouter } from "./routes/jobs";
 import { mediaRouter } from "./routes/media";
-import { webhooksRouter } from "./routes/webhooks";
+import { createWebhooksRouter } from "./routes/webhooks";
 import { rpcRouter } from "./rpc/router";
+import type { AuthDependencies } from "./middleware/auth";
 
-export function createApp() {
+export function createApp(options: { authDependencies?: AuthDependencies; clerkWebhookSecret?: string } = {}) {
   const app = express();
   app.disable("x-powered-by");
+  app.locals.authDependencies = options.authDependencies;
+  if (!options.authDependencies) app.use(clerkAuthMiddleware);
   app.use(helmet());
   app.use(cors({
     origin(origin, callback) {
@@ -32,10 +35,9 @@ export function createApp() {
   app.use(pinoHttp({ logger }));
   app.use(globalRateLimit);
 
-  app.use("/webhooks", express.raw({ type: "application/json", limit: "100kb" }), webhooksRouter);
+  app.use("/webhooks", express.raw({ type: "application/json", limit: "100kb" }), createWebhooksRouter(options.clerkWebhookSecret));
 
   app.use(express.json({ limit: "100kb" }));
-  app.use(clerkAuthMiddleware);
   app.use("/health", healthRouter);
   app.use("/api/rpc", rpcRouter);
   app.use("/jobs", jobsRouter);
