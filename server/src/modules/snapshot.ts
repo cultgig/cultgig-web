@@ -217,6 +217,7 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
   const viewer = asDoc(viewerDocument);
   const viewerId = viewerDocument ? objectId(idOf(viewer._id)) : null;
   const now = new Date();
+  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
 
   const [publicProfiles, ownedProfiles, publicGigs, ownedGigs, conversations, bookings, notifications, reviews] = await Promise.all([
     ArtistProfileModel.find({ status: "published" }).sort({ publishedAt: -1, createdAt: -1 }).limit(200).lean().exec(),
@@ -308,7 +309,7 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
   const [services, portfolio, blockedDates] = await Promise.all([
     profileIdsForListings.length ? ServiceModel.find({ artistId: { $in: profileIdsForListings }, isActive: true }).sort({ createdAt: 1 }).lean().exec() : Promise.resolve([]),
     profileIdsForListings.length ? PortfolioItemModel.find({ artistId: { $in: profileIdsForListings }, status: "active" }).sort({ order: 1 }).lean().exec() : Promise.resolve([]),
-    profileIdsForListings.length ? BlockedDateModel.find({ artistId: { $in: profileIdsForListings }, date: { $gte: now } }).sort({ date: 1 }).lean().exec() : Promise.resolve([]),
+    profileIdsForListings.length ? BlockedDateModel.find({ artistId: { $in: profileIdsForListings }, date: { $gte: todayUtc } }).sort({ date: 1 }).lean().exec() : Promise.resolve([]),
   ]);
   const servicesByArtist = new Map<string, Doc[]>();
   const portfolioByArtist = new Map<string, Doc[]>();
@@ -326,7 +327,8 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
   groupByArtist(portfolio, portfolioByArtist);
   groupByArtist(blockedDates, datesByArtist);
   const artists = profileDocs
-    .filter((profile) => profile.status === "published" || idOf(profile.userId) === idOf(viewer._id))
+    .filter((profile) => idOf(profile.userId) === idOf(viewer._id)
+      || (profile.status === "published" && usersById.get(idOf(profile.userId))?.status === "active"))
     .map((profile) => mapArtist(
       profile,
       servicesByArtist.get(idOf(profile._id)) ?? [],
@@ -335,7 +337,10 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
       stringOf(usersById.get(idOf(profile.userId))?.clerkUserId),
     ));
   const snapshotGigs = gigDocs
-    .filter((gig) => gig.status === "open" && dateOf(gig.expiresAt)?.valueOf()! > now.valueOf() || idOf(gig.clientId) === idOf(viewer._id))
+    .filter((gig) => idOf(gig.clientId) === idOf(viewer._id)
+      || (gig.status === "open"
+        && (dateOf(gig.expiresAt)?.valueOf() ?? 0) > now.valueOf()
+        && usersById.get(idOf(gig.clientId))?.status === "active"))
     .map((gig) => mapGig(gig, usersById.get(idOf(gig.clientId)) ?? {}));
   const snapshotApplications = applicationDocs
     .filter((application) => {
@@ -515,7 +520,11 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
     };
   });
   const profileByArtistUserId = new Map(allProfileDocs.map((profile) => [idOf(profile.userId), profile]));
-  const snapshotReviews: MarketplaceSnapshot["reviews"] = reviews.map((row) => {
+  const snapshotReviews: MarketplaceSnapshot["reviews"] = reviews.filter((row) => {
+    const review = asDoc(row);
+    return idOf(review.clientId) === idOf(viewer._id)
+      || (review.status === "visible" && usersById.get(idOf(review.artistId))?.status === "active");
+  }).map((row) => {
     const review = asDoc(row);
     const rating = numberOf(review.rating);
     const reviewer = usersById.get(idOf(review.clientId)) ?? {};
