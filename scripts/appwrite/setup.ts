@@ -269,21 +269,21 @@ async function ensureCollection(
   return changed;
 }
 
-async function ensureDatabase(databases: Databases): Promise<boolean> {
+async function verifyExistingDatabase(databases: Databases): Promise<void> {
+  let database: Models.Database;
   try {
-    await databases.get({ databaseId: DATABASE_ID });
-    return false;
+    database = await databases.get({ databaseId: DATABASE_ID });
   } catch (error) {
-    if (getErrorCode(error) !== 404) throw error;
+    if (getErrorCode(error) === 404) {
+      throw new Error(
+        `Required database "${DATABASE_ID}" was not found. Setup never creates or deletes databases.`,
+      );
+    }
+    throw error;
   }
 
-  try {
-    await databases.create({ databaseId: DATABASE_ID, name: "Cultgig" });
-    return true;
-  } catch (error) {
-    if (getErrorCode(error) !== 409) throw error;
-    await databases.get({ databaseId: DATABASE_ID });
-    return false;
+  if (database.name !== "cultgigdb") {
+    throw new Error(`Expected database "${DATABASE_ID}" to be named "cultgigdb". No database was changed.`);
   }
 }
 
@@ -295,7 +295,8 @@ function envCollectionName(collectionId: string): string {
 
 async function main(): Promise<void> {
   const databases = createAppwriteAdminClient();
-  let changed = await ensureDatabase(databases);
+  await verifyExistingDatabase(databases);
+  let changed = false;
 
   for (const collection of schema) {
     changed = (await ensureCollection(databases, collection)) || changed;

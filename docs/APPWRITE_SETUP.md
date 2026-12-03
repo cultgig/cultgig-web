@@ -41,6 +41,11 @@ with Appwrite.
 
 ## 3. Database and collections
 
+Reuse the existing Appwrite database **`cultgigdb`** (ID: **`cultgigdb-waitlist`**). The
+`Waitlist` and `contacts` collections contain existing user data; do not create another database,
+or delete, rename, or modify those collections. The setup script only creates or completes the
+Cultgig collections declared in `scripts/appwrite/schema.ts`.
+
 The collection schema is declared in `scripts/appwrite/schema.ts` and mirrors
 `src/types/marketplace.ts`. Set these server-only variables in `.env.local` before provisioning:
 
@@ -48,6 +53,7 @@ The collection schema is declared in `scripts/appwrite/schema.ts` and mirrors
 APPWRITE_ENDPOINT=https://<region>.cloud.appwrite.io/v1
 APPWRITE_PROJECT_ID=<project id>
 APPWRITE_API_KEY=<server API key>
+APPWRITE_DATABASE_ID=cultgigdb-waitlist
 ```
 
 Never prefix the API key with `VITE_` or commit `.env.local`. Give this key only the
@@ -57,11 +63,13 @@ Never prefix the API key with `VITE_` or commit `.env.local`. Give this key only
 npm run appwrite:setup
 ```
 
-The script creates database `cultgig`, provisions every declared collection, attribute and index,
-enables document security, and leaves collection-level permissions empty. Documents receive no
-permissions from this setup; trusted Functions must assign any necessary document read permissions.
-It is safe to run again; when no changes are needed it prints `up to date`. The script prints the
-database and collection IDs to add to your public `.env` / deployment environment variables.
+The script reuses the existing database; it never creates or deletes a database. It provisions the
+declared Cultgig collections, attributes and indexes, enables document security, and leaves
+collection-level permissions empty. It does not touch `Waitlist` or `contacts`; existing data is
+preserved. Documents receive no permissions from this setup; trusted Functions must assign any
+necessary document read permissions. It is safe to run again; when no changes are needed it prints
+`up to date`. The script prints the database and collection IDs to add to your public `.env` /
+deployment environment variables.
 
 Verify the provisioned schema and collection permissions with:
 

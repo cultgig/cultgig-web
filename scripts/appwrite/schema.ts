@@ -1,4 +1,4 @@
-export const DATABASE_ID = "cultgig";
+export const DATABASE_ID = "cultgigdb-waitlist";
 
 export type AttributeType = "string" | "integer" | "float" | "boolean" | "enum";
 export type IndexType = "key" | "unique" | "fulltext";
