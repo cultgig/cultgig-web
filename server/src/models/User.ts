@@ -8,6 +8,7 @@ const userSchema = new Schema(
     phone: { type: String, default: "" },
     city: { type: String, default: "" },
     avatarUrl: { type: String, default: "" },
+    emailVerified: { type: Boolean, default: false },
     roles: { type: [String], default: ["client"] },
     activeRole: { type: String, enum: ["artist", "client"], default: "client" },
     onboardingArtist: { type: String, enum: ["not_started", "draft", "complete"], default: "not_started" },

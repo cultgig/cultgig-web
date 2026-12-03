@@ -89,6 +89,24 @@ function toViewer(document: unknown): UserAccount {
   };
 }
 
+function toSettings(document: unknown): MarketplaceSnapshot["settings"] {
+  const plain = toPlain(document);
+  return {
+    userId: readString(plain, "userId"),
+    notifications: {
+      email: plain.notifEmail !== false,
+      messages: plain.notifMessages !== false,
+      proposals: plain.notifProposals !== false,
+      bookings: plain.notifBookings !== false,
+      marketing: plain.notifMarketing === true,
+    },
+    profileVisibility: readString(plain, "profileVisibility", "public") as "public" | "hidden",
+    showCityOnProfile: plain.showCityOnProfile !== false,
+    deactivationRequestedAt: readString(plain, "deactivationRequestedAt") || null,
+    blockedUserIds: readStringArray(plain, "blockedUserIds"),
+  };
+}
+
 function scrubPrivateContactFields<T>(value: T): T {
   if (Array.isArray(value)) return value.map(scrubPrivateContactFields) as T;
   if (typeof value !== "object" || value === null) return value;
@@ -209,7 +227,7 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
 
   return {
     viewer,
-    settings: settings ? toApiRecord(settings) as MarketplaceSnapshot["settings"] : null,
+    settings: settings ? toSettings(settings) : null,
     artists: scrubPrivateContactFields(publicAndOwnArtists) as MarketplaceSnapshot["artists"],
     myArtistProfile: myArtistProfile as MarketplaceSnapshot["myArtistProfile"],
     myClientProfile: clientProfile ? toApiRecord(clientProfile) as MarketplaceSnapshot["myClientProfile"] : null,

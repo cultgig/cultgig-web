@@ -43,6 +43,8 @@ if (!parsed.success) {
 
 const raw = parsed.data;
 const productionRequired: (keyof typeof raw)[] = [
+  "APP_URL",
+  "MONGODB_DB",
   "MONGODB_URI",
   "CLERK_SECRET_KEY",
   "CLERK_PUBLISHABLE_KEY",
