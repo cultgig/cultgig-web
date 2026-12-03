@@ -66,7 +66,7 @@ export function InquiryDialog({ artist, trigger, mode = "contact" }: { artist: A
 
   const handleOpen = (next: boolean) => {
     if (next && !viewer) {
-      navigate(`/sign-in?next=${encodeURIComponent(pathname)}`);
+      navigate(`/sign-in?redirect=${encodeURIComponent(pathname)}`);
       return;
     }
     setOpen(next);

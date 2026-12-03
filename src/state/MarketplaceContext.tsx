@@ -27,6 +27,8 @@ interface MarketplaceContextValue extends MarketplaceSnapshot {
   /** Set when the snapshot could not be loaded (network/backend failure). */
   loadError: string | null;
   refresh: () => Promise<void>;
+  /** Drop every cached record (sign-out). Call `refresh` afterwards to load the public data again. */
+  reset: () => void;
   /**
    * Run a backend action: shows a success toast (optional), turns failures into a user-safe toast,
    * and refreshes the snapshot. Resolves to the action result, or `undefined` if it failed.
@@ -57,20 +59,26 @@ export function MarketplaceProvider({ backend, children }: { backend: Backend; c
     }
   }, [backend]);
 
+  const reset = useCallback(() => {
+    requestId.current += 1; // discard responses still in flight for the previous account
+    setSnapshot(EMPTY_SNAPSHOT);
+    setLoadError(null);
+    setLoading(true);
+  }, []);
+
   useEffect(() => {
     void refresh();
     return backend.market.subscribe(() => void refresh());
   }, [backend, refresh]);
 
+  const identified = useRef(false);
   useEffect(() => {
     if (snapshot.viewer) {
-      identifyPostHogUser(snapshot.viewer.id, {
-        email: snapshot.viewer.email,
-        displayName: snapshot.viewer.displayName,
-        roles: snapshot.viewer.roles,
-        activeRole: snapshot.viewer.activeRole,
-      });
-    } else if (!loading) {
+      identified.current = true;
+      // No roles or onboarding state here: PostHog persists person properties in the browser.
+      identifyPostHogUser(snapshot.viewer.id, { email: snapshot.viewer.email, displayName: snapshot.viewer.displayName });
+    } else if (identified.current && !loading) {
+      identified.current = false;
       resetPostHogUser();
     }
   }, [snapshot.viewer, loading]);
@@ -92,8 +100,8 @@ export function MarketplaceProvider({ backend, children }: { backend: Backend; c
   );
 
   const value = useMemo<MarketplaceContextValue>(
-    () => ({ ...snapshot, backend, loading, loadError, refresh, run }),
-    [snapshot, backend, loading, loadError, refresh, run],
+    () => ({ ...snapshot, backend, loading, loadError, refresh, reset, run }),
+    [snapshot, backend, loading, loadError, refresh, reset, run],
   );
 
   return <MarketplaceContext.Provider value={value}>{children}</MarketplaceContext.Provider>;

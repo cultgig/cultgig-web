@@ -25,7 +25,7 @@ export function SaveArtistButton({ artistId, className, withLabel = false }: { a
     e.preventDefault();
     e.stopPropagation();
     if (!viewer) {
-      navigate(`/sign-in?next=${encodeURIComponent(pathname)}`);
+      navigate(`/sign-in?redirect=${encodeURIComponent(pathname)}`);
       return;
     }
     await run((b) => b.market.toggleSavedArtist(artistId), { success: saved ? "Removed from saved artists" : "Saved to your shortlist" });

@@ -50,7 +50,7 @@ Email the address in `VITE_SUPPORT_EMAIL` with steps to reproduce. Please don't 
   fall back to demo data. Developer details appear only in development builds.
 
 ### Privacy
-- Password reset gives the same response whether or not an account exists (no account enumeration).
+- Sign-in, email verification and password reset are handled by Clerk. Check its account enumeration protection setting before launch.
 - Phone numbers and emails are never shown on public profiles.
 - Users can block others (blocked users can't message or send inquiries), report profiles, gigs,
   reviews and users, hide their profile, and request deactivation.

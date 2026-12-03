@@ -7,7 +7,8 @@ does not send email or collect real payments.
 
 The API is a Node.js/Express service in `server/`, authenticated with Clerk and backed by MongoDB.
 Set the server-only variables from `.env.example` in the API environment. The production frontend
-adapter is not wired yet; keep `VITE_APP_MODE=demo` for normal local use.
+adapter covers sign-in, roles and the marketplace snapshot only; other actions report that they are
+not available yet, so keep `VITE_APP_MODE=demo` for normal local use.
 
 ## Clerk and Google OAuth
 
@@ -15,7 +16,7 @@ adapter is not wired yet; keep `VITE_APP_MODE=demo` for normal local use.
 2. Add Google as an OAuth provider in Clerk and configure its redirect URLs with Google Cloud.
 3. Set `VITE_CLERK_PUBLISHABLE_KEY` in the frontend and `CLERK_SECRET_KEY`,
    `CLERK_PUBLISHABLE_KEY`, and `CLERK_WEBHOOK_SECRET` in the API environment.
-4. Set `VITE_GOOGLE_OAUTH_ENABLED=true` only after a complete sign-in and webhook test.
+4. Run the checks in [`MANUAL_QA.md`](MANUAL_QA.md) and test the webhook.
 
 Keep all secret credentials in the server environment, never in `VITE_*` variables.
 

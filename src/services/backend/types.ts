@@ -13,6 +13,7 @@ import type {
   InquiryDetails,
   MarketplaceNotification,
   MarketplaceRole,
+  OnboardingState,
   PortfolioItem,
   ReportTargetType,
   Review,
@@ -45,6 +46,12 @@ export interface MarketplaceSnapshot {
   savedArtistIds: string[];
   reviews: Review[];
   supportTickets: SupportTicket[];
+}
+
+/** The signed-in account's roles and onboarding progress, as the server records them. */
+export interface SessionProfile {
+  roles: MarketplaceRole[];
+  onboarding: Record<MarketplaceRole, OnboardingState>;
 }
 
 export interface SignUpInput {
@@ -106,6 +113,7 @@ export interface MarketplaceApi {
   snapshot(): Promise<MarketplaceSnapshot>;
 
   // Account & roles
+  me(): Promise<SessionProfile>;
   updateAccount(patch: Partial<Pick<UserAccount, "displayName" | "phone" | "city" | "avatarUrl">>): Promise<void>;
   setActiveRole(role: MarketplaceRole): Promise<void>;
   addRole(role: MarketplaceRole): Promise<void>;

@@ -1,4 +1,7 @@
-import { model, models, Schema } from "mongoose";
+import mongoose, { model, Schema } from "mongoose";
+
+// `models` is not a named export under Node's ESM loader, so read it from the default export.
+const { models } = mongoose;
 
 const userSchema = new Schema(
   {

@@ -13,6 +13,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/co
 import { UserAvatar } from "@/components/shared/primitives";
 import { headerNavigation } from "@/config/navigation";
 import { creativeCategories } from "@/data/categories";
+import { useSignOut } from "@/features/auth/useSignOut";
 import { Link, useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { useMarketplace } from "@/state/MarketplaceContext";
@@ -41,6 +42,7 @@ export function SiteHeader() {
   const { pathname, navigate } = useRouter();
   const { viewer, notifications, conversations, run } = useMarketplace();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const signOut = useSignOut();
   const unreadNotifications = notifications.filter((n) => !n.read).length;
   const unreadMessages = viewer ? totalUnreadMessages(conversations, viewer.id) : 0;
 
@@ -48,11 +50,6 @@ export function SiteHeader() {
     if (!viewer) return;
     await run((b) => b.market.setActiveRole(role));
     navigate(viewer.onboarding[role] === "complete" ? `/${role}/dashboard` : `/onboarding/${role}`);
-  };
-
-  const signOut = async () => {
-    await run((b) => b.auth.signOut(), { success: "You're signed out." });
-    navigate("/");
   };
 
   const otherRole: MarketplaceRole | null = viewer ? (viewer.activeRole === "artist" ? "client" : "artist") : null;

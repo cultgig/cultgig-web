@@ -23,7 +23,7 @@ export async function initBackend(): Promise<BackendInit> {
       };
     }
     const { createApiBackend } = await import("./apiBackend");
-    return { ok: true, backend: createApiBackend() };
+    return { ok: true, backend: createApiBackend({ baseUrl: appConfig.apiBaseUrl }) };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : "Backend configuration is invalid." };
   }

@@ -9,6 +9,8 @@ import { RouterProvider, useRouter } from "@/lib/router";
 import { initBackend, type BackendInit } from "@/services/backend";
 import { MarketplaceProvider } from "@/state/MarketplaceContext";
 import { ConfigurationErrorPage } from "@/pages/shared/ConfigurationErrorPage";
+import { clerkEnabled } from "@/config/env";
+import { ClerkSessionBridge } from "@/features/auth/ClerkSessionBridge";
 import { capturePostHogPageView } from "@/lib/posthog";
 import { resolveRoute } from "./routes";
 
@@ -54,6 +56,7 @@ export default function App() {
   return (
     <RouterProvider>
       <MarketplaceProvider backend={init.backend}>
+        {clerkEnabled && <ClerkSessionBridge />}
         <TooltipProvider delayDuration={300}>
           <Shell />
         </TooltipProvider>

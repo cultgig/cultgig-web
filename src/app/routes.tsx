@@ -28,11 +28,8 @@ const SupportPage = named(() => import("@/pages/public/SupportPage"), "SupportPa
 const AccessibilityPage = named(() => import("@/pages/public/AccessibilityPage"), "AccessibilityPage");
 const auth = () => import("@/pages/auth/AuthPages");
 const AuthCallbackPage = named(auth, "AuthCallbackPage");
-const ForgotPasswordPage = named(auth, "ForgotPasswordPage");
-const ResetPasswordPage = named(auth, "ResetPasswordPage");
 const SignInPage = named(auth, "SignInPage");
 const SignUpPage = named(auth, "SignUpPage");
-const VerifyEmailPage = named(auth, "VerifyEmailPage");
 
 // Signed-in areas are code-split so public visitors don't download workspace code.
 const OnboardingChooser = lazy(() => import("@/pages/auth/OnboardingPages").then((m) => ({ default: m.OnboardingChooserPage })));
@@ -109,11 +106,9 @@ const routes: RouteDef[] = [
   { path: "/system/readiness", render: () => <Readiness /> },
 
   // Auth
-  { path: "/sign-in", layout: "bare", render: () => <SignInPage /> },
-  { path: "/sign-up", layout: "bare", render: () => <SignUpPage /> },
-  { path: "/verify-email", layout: "bare", render: () => <VerifyEmailPage /> },
-  { path: "/forgot-password", layout: "bare", render: () => <ForgotPasswordPage /> },
-  { path: "/reset-password", layout: "bare", render: () => <ResetPasswordPage /> },
+  // The wildcard covers Clerk's own steps, such as /sign-in/factor-one and /sign-up/sso-callback.
+  { path: "/sign-in/*", layout: "bare", render: () => <SignInPage /> },
+  { path: "/sign-up/*", layout: "bare", render: () => <SignUpPage /> },
   { path: "/auth/callback", layout: "bare", render: () => <AuthCallbackPage /> },
   { path: "/onboarding", layout: "bare", render: () => authed(<OnboardingChooser />) },
   { path: "/onboarding/artist", layout: "bare", render: () => authed(<ArtistOnboarding />) },

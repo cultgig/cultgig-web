@@ -60,12 +60,21 @@ describe("app routes", () => {
   it("redirects signed-out visitors away from workspaces", async () => {
     await renderAt("/client/dashboard");
     await waitFor(() => expect(window.location.pathname).toBe("/sign-in"));
-    expect(window.location.search).toContain("next=%2Fclient%2Fdashboard");
+    expect(window.location.search).toContain("redirect=%2Fclient%2Fdashboard");
   });
 
-  it("sends a client without an artist profile to artist onboarding", async () => {
+  it("invites a client without an artist profile to become an artist", async () => {
     await renderAt("/artist/dashboard", "demo-client-zoe");
-    await waitFor(() => expect(window.location.pathname).toBe("/onboarding/artist"));
+    expect(await screen.findByRole("heading", { name: "Become an artist" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/artist/dashboard");
+  });
+
+  it("no longer serves the old credential screens", async () => {
+    for (const path of ["/verify-email", "/forgot-password", "/reset-password"]) {
+      document.body.innerHTML = "";
+      await renderAt(path);
+      expect(await screen.findByText("We couldn't find that page")).toBeInTheDocument();
+    }
   });
 
   it("does not show another user's conversation", async () => {

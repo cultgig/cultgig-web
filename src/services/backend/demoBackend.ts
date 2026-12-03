@@ -411,6 +411,12 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
+    async me() {
+      const viewer = viewerFrom(load());
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      return { roles: viewer.roles, onboarding: viewer.onboarding };
+    },
+
     async setActiveRole(role) {
       mutate((_db, viewer) => {
         if (!viewer.roles.includes(role)) throw new DomainError("forbidden", "You haven't enabled that role.");

@@ -156,7 +156,6 @@ export function ArtistOnboardingPage() {
     if (i === 0) {
       if (!data.personal.displayName.trim()) e.displayName = "Enter your name.";
       if (!data.personal.city.trim()) e.city = "Add the city you're based in.";
-      if (data.personal.phone && !/^[+\d\s-]{8,16}$/.test(data.personal.phone)) e.phone = "Enter a valid phone number.";
     }
     if (i === 1) {
       if (!data.identity.displayName.trim()) e.artistName = "Add your artist or team name.";
@@ -227,9 +226,6 @@ export function ArtistOnboardingPage() {
             </Field>
             <Field id="ob-email" label="Email" hint="From your account.">
               <Input id="ob-email" value={viewer.email} disabled />
-            </Field>
-            <Field id="ob-phone" label="Phone" hint="Never shown publicly." error={errors.phone}>
-              <Input id="ob-phone" type="tel" inputMode="tel" value={data.personal.phone} onChange={(e) => setPersonal({ phone: e.target.value })} placeholder="+91" autoComplete="tel" />
             </Field>
             <Field id="ob-city" label="City" required error={errors.city}>
               <Input id="ob-city" list="ob-cities" value={data.personal.city} onChange={(e) => setPersonal({ city: e.target.value })} autoComplete="address-level2" />
@@ -452,7 +448,6 @@ export function ClientOnboardingPage() {
     if (i === 0) {
       if (!data.personal.displayName.trim()) e.displayName = "Enter your name.";
       if (!data.personal.city.trim()) e.city = "Add your city.";
-      if (data.personal.phone && !/^[+\d\s-]{8,16}$/.test(data.personal.phone)) e.phone = "Enter a valid phone number.";
     }
     if (i === 2 && isOrg && !data.profile.organisationName.trim()) e.organisationName = "Add your organisation's name.";
     if (i === 2 && data.profile.website && !/^https:\/\//.test(data.profile.website)) e.website = "Use a full https:// address.";
@@ -508,9 +503,6 @@ export function ClientOnboardingPage() {
             </Field>
             <Field id="cl-email" label="Email" hint="From your account.">
               <Input id="cl-email" value={viewer.email} disabled />
-            </Field>
-            <Field id="cl-phone" label="Phone" hint="Optional. Never shown publicly." error={errors.phone}>
-              <Input id="cl-phone" type="tel" value={data.personal.phone} onChange={(e) => setPersonal({ phone: e.target.value })} placeholder="+91" autoComplete="tel" />
             </Field>
             <Field id="cl-city" label="City" required error={errors.city}>
               <Input id="cl-city" list="cl-cities" value={data.personal.city} onChange={(e) => setPersonal({ city: e.target.value })} />

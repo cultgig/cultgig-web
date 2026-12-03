@@ -59,9 +59,9 @@ Go to **Sign in**. In demo mode you'll see one-click demo accounts:
 | **Aarav Mehta** | Client (family wedding, Jaipur) | A completed booking with a verified review |
 | **Meera Joshi** | Artist *and* client (photographer) | Switching roles, applying to gigs |
 
-You can switch account at any time from the **Demo mode** button, without signing out. You can also
-create your own account on **Sign up**. In demo mode the email verification code is shown on screen,
-because no email is sent.
+You can switch account at any time from the **Demo mode** button, without signing out. Creating your
+own account needs production mode, where Clerk handles Google and email sign-up
+([`docs/MANUAL_QA.md`](docs/MANUAL_QA.md)).
 
 ### Journey A: negotiate and book (about 3 minutes)
 1. Sign in as **Zoe** → the dashboard shows "1 artist has sent you an offer".
@@ -96,7 +96,7 @@ details → a conversation opens. The artist replies with an offer, and you nego
 | Area | Status |
 |---|---|
 | Public marketplace: home, search & filters, categories, artist profiles | ✅ Working |
-| Sign up / sign in / verify email / forgot & reset password | ✅ Working in demo mode · ⏳ Production auth integration pending |
+| Sign up and sign in (Google, email), verification and password reset through Clerk | ✅ Wired · ⏳ Manual check in `docs/MANUAL_QA.md` |
 | Artist and client onboarding (with draft save) | ✅ Working (demo) |
 | Artist workspace: profile, portfolio, services, gigs, applications, proposals, availability, earnings | ✅ Working (demo) |
 | Client workspace: dashboard, saved artists, gig wizard, applicants & comparison, bookings, payments | ✅ Working (demo) |
@@ -224,11 +224,12 @@ All variables are documented in [`.env.example`](.env.example). The important on
 | Variable | Meaning |
 |---|---|
 | `VITE_APP_MODE` | `demo` (sample data in the browser) or `production` (API). Unset: dev = demo, build = production |
-| `VITE_API_URL` | Public Express API base URL |
+| `VITE_API_BASE_URL` | Public Express API base URL |
 | `VITE_CLERK_PUBLISHABLE_KEY` | Public Clerk browser key |
-| `VITE_GOOGLE_OAUTH_ENABLED` | `true` only after Google OAuth is configured in Clerk |
 | `VITE_PAYMENTS_ENABLED` | Keep `false` until a payment provider is approved and API webhooks are live |
 | `VITE_CLOUDINARY_CLOUD_NAME` | Public Cloudinary cloud name |
+| `VITE_RAZORPAY_KEY_ID` | Public Razorpay key ID. Required only when payments are enabled |
+| `VITE_POSTHOG_KEY`, `VITE_POSTHOG_HOST` | Optional analytics |
 | `VITE_LEGAL_*`, `VITE_SUPPORT_*`, `VITE_GRIEVANCE_*` | Business identity shown on legal pages |
 
 ⚠️ Anything starting with `VITE_` is visible to every visitor. **Never** put secrets there.
@@ -243,7 +244,8 @@ stand-ins, and what is blocked.
 1. Import the repository in Vercel. Build command `npm run build`, output directory `dist`.
 2. Add environment variables in **Project → Settings → Environment Variables**.
    - To publish a clickable preview: `VITE_APP_MODE=demo`.
-   - For the real launch: `VITE_APP_MODE=production` plus the API URL and Clerk publishable key.
+   - For the real launch: `VITE_APP_MODE=production` plus `VITE_API_BASE_URL`, `VITE_CLERK_PUBLISHABLE_KEY`,
+     `VITE_CLOUDINARY_CLOUD_NAME` and `VITE_PAYMENTS_ENABLED`.
 3. `vercel.json` already handles deep links (e.g. `/artists/…`) and sets security headers (CSP, HSTS
    and more) and long-term caching for hashed assets.
 
@@ -274,8 +276,7 @@ Follow these, in order:
 `community-guidelines` · `artist-agreement` · `client-agreement` · `grievance` · `cookies` ·
 `payments-and-fees` · `disputes`
 
-**Auth:** `/sign-in` · `/sign-up` · `/verify-email` · `/forgot-password` · `/reset-password` ·
-`/auth/callback` · `/onboarding` · `/onboarding/artist` · `/onboarding/client`
+**Auth:** `/sign-in` · `/sign-up` (Clerk's steps live under these) · `/auth/callback` · `/onboarding` · `/onboarding/artist` · `/onboarding/client`
 
 **Artist workspace:** `/artist/dashboard` · `profile` · `portfolio` · `services` · `gigs` ·
 `gigs/:gigId` · `applications` · `proposals` · `bookings` · `availability` · `earnings`
@@ -297,7 +298,6 @@ locations.
 |---|---|
 | "Cultgig is temporarily unavailable" | You're in production mode without the API configuration. Set `VITE_APP_MODE=demo` for local work |
 | Demo data looks odd after many experiments | **Demo mode → Reset data** |
-| A demo account says "Use the one-click demo sign-in" | Sample accounts have no password. Use the buttons on the sign-in page |
 | Images missing after a deploy | Demo data reseeds automatically when bundled assets change. Reload once |
 | `npx shadcn add` fails with `spawn bun ENOENT` | Install Bun (`npm i -g bun`), because the CLI follows `bun.lock` |
 

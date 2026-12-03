@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useClerk } from "@clerk/clerk-react";
 import { ArrowsLeftRight, Lifebuoy, ShieldCheck, SignOut } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,7 +9,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { Field, PageHeader, SectionCard } from "@/components/shared/primitives";
-import { isDemoMode } from "@/config/env";
+import { clerkEnabled, isDemoMode } from "@/config/env";
+import { useSignOut } from "@/features/auth/useSignOut";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, useRouter } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
@@ -29,23 +31,32 @@ function ToggleRow({ id, label, description, checked, onChange }: { id: string; 
   );
 }
 
+/** Password, email addresses and connected accounts are managed in Clerk's own screen. */
+function ManageSignInButton() {
+  const { openUserProfile } = useClerk();
+  return (
+    <Button variant="outline" onClick={() => openUserProfile()}>
+      Manage sign-in and password
+    </Button>
+  );
+}
+
 export default function SettingsPage() {
   usePageMeta("Settings");
   const { viewer, settings, run, myArtistProfile } = useMarketplace();
   const { navigate, query } = useRouter();
   const [name, setName] = useState(viewer?.displayName ?? "");
-  const [phone, setPhone] = useState(viewer?.phone ?? "");
   const [city, setCity] = useState(viewer?.city ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const signOut = useSignOut();
   if (!viewer || !settings) return null;
 
   const saveAccount = async () => {
     const e: Record<string, string> = {};
     if (!name.trim()) e.name = "Your name can't be empty.";
-    if (phone && !/^[+\d\s-]{8,16}$/.test(phone)) e.phone = "Enter a valid phone number.";
     setErrors(e);
     if (Object.keys(e).length) return;
-    await run((b) => b.market.updateAccount({ displayName: name, phone, city }), { success: "Account details saved" });
+    await run((b) => b.market.updateAccount({ displayName: name, city }), { success: "Account details saved" });
   };
 
   const setNotif = (key: keyof NotificationPreferences, value: boolean) => void run((b) => b.market.updateSettings({ notifications: { ...settings.notifications, [key]: value } }), { success: "Preferences saved" });
@@ -68,7 +79,7 @@ export default function SettingsPage() {
         </TabsList>
 
         <TabsContent value="account" className="space-y-4 pt-4">
-          <SectionCard title="Account details" description="Your phone number and email are never shown publicly.">
+          <SectionCard title="Account details" description="Your email is never shown publicly.">
             <div className="grid gap-4 sm:grid-cols-2">
               <Field id="st-name" label="Name" error={errors.name}>
                 <Input id="st-name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
@@ -76,18 +87,10 @@ export default function SettingsPage() {
               <Field id="st-email" label="Email" hint={viewer.emailVerified ? "Verified" : undefined}>
                 <Input id="st-email" value={viewer.email} disabled />
               </Field>
-              <Field id="st-phone" label="Phone" error={errors.phone}>
-                <Input id="st-phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" />
-              </Field>
               <Field id="st-city" label="City">
                 <Input id="st-city" value={city} onChange={(e) => setCity(e.target.value)} />
               </Field>
             </div>
-            {!viewer.emailVerified && (
-              <NoticeBanner tone="warning" title="Your email isn't verified" className="mt-4">
-                <Link to="/verify-email" className="font-semibold text-brand">Verify your email</Link> so you don't miss booking updates.
-              </NoticeBanner>
-            )}
             <Button className="mt-4" onClick={() => void saveAccount()}>
               Save changes
             </Button>
@@ -164,10 +167,8 @@ export default function SettingsPage() {
               <p>Account created {formatDate(viewer.createdAt)}.</p>
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
-              <Button asChild variant="outline">
-                <Link to="/forgot-password">Change password</Link>
-              </Button>
-              <Button variant="outline" onClick={async () => { await run((b) => b.auth.signOut(), { success: "Signed out" }); navigate("/"); }}>
+              {clerkEnabled && <ManageSignInButton />}
+              <Button variant="outline" onClick={() => void signOut()}>
                 <SignOut aria-hidden /> Sign out of this device
               </Button>
             </div>
