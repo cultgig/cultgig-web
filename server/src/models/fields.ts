@@ -42,12 +42,13 @@ export function safeWebsiteUrl(value: string): boolean {
 
 export function allowedSocialUrl(value: string, hosts: readonly string[]): boolean {
   if (!value) return true;
+  if (value.length > 200) return false;
   try {
     const url = new URL(value);
     return url.protocol === "https:"
       && !url.username
       && !url.password
-      && hosts.includes(url.hostname.toLowerCase());
+      && hosts.includes(url.hostname.toLowerCase().replace(/\.$/, ""));
   } catch {
     return false;
   }

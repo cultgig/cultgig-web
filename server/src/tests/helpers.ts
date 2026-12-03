@@ -23,16 +23,15 @@ export async function clearCollections(): Promise<void> {
 export async function seedUser(overrides: Partial<{
   clerkUserId: string;
   email: string;
-  displayName: string;
+  name: string;
   roles: string[];
-  activeRole: "artist" | "client";
+  status: "active" | "suspended" | "deleted";
 }> = {}) {
   return UserModel.create({
     clerkUserId: "clerk_test_user",
     email: "test@example.com",
-    displayName: "Test User",
+    name: "Test User",
     roles: ["client"],
-    activeRole: "client",
     ...overrides,
   });
 }
