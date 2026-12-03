@@ -29,8 +29,12 @@ function assertColumnMatches(
   expected: ColumnSchema,
   actual: ExistingColumn,
 ): void {
+  const typeMatches =
+    actual.type === expected.type ||
+    (expected.type === "enum" && actual.type === "string") ||
+    (expected.type === "float" && actual.type === "double");
   const matches =
-    (actual.type === expected.type || (expected.type === "enum" && actual.type === "string")) &&
+    typeMatches &&
     actual.required === expected.required &&
     Boolean(actual.array) === Boolean(expected.array) &&
     (expected.type !== "string" || ("size" in actual && actual.size === expected.size)) &&

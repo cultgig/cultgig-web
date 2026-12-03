@@ -279,7 +279,7 @@ export const tables: readonly TableSchema[] = [
     str("title", 256),
     enm("category", categories),
     str("eventType", 128),
-    str("description", 4000),
+    mediumtext("description", 4000, "Maximum 4,000 characters; enforced by the Function."),
     str("eventDate", 64),
     str("startTime", 64),
     str("endTime", 64),
@@ -442,7 +442,7 @@ export const tables: readonly TableSchema[] = [
       "refunded",
     ]),
     str("cancellationReason", 2000, false),
-    str("timeline", 16384, true, "JSON-encoded booking timeline."),
+    mediumtext("timeline", 16_384, "JSON-encoded booking timeline; maximum 16,384 characters enforced by the Function."),
     str("providerOrderId", 128, false),
     str("providerPaymentId", 128, false),
     int("clientFeePaise"),
@@ -600,7 +600,10 @@ export const tables: readonly TableSchema[] = [
   table("idempotencyKeys", [
     str("key", 64),
     enm("status", ["pending", "completed"]),
-    str("resultJson", 16_384, false),
+    {
+      ...mediumtext("resultJson", 16_384, "JSON-encoded idempotent result; maximum 16,384 characters enforced by the Function."),
+      required: false,
+    },
   ], [
     uniqueIndex("key_unique", "key"),
   ], "Server-only idempotency results for money-related actions."),

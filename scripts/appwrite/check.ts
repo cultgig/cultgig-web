@@ -17,8 +17,12 @@ type ExistingColumn = Models.ColumnList["columns"][number];
 type ExistingIndex = Models.ColumnIndexList["indexes"][number];
 
 function columnMatches(expected: ColumnSchema, actual: ExistingColumn): boolean {
+  const typeMatches =
+    actual.type === expected.type ||
+    (expected.type === "enum" && actual.type === "string") ||
+    (expected.type === "float" && actual.type === "double");
   return (
-    (actual.type === expected.type || (expected.type === "enum" && actual.type === "string")) &&
+    typeMatches &&
     actual.required === expected.required &&
     Boolean(actual.array) === Boolean(expected.array) &&
     (expected.type !== "string" || ("size" in actual && actual.size === expected.size)) &&
