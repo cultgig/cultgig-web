@@ -1,0 +1,51 @@
+import cors from "cors";
+import express from "express";
+import helmet from "helmet";
+import pinoHttp from "pino-http";
+import { env } from "./config/env";
+import { logger } from "./lib/logger";
+import { errorHandler } from "./middleware/errorHandler";
+import { clerkAuthMiddleware } from "./middleware/auth";
+import { globalRateLimit } from "./middleware/rateLimit";
+import { DomainError } from "./lib/errors";
+import { healthRouter } from "./routes/health";
+import { jobsRouter } from "./routes/jobs";
+import { mediaRouter } from "./routes/media";
+import { webhooksRouter } from "./routes/webhooks";
+import { rpcRouter } from "./rpc/router";
+
+export function createApp() {
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(helmet());
+  app.use(cors({
+    origin(origin, callback) {
+      if (!origin || env.CORS_ORIGINS.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error("Origin is not allowed by CORS."));
+    },
+    allowedHeaders: ["Authorization", "Content-Type", "svix-id", "svix-timestamp", "svix-signature", "x-razorpay-signature"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  }));
+  app.use(pinoHttp({ logger }));
+  app.use(globalRateLimit);
+
+  app.use("/webhooks", express.raw({ type: "application/json", limit: "100kb" }), webhooksRouter);
+
+  app.use(express.json({ limit: "100kb" }));
+  app.use(clerkAuthMiddleware);
+  app.use("/health", healthRouter);
+  app.use("/api/rpc", rpcRouter);
+  app.use("/jobs", jobsRouter);
+  app.use("/media", mediaRouter);
+
+  app.use((_request, _response, next) => {
+    next(new DomainError("not_found", "Route not found."));
+  });
+  app.use(errorHandler);
+  return app;
+}
+
+export const app = createApp();

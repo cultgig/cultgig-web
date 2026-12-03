@@ -1,32 +1,34 @@
-# Cultgig — instructions for Copilot
+# Cultgig – repository rules for Copilot
 
 ## Product
-Cultgig is a web-only (no mobile app) two-sided marketplace for Indian creative artists (singers, bands, DJs, photographers, videographers, makeup, mehendi, tattoo, painters, decorators, hosts…) and clients (individuals, businesses, planners). Core flow: client posts a gig or sends an inquiry → artist applies/replies → versioned offers → accept → booking → client pays on Cultgig → event → artist delivers → client confirms → payout → review.
+Cultgig is a web-only, two-sided marketplace for Indian creative artists and clients. We are building the ARTIST side first.
 
-## Stack (do not change)
-React 18 + TypeScript + Vite, Tailwind, shadcn/ui, Phosphor icons, Bricolage Grotesque (headings) + Poppins (body). Custom router in `src/lib/router.tsx`; routes in `src/app/routes.tsx` (lazy). Vitest for tests. Hosted on Vercel. Backend: **Appwrite** (Auth, Databases, Functions, Messaging, Realtime). Media: **Cloudinary**. Payments: **Razorpay** (Standard Checkout + Route for payouts). Analytics: PostHog.
+## Stack (do not substitute)
+- Frontend: React 18, TypeScript, Vite, Tailwind, shadcn/ui, Phosphor icons. Fonts: Bricolage Grotesque (headings), Poppins (body).
+- Auth: Clerk (Google + email). NO phone/mobile OTP. Browser uses @clerk/clerk-react; API verifies sessions with @clerk/express.
+- API: Node.js 20 + Express + TypeScript in `server/`. Validation with zod. Logging with pino.
+- Database: MongoDB Atlas free cluster via Mongoose. Money is INTEGER PAISE everywhere.
+- Media: Cloudinary (image, audio, video) with SERVER-SIGNED uploads. Never store media in MongoDB or on the server disk.
+- Payments: Razorpay. Amount is computed on the server. A booking becomes Paid only from a verified, idempotent webhook.
+- Hosting: Cloudflare Pages (frontend), Render free web service (API). Free plans only. No paid add-ons, no paid SDKs.
+- There is NO Appwrite anywhere. If you see Appwrite code, delete it.
 
 ## Architecture rules
-1. The UI talks only to the `Backend` interface in `src/services/backend/types.ts`. Keep that interface stable. Implement `appwriteBackend.ts`; never let it fall back to demo data.
-2. All privileged changes run on the server: one Appwrite Function `cultgig-api` (action router) for marketplace logic, plus Vercel routes in `api/` for Razorpay and Cloudinary signing. The browser NEVER writes marketplace collections directly.
-3. Business rules live in `src/domain/*` (proposals, bookings, gigs, money, errors) and are pure and unit-tested. Reuse them on the server by copying with `scripts/sync-domain.mjs`. Do not duplicate rules.
-4. Money is integer paise everywhere. Fees come only from `computeBookingFees()` in `src/domain/money.ts`. Never compute fees in a component.
-5. A booking becomes Paid and Confirmed ONLY from the verified Razorpay webhook. Never from a redirect or a client call.
-6. Roles, onboarding state, booking status, payment status and amounts can be changed only by the server.
-7. Secrets never use the `VITE_` prefix. Only public IDs go in `VITE_*`.
-8. Errors: throw `DomainError` (see `src/domain/errors.ts`). Messages are user-safe, short, and never contain internal IDs.
-9. Every page has five states: loading (skeleton), empty, error (with retry), success, disabled. Use `src/components/shared/states.tsx`.
-10. Use `type-*` text classes and the tokens in `DESIGN.md`. No hard-coded colours or font sizes. Buttons at least 44px tall on phones. Visible focus ring. Never use colour alone for status.
-11. Accessibility: one `h1` per page, labelled inputs with `aria-describedby` for errors, dialogs trap focus.
-12. Write or update Vitest tests with every domain or server change. Run `npm run lint`, `npm run test`, `npm run build` (and `node --test api/` for API routes) before saying you are done.
-13. Do not install a new library unless asked. If one is truly needed, say why first.
-14. Keep changes small and in the files named by the prompt. Do not refactor unrelated code.
+1. The UI talks only to the `Backend` interface in `src/services/backend/types.ts`. Keep it. `demoBackend.ts` must keep working for local demos.
+2. Pure business rules live in `src/domain/*` (proposals, bookings, gigs, money, errors, locations, fees, cancellation, timers). They import nothing from React, the DOM, Express or Mongoose. The server imports them. Every rule has unit tests.
+3. Roles, onboarding state, ownership and payment state are SERVER-OWNED in MongoDB. Never trust role, user id, price, fee or status sent by the browser.
+4. Every API action: authenticate (Clerk) → authorize (role + ownership) → validate (zod) → run domain rule → write → return a typed result. Errors are `DomainError` with a code; map them to HTTP status in one place.
+5. Secrets: only `VITE_*` public values in the frontend (Clerk publishable key, API base URL, Cloudinary cloud name, Razorpay key id, PostHog). Everything else is server env. Never log secrets, tokens, or full request bodies.
+6. Free-tier discipline: no WebSockets (use cursor polling), no local file writes on the server, no unbounded queries, always paginate, always index, keep Mongo pool small (max 10).
+7. Idempotency: webhooks, cron jobs and "create" endpoints must be safe to run twice.
+8. Contact details (phone, email, social handles, UPI ids) are masked in chat until a booking is confirmed.
 
-## Fee model (assumption, one constant)
-Client service fee 5% (minimum ₹49) added at checkout; artist commission 10% taken from the artist's share. Defined only in `FEES` inside `src/domain/money.ts`.
+## Code style
+- TypeScript strict. No `any` without a comment. No unused exports.
+- Components: small, typed props, loading/empty/error states always present.
+- Accessibility: labels, focus order, keyboard use, `aria-live` for toasts, visible focus ring, contrast AA.
+- Copy: plain, warm, short. Indian English. Prices as ₹ with Indian digit grouping.
+- Tests: Vitest for domain + API (supertest + mongodb-memory-server). Never delete a failing test to make it pass.
 
-## Time rules
-Awaiting payment expires after 48 hours. Completion pending auto-completes after 48 hours. Offers expire on their `validUntil` date. Review window 30 days after completion.
-
-## Tone of UI copy
-Plain, friendly, short. No jargon, no blame. Say what happened and what to do next.
+## Done means
+`npm run typecheck && npm run lint && npm test && npm run build` all pass, plus the same inside `server/`. No console errors. No TODO left without an issue note.

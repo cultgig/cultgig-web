@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "types": ["node"],
+    "strict": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "rootDirs": ["./src", "../src"],
+    "paths": {
+      "@domain/*": ["../src/domain/*"]
+    }
+  },
+  "include": [
+    "src/**/*.ts",
+    "../src/domain/**/*.ts",
+    "../src/types/marketplace.ts",
+    "../src/services/backend/types.ts"
+  ],
+  "exclude": ["node_modules", "dist"]
+}
