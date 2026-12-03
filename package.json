@@ -19,6 +19,8 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@clerk/express": "^2.1.102",
+    "@clerk/react": "^6.20.0",
     "@fontsource-variable/bricolage-grotesque": "^5.3.0",
     "@fontsource/poppins": "^5.3.0",
     "@phosphor-icons/react": "^2.1.10",
