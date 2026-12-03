@@ -26,7 +26,14 @@ async function fileMap(directory) {
 }
 
 async function findDifferences(source, target) {
-  const [sourceFiles, targetFiles] = await Promise.all([fileMap(source), fileMap(target)]);
+  const sourceFiles = await fileMap(source);
+  let targetFiles;
+  try {
+    targetFiles = await fileMap(target);
+  } catch (error) {
+    if (error?.code === "ENOENT") return ["(missing shared directory)"];
+    throw error;
+  }
   const differences = [];
   for (const [name, sourceContent] of sourceFiles) {
     const targetContent = targetFiles.get(name);

@@ -83,7 +83,8 @@ export async function rateLimit(
     throw new DomainError("invalid_input", "Rate limit settings are invalid.");
   }
 
-  const rowId = hashKey(key);
+  const hashedKey = hashKey(key);
+  const rowId = hashedKey.slice(0, 32);
   const timestamp = clock();
   const currentTime = Date.parse(timestamp);
   if (!Number.isFinite(currentTime)) throw new DomainError("conflict", "The server clock is unavailable.");
@@ -92,7 +93,7 @@ export async function rateLimit(
   if (!existing) {
     try {
       await db.createRow("rateLimits", rowId, {
-        key: rowId,
+        key: hashedKey,
         count: 1,
         windowStart: timestamp,
         createdAt: timestamp,
@@ -152,7 +153,8 @@ export async function withIdempotency<T>(
   db: Database = getDb(),
 ): Promise<T> {
   if (!key.trim()) throw new DomainError("invalid_input", "An idempotency key is required.");
-  const rowId = hashKey(key);
+  const hashedKey = hashKey(key);
+  const rowId = hashedKey.slice(0, 32);
   const timestamp = now();
   let record = await getOptionalRow(db, "idempotencyKeys", rowId);
   let createdByThisCall = false;
@@ -160,7 +162,7 @@ export async function withIdempotency<T>(
   if (!record) {
     try {
       record = await db.createRow("idempotencyKeys", rowId, {
-        key: rowId,
+        key: hashedKey,
         status: "pending",
         createdAt: timestamp,
         updatedAt: timestamp,

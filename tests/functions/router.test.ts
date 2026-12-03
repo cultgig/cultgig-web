@@ -46,6 +46,15 @@ describe("Cultgig Function router", () => {
     });
   });
 
+  it("allows registered public actions without a caller ID", async () => {
+    const { dependencies } = setupRouter();
+
+    await expect(routeRequest({ action: "publicSnapshot", payload: {} }, null, dependencies)).resolves.toMatchObject({
+      ok: false,
+      code: "not_configured",
+    });
+  });
+
   it("returns only the caller ID from the authenticated ping action", async () => {
     const { dependencies } = setupRouter();
 

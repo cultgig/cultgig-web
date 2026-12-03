@@ -117,7 +117,8 @@ in `VITE_*`. Add rate limits on support tickets, messages, inquiries and reports
 
 The initial `cultgig-api` Function is a Node 20 TypeScript scaffold: only `ping` is implemented;
 public marketplace actions return `not_configured` until their business rules are added. It trusts
-the caller ID only from Appwrite's `x-appwrite-user-id` header. The Function also uses the
+the caller ID only from Appwrite's `x-appwrite-user-id` header. It uses the Function API key from
+environment variables, with Appwrite's runtime-provided `x-appwrite-key` as a fallback. The Function also uses the
 `rateLimits`, `auditEvents` and `idempotencyKeys` tables; provision them with
 `npm run appwrite:setup`.
 

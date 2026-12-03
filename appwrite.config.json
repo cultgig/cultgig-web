@@ -59,12 +59,14 @@
             "schedule": "",
             "timeout": 30,
             "entrypoint": "dist/index.js",
-            "commands": "npm install && npm run build",
+            "commands": "npm ci --include=dev && npm run build",
             "path": "functions/cultgig-api",
             "scopes": [
                 "databases.read",
                 "tables.read",
-                "tables.write"
+                "tables.write",
+                "rows.read",
+                "rows.write"
             ]
         }
     ],
