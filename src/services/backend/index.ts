@@ -6,10 +6,8 @@ export type { Backend, MarketplaceSnapshot } from "./types";
 export type BackendInit = { ok: true; backend: Backend } | { ok: false; reason: string };
 
 /**
- * Select the backend for the configured mode. Only the selected implementation is downloaded
- * (dynamic import), so demo builds don't ship the Appwrite SDK and vice versa.
- * Production never silently falls back to demo mode: if Appwrite is missing or broken, the app
- * shows a configuration error instead.
+ * Select the backend for the configured mode. Production never silently falls back to demo mode:
+ * an unavailable API shows a configuration error instead.
  */
 export async function initBackend(): Promise<BackendInit> {
   try {
@@ -24,8 +22,8 @@ export async function initBackend(): Promise<BackendInit> {
         reason: `Missing required production configuration: ${missingConfiguration.join(", ")}.`,
       };
     }
-    const { createAppwriteBackend } = await import("./appwriteBackend");
-    return { ok: true, backend: createAppwriteBackend() };
+    const { createApiBackend } = await import("./apiBackend");
+    return { ok: true, backend: createApiBackend() };
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : "Backend configuration is invalid." };
   }

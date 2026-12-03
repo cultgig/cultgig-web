@@ -29,7 +29,7 @@ Email the address in `VITE_SUPPORT_EMAIL` with steps to reproduce. Please don't 
   `paid`.
 - Money is integer paise, computed by the backend from the accepted proposal.
 - There is no fake payment success: `createPaymentOrder` fails clearly until a real provider and
-  signed-webhook Function exist.
+  signed-webhook API handler exist.
 
 ### Browser
 - No `dangerouslySetInnerHTML`, `innerHTML` or `eval`. All user text is rendered as text.
@@ -46,7 +46,7 @@ Email the address in `VITE_SUPPORT_EMAIL` with steps to reproduce. Please don't 
 ### Secrets
 - Only public identifiers use `VITE_*` variables. `.env` is git-ignored. No API keys, SMTP passwords,
   OAuth secrets or payment keys exist anywhere in `src/`.
-- Production builds without backend configuration show a "temporarily unavailable" page. They never
+- Production builds without API configuration show a "temporarily unavailable" page. They never
   fall back to demo data. Developer details appear only in development builds.
 
 ### Privacy
@@ -67,15 +67,12 @@ labelled. Never use demo mode for real users or real data.
 
 ## Before launch (owner checklist)
 
-- [ ] Appwrite collection and bucket permissions set exactly as in `docs/APPWRITE_SETUP.md`, then
-      tested with two real accounts.
-- [ ] Privileged actions implemented as Appwrite Functions reusing `src/domain`; API keys scoped and
-      stored as Function variables.
+- [ ] Clerk sessions, MongoDB ownership rules, and API authorization tested with two real accounts.
+- [ ] Privileged actions implemented in Express using `src/domain`; secrets stored only in server env.
 - [ ] Rate limits on sign-in, sign-up, password reset, messages, inquiries, reports and support tickets.
 - [ ] SMTP domain authentication (SPF, DKIM, DMARC) verified.
 - [ ] Payment provider approval, idempotent orders and HMAC webhook verification
       (`docs/INTEGRATIONS.md`).
-- [ ] If `VITE_APPWRITE_ENDPOINT` is not on `https:`, or you add third-party scripts, update the CSP in
-      `vercel.json`.
+- [ ] If you add third-party scripts or API hosts, update the CSP in `vercel.json`.
 - [ ] Legal pages reviewed by Indian counsel (DPDP Act 2023, Consumer Protection (E-Commerce) Rules
       2020, IT Rules 2021) and grievance officer details published.

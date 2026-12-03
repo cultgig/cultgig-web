@@ -2,7 +2,7 @@
  * DEMO BACKEND — browser-local, single-device simulation of the Cultgig server.
  *
  * It is NOT production authentication or storage. It exists so the full marketplace can be tested
- * before Appwrite, OAuth, SMTP and payments are configured. It deliberately behaves like a trusted
+ * before production authentication, email and payments are configured. It deliberately behaves like a trusted
  * server: every mutation re-reads the persisted database, checks the signed-in user, enforces the
  * domain rules in src/domain, and returns only data the viewer may see.
  *
@@ -318,7 +318,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       return user;
     },
     async signInWithGoogle() {
-      throw new DomainError("not_configured", "Google sign-in isn't available in demo mode. It activates once Google OAuth is configured in Appwrite.");
+      throw new DomainError("not_configured", "Google sign-in isn't available in demo mode. It activates once Google OAuth is configured in Clerk.");
     },
     async completeOAuth() {
       throw new DomainError("not_configured", "Google sign-in isn't available in demo mode.");

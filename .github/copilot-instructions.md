@@ -11,7 +11,7 @@ Cultgig is a web-only, two-sided marketplace for Indian creative artists and cli
 - Media: Cloudinary (image, audio, video) with SERVER-SIGNED uploads. Never store media in MongoDB or on the server disk.
 - Payments: Razorpay. Amount is computed on the server. A booking becomes Paid only from a verified, idempotent webhook.
 - Hosting: Cloudflare Pages (frontend), Render free web service (API). Free plans only. No paid add-ons, no paid SDKs.
-- There is NO Appwrite anywhere. If you see Appwrite code, delete it.
+- Use only the stack specified above; do not reintroduce a removed provider.
 
 ## Architecture rules
 1. The UI talks only to the `Backend` interface in `src/services/backend/types.ts`. Keep it. `demoBackend.ts` must keep working for local demos.

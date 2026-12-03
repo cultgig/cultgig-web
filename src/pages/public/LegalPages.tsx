@@ -49,7 +49,7 @@ const legalDocs: Record<
       {
         heading: "2. Infrastructure processors & sharing",
         body: [
-          "Cultgig uses Appwrite for authentication/database storage, Vercel for frontend hosting, and (when configured) Cloudinary for media delivery and an approved Indian payment gateway for booking transactions. Personal venue addresses and contact details are shared between booking participants only as required and consented.",
+          "Cultgig is building production services with Clerk authentication, an Express API backed by MongoDB, and Cloudinary media delivery. These integrations are not yet active; personal venue addresses and contact details will be shared between booking participants only as required and consented.",
         ],
       },
       {

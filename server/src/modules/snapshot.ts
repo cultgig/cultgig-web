@@ -83,7 +83,7 @@ function toViewer(document: unknown): UserAccount {
       artist: readString(plain, "onboardingArtist", "not_started") as UserAccount["onboarding"]["artist"],
       client: readString(plain, "onboardingClient", "not_started") as UserAccount["onboarding"]["client"],
     },
-    authProvider: "appwrite",
+    authProvider: "clerk",
     isSample: false,
     createdAt: plain.createdAt instanceof Date ? plain.createdAt.toISOString() : readString(plain, "createdAt"),
   };

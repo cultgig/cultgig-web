@@ -2,7 +2,7 @@
 
 Last updated: 3 December 2026 (branch `feat/marketplace-rebuild`).
 
-Legend: ✅ done and tested · 🧪 done in demo mode (needs the Appwrite backend for multi-user use) ·
+Legend: ✅ done and tested · 🧪 done in demo mode (needs the API backend for multi-user use) ·
 ⏳ waiting on external setup · ⛔ blocked by a third party.
 
 | Area | Status | Notes |
@@ -11,16 +11,16 @@ Legend: ✅ done and tested · 🧪 done in demo mode (needs the Appwrite backen
 | Public marketplace (home, explore, categories, profiles) | ✅ | URL-synced search, 8 filters, 5 sorts, no-result states |
 | Marketing, FAQ, guides, support, accessibility | ✅ | Copy updated to match real behaviour |
 | Legal & compliance pages (11) | ✅ draft | Every page carries "Draft — requires legal review" |
-| Auth screens + session handling | ✅ demo · ✅ Appwrite auth | Email/password, verification, recovery, OAuth callback |
+| Auth screens + session handling | ✅ demo · ⏳ production integration pending | Email/password, verification, recovery, OAuth callback |
 | Artist & client onboarding | 🧪 | Step validation, draft save, preview |
 | Artist workspace (10 screens) | 🧪 | |
 | Client workspace (8 screens incl. gig wizard and comparison) | 🧪 | |
 | Messaging + versioned negotiation | 🧪 | Rules in `src/domain/proposals.ts` (unit-tested) |
 | Booking lifecycle | 🧪 | State machine in `src/domain/bookings.ts` (unit-tested) |
 | Notifications, reviews, reports, blocking, settings | 🧪 | |
-| Appwrite marketplace backend | 🧪 auth only | Appwrite authentication is connected; marketplace collections and Functions are not implemented/deployed. `docs/APPWRITE_SETUP.md` |
-| Google OAuth | ⏳ | Code done, needs credentials (`docs/INTEGRATIONS.md`) |
-| SMTP email | ⏳ | Configure in Appwrite and test delivery |
+| Express marketplace API + MongoDB | ⏳ | API scaffolded; marketplace actions and production auth are not wired yet |
+| Google OAuth | ⏳ | Configure credentials in Clerk (`docs/INTEGRATIONS.md`) |
+| Transactional email | ⏳ | Configure Resend and test delivery |
 | Razorpay checkout | 🧪 unsafe, being replaced | Existing order and client-side signature flow is not production-safe; replace with server-verified payment state before enabling. |
 | Payments, refunds, payouts | ⛔ | Needs provider approval (Razorpay Route / Cashfree Easy Split) |
 | PostHog | ✅ | SDK integration supports page views, identity and exception capture; requires `VITE_POSTHOG_KEY` at runtime. |
@@ -37,8 +37,8 @@ Legend: ✅ done and tested · 🧪 done in demo mode (needs the Appwrite backen
 
 ## Known limitations
 - Demo mode is single-browser. Tabs in the same browser stay in sync, but different devices don't.
-- Audio and video portfolio items are links (https). Direct audio/video upload arrives with Appwrite
-  storage.
-- Search runs in the browser over the loaded profiles. With Appwrite, move it to indexed queries.
+- Audio and video portfolio items are links (https). Direct upload requires the API's signed
+  Cloudinary integration.
+- Search runs in the browser over the loaded profiles. Move it to indexed API queries as the backend is wired.
 - Platform fee is ₹0 until the fee policy is decided. The data model already carries it.
 - Some legacy photographs are generic stock. Replace them with real artist work as artists join.
