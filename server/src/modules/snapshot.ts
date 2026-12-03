@@ -160,7 +160,7 @@ export async function buildSnapshot(clerkUserId: string | null): Promise<Marketp
     userId ? NotificationModel.find({ userId }).sort({ createdAt: -1 }).limit(NOTIFICATION_LIMIT).lean().exec() : [],
     userId ? SavedArtistModel.find({ userId }).sort({ createdAt: -1 }).limit(500).lean().exec() : [],
     ReviewModel.find(userId
-      ? { $or: [{ status: "published" }, { clientUserId: userId }] }
+      ? { $or: [{ status: "published" }, { reviewerUserId: userId }] }
       : { status: "published" })
       .sort({ createdAt: -1 }).limit(REVIEW_LIMIT).lean().exec(),
     userId ? SupportTicketModel.find({ userId }).sort({ createdAt: -1 }).limit(SUPPORT_TICKET_LIMIT).lean().exec() : [],

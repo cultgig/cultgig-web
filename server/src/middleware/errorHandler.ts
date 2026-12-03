@@ -16,7 +16,7 @@ export const errorHandler: ErrorRequestHandler = (error, request, response, _nex
   logger.error({ requestId, errorName: error instanceof Error ? error.name : "UnknownError" }, "Unhandled request error");
   response.status(500).json({
     ok: false,
-    code: "conflict",
+    code: "internal_error",
     message: "Something went wrong. Please try again.",
     requestId,
   });

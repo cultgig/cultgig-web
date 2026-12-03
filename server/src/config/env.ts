@@ -6,13 +6,18 @@ const optionalText = z.preprocess(
   z.string().trim().optional(),
 );
 
+const optionalUrl = z.preprocess(
+  (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
+  z.string().url().optional(),
+);
+
 const environmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
-  APP_URL: z.string().url().default("http://localhost:3000"),
-  CORS_ORIGINS: z.string().default("http://localhost:3000"),
+  APP_URL: optionalUrl,
+  CORS_ORIGINS: optionalText,
   MONGODB_URI: optionalText,
-  MONGODB_DB: z.string().trim().min(1).default("cultgig"),
+  MONGODB_DB: optionalText,
   CLERK_SECRET_KEY: optionalText,
   CLERK_PUBLISHABLE_KEY: optionalText,
   CLERK_WEBHOOK_SECRET: optionalText,
@@ -29,7 +34,9 @@ const environmentSchema = z.object({
   ADMIN_USER_IDS: z.string().default(""),
 });
 
-export type ServerEnvironment = Omit<z.infer<typeof environmentSchema>, "CORS_ORIGINS" | "ADMIN_USER_IDS"> & {
+export type ServerEnvironment = Omit<z.infer<typeof environmentSchema>, "APP_URL" | "MONGODB_DB" | "CORS_ORIGINS" | "ADMIN_USER_IDS"> & {
+  APP_URL: string;
+  MONGODB_DB: string;
   CORS_ORIGINS: string[];
   ADMIN_USER_IDS: string[];
 };
@@ -46,6 +53,7 @@ const productionRequired: (keyof typeof raw)[] = [
   "APP_URL",
   "MONGODB_DB",
   "MONGODB_URI",
+  "CORS_ORIGINS",
   "CLERK_SECRET_KEY",
   "CLERK_PUBLISHABLE_KEY",
   "CLERK_WEBHOOK_SECRET",
@@ -63,7 +71,7 @@ const missingProduction: string[] = raw.NODE_ENV === "production"
   ? productionRequired.filter((key) => !raw[key])
   : [];
 
-const corsOrigins = raw.CORS_ORIGINS.split(",").map((origin) => origin.trim()).filter(Boolean);
+const corsOrigins = (raw.CORS_ORIGINS ?? "http://localhost:3000").split(",").map((origin) => origin.trim()).filter(Boolean);
 if (raw.NODE_ENV === "production" && corsOrigins.includes("*")) {
   missingProduction.push("CORS_ORIGINS (wildcard is forbidden in production)");
 }
@@ -77,6 +85,8 @@ if (missingProduction.length) {
 
 export const env: ServerEnvironment = {
   ...raw,
+  APP_URL: raw.APP_URL ?? "http://localhost:3000",
+  MONGODB_DB: raw.MONGODB_DB ?? "cultgig",
   CORS_ORIGINS: corsOrigins,
   ADMIN_USER_IDS: raw.ADMIN_USER_IDS.split(",").map((id) => id.trim()).filter(Boolean),
 };
