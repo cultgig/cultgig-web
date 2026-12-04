@@ -1,6 +1,6 @@
 # Implementation status
 
-Last updated: 4 December 2026 (branch `feat/marketplace-rebuild`).
+Last updated: 5 December 2026 (branch `feat/marketplace-rebuild`).
 
 Legend: ✅ done and tested · 🧪 done in demo mode (needs the API backend for multi-user use) ·
 ⏳ waiting on external setup · ⛔ blocked by a third party.
@@ -17,15 +17,15 @@ Legend: ✅ done and tested · 🧪 done in demo mode (needs the API backend for
 | Client workspace (8 screens incl. gig wizard and comparison) | 🧪 | |
 | Messaging + versioned negotiation | 🧪 | Rules in `src/domain/proposals.ts` (unit-tested) |
 | Booking lifecycle | 🧪 | State machine in `src/domain/bookings.ts` (unit-tested) |
-| Bookings list, detail and actions (API) | ✅ tested | Run `npm run sync:indexes` before deploying. Nothing confirms a booking or unlocks contacts until payment webhooks exist (Prompt 24). Cancellation refunds: Prompt 26 |
-| Scheduled jobs | ✅ tested · ⏳ | Schedules need configuring (`docs/CRON_SETUP.md`). Payout transfer (25) and payment reconciliation (24) not built |
+| Bookings list, detail and actions (API) | ✅ tested | Run `npm run sync:indexes` before deploying. Confirmation comes from the Razorpay webhook. Cancellation refunds: Prompt 26 |
+| Scheduled jobs | ✅ tested · ⏳ | Schedules need configuring (`docs/CRON_SETUP.md`). Includes payment reconciliation. Payout transfer (25) not built |
 | Notifications, reviews, reports, blocking, settings | 🧪 | |
 | Gig applications (API) | ✅ tested | Apply, withdraw and list. Run `npm run sync:indexes` in `server/` before deploying. No email is sent. Chat messages are not yet masked |
-| Express marketplace API + MongoDB | ⏳ | Session, role, snapshot, artist-side and application calls are wired; offer responses, client actions and payments are not implemented |
+| Express marketplace API + MongoDB | ⏳ | Session, role, snapshot, artist-side and application calls are wired; some client actions are not implemented |
 | Google OAuth | ⏳ | Configure credentials in Clerk (`docs/INTEGRATIONS.md`) |
 | Transactional email | ⏳ | Configure Resend and test delivery |
-| Razorpay checkout | 🧪 unsafe, being replaced | Existing order and client-side signature flow is not production-safe; replace with server-verified payment state before enabling. |
-| Payments, refunds, payouts | ⛔ | Needs provider approval (Razorpay Route / Cashfree Easy Split) |
+| Razorpay payments (test mode) | ✅ tested · ⏳ | Server orders, signed webhooks, late-payment refunds and reconciliation. Not yet run against Razorpay: the test key pair is rejected. See `docs/PAYMENTS_TEST.md` |
+| Live payments and payouts | ⛔ | Needs provider approval (Razorpay Route / Cashfree Easy Split). Live keys are refused unless `PAYMENTS_ENABLED=true` |
 | PostHog | ✅ | SDK integration supports page views, identity and exception capture; requires `VITE_POSTHOG_KEY` at runtime. |
 | Cloudinary | ⏳ | Server-side signing/upload integration is still needed; credentials belong in server environment variables. |
 

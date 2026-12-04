@@ -1,7 +1,7 @@
 # Scheduled jobs setup
 
-Payment windows, event starts, auto-completion, payout holds, reminders and emails all depend on
-one endpoint being called regularly:
+Payment reconciliation, payment windows, event starts, auto-completion, payout holds, reminders and
+emails all depend on one endpoint being called regularly:
 
 ```
 POST https://<api-host>/internal/jobs/run

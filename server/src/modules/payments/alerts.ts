@@ -34,7 +34,6 @@ export async function alertAdmins(input: {
       type: "system",
       title: "A payment needs your attention",
       body: `${input.message} Booking ${bookingId}.`,
-      link: `/bookings/${bookingId}`,
       dedupeKey: `alert:${input.key}`,
       session: input.session,
     });
