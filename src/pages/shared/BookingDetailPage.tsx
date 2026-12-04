@@ -7,10 +7,11 @@ import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { BookingStatusBadge, DemoBadge, PaymentStatusBadge } from "@/components/shared/StatusBadge";
 import { DefinitionList, PageHeader, RatingInput, RatingStars, SectionCard, UserAvatar } from "@/components/shared/primitives";
 import { ErrorState, ListSkeleton, NotFoundState } from "@/components/shared/states";
-import { isDemoMode } from "@/config/env";
+import { canPayOnline, isDemoMode } from "@/config/env";
 import { BOOKING_HAPPY_PATH, BOOKING_STATUS_LABELS, isOfferStage, nextBookingStep } from "@/domain/bookings";
 import { isDomainError } from "@/domain/errors";
 import { formatPaise } from "@/domain/money";
+import { artistPaymentLabel } from "@/domain/payments";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
 import { cn } from "@/lib/utils";
@@ -273,7 +274,11 @@ export function BookingDetailPage({ bookingId }: { bookingId: string }) {
         title={booking.title}
         description={
           <span className="flex flex-wrap items-center gap-2">
-            <BookingStatusBadge status={booking.status} /> <PaymentStatusBadge status={booking.paymentStatus} /> {booking.isSample && <DemoBadge />}
+            <BookingStatusBadge status={booking.status} />{" "}
+            <PaymentStatusBadge
+              status={booking.paymentStatus}
+              label={role === "artist" ? artistPaymentLabel(booking.paymentStatus, booking.status) : undefined}
+            /> {booking.isSample && <DemoBadge />}
           </span>
         }
         actions={booking.conversationId && (
@@ -288,9 +293,14 @@ export function BookingDetailPage({ bookingId }: { bookingId: string }) {
       <section aria-label="Next step" className="rounded-xl border border-brand/40 bg-brand-subtle p-5">
         <h2 className="type-h3 text-ink-strong">{step.title}</h2>
         <p className="type-body-sm text-ink-secondary">{step.detail}</p>
+        {canPayOnline && role === "client" && booking.status === "awaiting_payment" && (
+          <Button asChild className="mt-3">
+            <Link to={`/checkout/${booking.id}`}>Pay {formatPaise(booking.money.netPaise)}</Link>
+          </Button>
+        )}
       </section>
 
-      {booking.status === "awaiting_payment" && (
+      {!canPayOnline && booking.status === "awaiting_payment" && (
         <NoticeBanner tone="warning" title="Online payment isn't available yet">
           Cultgig will collect payments only after a marketplace payment provider approves the platform. {role === "client" ? "Until then, agree payment arrangements with the artist in Messages." : "The client can't pay through Cultgig yet."}{" "}
           {isDemoMode && role === "client" && "In demo mode you can confirm the booking without any payment to test the rest of the lifecycle."}

@@ -1,189 +1,92 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle, Clock, LockSimple, WarningCircle, XCircle } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { PaymentStatusBadge } from "@/components/shared/StatusBadge";
-import { NotFoundState } from "@/components/shared/states";
-import { appConfig } from "@/config/env";
-import { toUserMessage } from "@/domain/errors";
+import { ListSkeleton, NotFoundState } from "@/components/shared/states";
+import { canPayOnline } from "@/config/env";
 import { formatPaise } from "@/domain/money";
+import { useRazorpayCheckout } from "@/features/payments/useRazorpayCheckout";
 import { usePageMeta } from "@/hooks/usePageMeta";
-import { Link, useRouter } from "@/lib/router";
+import { Link } from "@/lib/router";
+import type { BookingDetails } from "@/services/backend/types";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import { formatDate } from "@/utils/format";
 
-interface CheckoutPaymentResponse {
-  razorpay_payment_id: string;
-  razorpay_order_id: string;
-  razorpay_signature: string;
-}
-
-interface RazorpayFailureResponse {
-  error?: { description?: string; reason?: string };
-}
-
-interface RazorpayCheckout {
-  open(): void;
-  on(event: "payment.failed", callback: (response: RazorpayFailureResponse) => void): void;
-}
-
-interface RazorpayCheckoutOptions {
-  key: string;
-  amount: number;
-  currency: string;
-  name: string;
-  description: string;
-  order_id: string;
-  prefill: { name: string; email: string; contact: string };
-  handler(response: CheckoutPaymentResponse): void;
-  modal: { ondismiss(): void };
-}
-
-declare global {
-  interface Window {
-    Razorpay?: new (options: RazorpayCheckoutOptions) => RazorpayCheckout;
-  }
-}
-
-let razorpayScriptPromise: Promise<void> | null = null;
-
-function loadRazorpayCheckout() {
-  if (window.Razorpay) return Promise.resolve();
-  if (razorpayScriptPromise) return razorpayScriptPromise;
-
-  razorpayScriptPromise = new Promise<void>((resolve, reject) => {
-    const script = document.createElement("script");
-    script.src = "https://checkout.razorpay.com/v1/checkout.js";
-    script.async = true;
-    script.onload = () => resolve();
-    script.onerror = () => {
-      razorpayScriptPromise = null;
-      reject(new Error("Razorpay Checkout couldn't load. Check your connection and try again."));
-    };
-    document.head.appendChild(script);
+function Checkout({ booking, onSettled }: { booking: BookingDetails; onSettled: () => void }) {
+  const { backend, viewer } = useMarketplace();
+  const checkout = useRazorpayCheckout({
+    bookingId: booking.id,
+    api: backend.market,
+    prefill: { email: viewer?.email ?? "", name: viewer?.displayName },
+    description: `Booking: ${booking.title}`,
+    onSettled,
   });
-  return razorpayScriptPromise;
-}
+  const { agreedPaise, feePaise, netPaise } = booking.money;
+  const payable = booking.status === "awaiting_payment" && checkout.phase !== "unconfirmed";
 
-export function CheckoutPage({ bookingId }: { bookingId: string }) {
-  usePageMeta("Checkout");
-  const { bookings, viewer } = useMarketplace();
-  const { navigate } = useRouter();
-  const [error, setError] = useState("");
-  const [statusMessage, setStatusMessage] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const booking = bookings.find((b) => b.id === bookingId);
-  if (!booking || booking.clientUserId !== viewer?.id) {
-    return <NotFoundState title="Checkout not available" description="This booking doesn't exist or isn't yours to pay for." backTo="/client/bookings" backLabel="Your bookings" />;
-  }
-  const totalPaise = booking.grossAmountPaise + booking.platformFeePaise;
-  const canCheckout = appConfig.paymentsEnabled && Boolean(appConfig.razorpayKeyId);
-
-  const verifyPayment = async (payment: CheckoutPaymentResponse) => {
-    setIsLoading(true);
-    setError("");
-    try {
-      const response = await fetch("/api/verify-payment", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payment),
-      });
-      const result = await response.json().catch(() => null) as { verified?: boolean; error?: string } | null;
-      if (!response.ok || result?.verified !== true) {
-        throw new Error(result?.error || "We couldn't verify the payment. Please contact support before trying again.");
-      }
-      navigate("/payment/success");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : toUserMessage(e));
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const pay = async () => {
-    setError("");
-    setStatusMessage("");
-    setIsLoading(true);
-    try {
-      await loadRazorpayCheckout();
-      const RazorpayConstructor = window.Razorpay;
-      if (!RazorpayConstructor) throw new Error("Razorpay Checkout couldn't initialize. Please try again.");
-
-      const safeBookingId = booking.id.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 20) || "booking";
-      const receipt = `cg-${safeBookingId}-${Date.now().toString(36)}`;
-      const response = await fetch("/api/create-order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amount: totalPaise, currency: "INR", receipt }),
-      });
-      const order = await response.json().catch(() => null) as {
-        order_id?: string;
-        amount?: number;
-        currency?: string;
-        error?: string;
-      } | null;
-      if (!response.ok || !order?.order_id || order.amount !== totalPaise || order.currency !== "INR") {
-        throw new Error(order?.error || "We couldn't create a payment order. Please try again.");
-      }
-
-      const checkout = new RazorpayConstructor({
-        key: appConfig.razorpayKeyId,
-        amount: order.amount,
-        currency: order.currency,
-        name: "Cultgig",
-        description: `Booking: ${booking.title}`,
-        order_id: order.order_id,
-        prefill: {
-          name: viewer?.displayName ?? "",
-          email: viewer?.email ?? "",
-          contact: viewer?.phone ?? "",
-        },
-        handler: (payment) => void verifyPayment(payment),
-        modal: {
-          ondismiss: () => setStatusMessage("Payment cancelled. You can try again when you're ready."),
-        },
-      });
-      checkout.on("payment.failed", (result) => {
-        setError(result.error?.description || result.error?.reason || "Payment failed. Please try again.");
-      });
-      checkout.open();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : toUserMessage(e));
-    } finally {
-      setIsLoading(false);
-    }
-  };
   return (
     <main id="main-content" className="mx-auto max-w-xl space-y-6 px-4 py-10">
       <div className="space-y-1">
         <Link to={`/bookings/${booking.id}`} className="type-label text-ink-secondary hover:text-ink">← Back to booking</Link>
         <h1 className="type-h1 text-ink-strong">Checkout</h1>
       </div>
-      {!canCheckout && (
+      {!canPayOnline && (
         <NoticeBanner tone="warning" title="Online payment isn't available yet">
-          Checkout remains off until marketplace payment approval and server configuration are complete. Cultgig will never show a booking as paid without verified provider confirmation.
-          {appConfig.paymentsEnabled && !appConfig.razorpayKeyId && " Set VITE_RAZORPAY_KEY_ID to enable the Razorpay checkout button."}
+          Checkout stays off until a payment provider approves the platform. A booking shows as paid only after the provider confirms it.
         </NoticeBanner>
       )}
       <section className="space-y-3 rounded-xl border border-line bg-surface p-5">
         <h2 className="type-h3 text-ink">{booking.title}</h2>
         <p className="type-body-sm text-ink-secondary">
-          {booking.artistName}, {formatDate(booking.eventDate)}, {booking.city}
+          {booking.otherPartyName}, {formatDate(booking.eventDate)}, {booking.city}
         </p>
         <div className="space-y-2 border-t border-line pt-3 type-body-sm">
-          <div className="flex justify-between"><span className="text-ink-secondary">Proposal v{booking.acceptedProposalVersion}</span><span className="tabular-nums">{formatPaise(booking.grossAmountPaise)}</span></div>
-          <div className="flex justify-between"><span className="text-ink-secondary">Platform fee</span><span className="tabular-nums">{formatPaise(booking.platformFeePaise)}</span></div>
-          <div className="flex justify-between border-t border-line pt-2 type-h4"><span>Total</span><span className="tabular-nums">{formatPaise(totalPaise)}</span></div>
+          <div className="flex justify-between"><span className="text-ink-secondary">Agreed amount</span><span className="tabular-nums">{formatPaise(agreedPaise)}</span></div>
+          <div className="flex justify-between"><span className="text-ink-secondary">Platform fee</span><span className="tabular-nums">{formatPaise(feePaise)}</span></div>
+          <div className="flex justify-between border-t border-line pt-2 type-h4"><span>Total</span><span className="tabular-nums">{formatPaise(netPaise)}</span></div>
           <div className="flex items-center justify-between pt-1"><span className="text-ink-secondary">Payment status</span><PaymentStatusBadge status={booking.paymentStatus} /></div>
         </div>
-        <Button className="w-full" size="lg" disabled={!canCheckout || isLoading} onClick={() => void pay()}>
-          <LockSimple aria-hidden /> {isLoading ? "Preparing secure checkout…" : `Pay ${formatPaise(totalPaise)}`}
-        </Button>
-        {error && <p role="alert" className="rounded-lg bg-status-warning-soft p-3 type-body-sm text-status-warning">{error}</p>}
-        {statusMessage && <p role="status" className="rounded-lg bg-surface-low p-3 type-body-sm text-ink-secondary">{statusMessage}</p>}
-        <p className="type-caption text-ink-secondary">The displayed total is based on the accepted proposal. A verified checkout signature alone doesn't mark a booking paid; provider confirmation is required. Read <Link to="/legal/payments-and-fees" className="underline underline-offset-2">Payments & Fees</Link>.</p>
+        {payable && (
+          <Button className="w-full" size="lg" disabled={!canPayOnline || checkout.busy} onClick={() => void checkout.pay()}>
+            <LockSimple aria-hidden />
+            {checkout.phase === "starting" ? "Preparing secure checkout…" : checkout.canRetry ? "Try again" : `Pay ${formatPaise(netPaise)}`}
+          </Button>
+        )}
+        <p role="status" className={checkout.message ? "rounded-lg bg-surface-low p-3 type-body-sm text-ink" : "sr-only"}>{checkout.message}</p>
+        <p className="type-caption text-ink-secondary">The total comes from the accepted offer. Your booking is confirmed only when our payment provider tells us the money has arrived. Read <Link to="/legal/payments-and-fees" className="underline underline-offset-2">Payments & Fees</Link>.</p>
       </section>
     </main>
+  );
+}
+
+export function CheckoutPage({ bookingId }: { bookingId: string }) {
+  usePageMeta("Checkout");
+  const { backend, viewer, refresh } = useMarketplace();
+  const [loaded, setLoaded] = useState<{ id: string; booking: BookingDetails | null } | null>(null);
+  const [reloadId, setReloadId] = useState(0);
+
+  useEffect(() => {
+    if (!viewer) return;
+    let active = true;
+    backend.market.getBooking(bookingId)
+      .then((booking) => { if (active) setLoaded({ id: bookingId, booking }); })
+      .catch(() => { if (active) setLoaded({ id: bookingId, booking: null }); });
+    return () => { active = false; };
+  }, [backend, bookingId, viewer, reloadId]);
+
+  if (loaded?.id !== bookingId) return <ListSkeleton />;
+  if (loaded.booking?.viewerRole !== "client") {
+    return <NotFoundState title="Checkout not available" description="This booking doesn't exist or isn't yours to pay for." backTo="/client/bookings" backLabel="Your bookings" />;
+  }
+  return (
+    <Checkout
+      booking={loaded.booking}
+      onSettled={() => {
+        setReloadId((value) => value + 1);
+        void refresh();
+      }}
+    />
   );
 }
 

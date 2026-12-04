@@ -63,8 +63,8 @@ const paymentTone: Record<PaymentStatus, Tone> = {
   refunded: "neutral",
 };
 
-export function PaymentStatusBadge({ status }: { status: PaymentStatus }) {
-  return <ToneBadge tone={paymentTone[status]} label={PAYMENT_STATUS_LABELS[status]} />;
+export function PaymentStatusBadge({ status, label }: { status: PaymentStatus; label?: string }) {
+  return <ToneBadge tone={paymentTone[status]} label={label ?? PAYMENT_STATUS_LABELS[status]} />;
 }
 
 const gigTone: Record<GigStatus, Tone> = { draft: "neutral", open: "success", paused: "warning", filled: "brand", closed: "neutral" };

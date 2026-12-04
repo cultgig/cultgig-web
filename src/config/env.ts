@@ -37,6 +37,9 @@ export const appConfig = {
 
 export const isDemoMode = appConfig.mode === "demo";
 
+/** Whether to offer checkout. The server still decides whether an order can be created. */
+export const canPayOnline = appConfig.paymentsEnabled && !isDemoMode;
+
 export interface ReadinessItem {
   id: string;
   label: string;
