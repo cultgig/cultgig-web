@@ -37,6 +37,7 @@ const environmentSchema = z.object({
   PAYOUT_MODE: z.enum(["route", "manual"]).default("manual"),
   RESEND_API_KEY: optionalText,
   EMAIL_FROM: optionalText,
+  GRIEVANCE_EMAIL: optionalText,
   CRON_SECRET: optionalText,
   ADMIN_USER_IDS: z.string().default(""),
 });

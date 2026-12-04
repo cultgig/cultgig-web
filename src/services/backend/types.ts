@@ -36,6 +36,7 @@ import type {
 export interface MarketplaceSnapshot {
   viewer: UserAccount | null;
   settings: UserSettings | null;
+  unreadNotificationCount: number;
   /** Published public artist profiles (plus the viewer's own profile even if unpublished). */
   artists: ArtistProfile[];
   myArtistProfile: ArtistProfile | null;
@@ -504,8 +505,10 @@ export interface MarketplaceApi {
   createPaymentOrder(bookingId: string): Promise<{ orderId: string; amountPaise: number }>;
 
   // Notifications
+  updateNotificationPrefs(patch: { eventReminderEmail: boolean }): Promise<void>;
   markNotificationRead(notificationId: string): Promise<void>;
   markAllNotificationsRead(): Promise<void>;
+  getEmailQuota(): Promise<{ day: string; count: number; limit: number }>;
 
   // Trust & safety
   submitReview(bookingId: string, ratings: ReviewRatings, text: string): Promise<void>;

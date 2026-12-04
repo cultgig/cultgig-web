@@ -56,6 +56,7 @@ const userSchema = new Schema(
       type: new Schema({
         emailCritical: { type: Boolean, default: true },
         inApp: { type: Boolean, default: true },
+        eventReminderEmail: { type: Boolean, default: true },
       }, { _id: false, strict: true }),
       default: () => ({}),
     },

@@ -9,6 +9,7 @@ import {
   ChatAbuseQueueModel,
   ConversationModel,
   EmailLogModel,
+  EmailDeliveryModel,
   GigModel,
   InquiryModel,
   InquiryQuotaModel,
@@ -41,6 +42,7 @@ export {
   ChatAbuseQueueModel,
   ConversationModel,
   EmailLogModel,
+  EmailDeliveryModel,
   GigModel,
   InquiryModel,
   InquiryQuotaModel,
@@ -91,5 +93,6 @@ export const indexModels = [
   MediaAssetModel,
   AuditLogModel,
   EmailLogModel,
+  EmailDeliveryModel,
   JobLockModel,
 ] as const;

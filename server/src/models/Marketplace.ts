@@ -537,6 +537,16 @@ notificationSchema.index(
 notificationSchema.index({ createdAt: 1 }, { expireAfterSeconds: 180 * 24 * 60 * 60 });
 export const NotificationModel = models.Notification ?? model("Notification", notificationSchema, "notifications");
 
+const emailDeliverySchema = new Schema({
+  notificationId: { type: objectId, ref: "Notification", required: true },
+  status: { type: String, enum: ["pending", "sending", "sent", "skipped", "failed"], default: "pending" },
+  attempts: { type: Number, min: 0, max: 2, default: 0, validate: Number.isInteger },
+  lastError: { type: String, default: "", maxlength: 200 },
+}, timestamped);
+emailDeliverySchema.index({ notificationId: 1 }, { unique: true });
+emailDeliverySchema.index({ status: 1, createdAt: 1 });
+export const EmailDeliveryModel = models.EmailDelivery ?? model("EmailDelivery", emailDeliverySchema, "emailDeliveries");
+
 const reportSchema = new Schema({
   reporterId: { type: objectId, ref: "User", required: true },
   targetType: { type: String, required: true, maxlength: 60 },

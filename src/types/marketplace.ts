@@ -61,6 +61,7 @@ export interface NotificationPreferences {
   proposals: boolean;
   bookings: boolean;
   marketing: boolean;
+  eventReminders: boolean;
 }
 
 export interface UserSettings {

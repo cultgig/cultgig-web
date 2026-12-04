@@ -94,7 +94,7 @@ function user(p: Pick<UserAccount, "id" | "email" | "displayName" | "city" | "ro
 export function defaultSettings(userId: string): UserSettings {
   return {
     userId,
-    notifications: { email: true, messages: true, proposals: true, bookings: true, marketing: false },
+    notifications: { email: true, messages: true, proposals: true, bookings: true, marketing: false, eventReminders: true },
     profileVisibility: "public",
     showCityOnProfile: true,
     deactivationRequestedAt: null,
