@@ -73,6 +73,18 @@ export function gigMatchesArtist(gig: EventGig, artist: ArtistProfile | null): b
   return gig.category === artist.primaryCategory || artist.secondaryCategories.includes(gig.category);
 }
 
+export function gigMatchScore(gig: EventGig, artist: ArtistProfile | null): number {
+  if (!artist) return 0;
+  const categoryScore = gigMatchesArtist(gig, artist) ? 2 : 0;
+  const eventType = gig.eventType.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  const hasEventSpecialtyOverlap = (artist.eventSpecialtyChips ?? []).some((specialty) => {
+    const normalizedSpecialty = specialty.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    return normalizedSpecialty.length > 0
+      && (eventType.includes(normalizedSpecialty) || normalizedSpecialty.includes(eventType));
+  });
+  return categoryScore + (hasEventSpecialtyOverlap ? 1 : 0);
+}
+
 export function initials(name: string): string {
   return name
     .split(/\s+/)

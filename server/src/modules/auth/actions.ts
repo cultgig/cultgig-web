@@ -41,7 +41,7 @@ export async function addRole(user: AuthenticatedUser, role: MarketplaceRole) {
     {
       $addToSet: { roles: role },
       $set: {
-        [`${onboardingPath}.step`]: 0,
+        [`${onboardingPath}.step`]: role === "artist" ? 2 : 0,
         [`${onboardingPath}.completedAt`]: null,
         ...(existing.activeRole ? {} : { activeRole: role }),
       },

@@ -112,6 +112,12 @@ export interface ArtistProfile {
   tagline: string;
   primaryCategory: CategorySlug;
   secondaryCategories: CategorySlug[];
+  /** Public display-only chips derived from allowed onboarding answers. */
+  specialties?: string[];
+  /** Public display-only chips derived only from A3 event specialties. */
+  eventSpecialtyChips?: string[];
+  /** Present only on the owner's snapshot; never included in public profile projections. */
+  typicalPriceBand?: string;
   city: string;
   travelCities: string[];
   travelRadiusKm: number;

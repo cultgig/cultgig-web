@@ -1,4 +1,6 @@
 import { DomainError } from "@/domain/errors";
+import { appConfig } from "@/config/env";
+import { getClerkSessionToken } from "@/features/auth/sessionToken";
 
 /**
  * Portfolio media handling.
@@ -38,6 +40,88 @@ export function prepareImage(file: File, maxEdge = 1600, quality = 0.82): Promis
     };
     img.src = url;
   });
+}
+
+export interface UploadedImage {
+  publicId: string;
+  url: string;
+  bytes: number;
+}
+
+interface UploadSignatureResponse {
+  ok?: boolean;
+  data?: {
+    apiKey?: string;
+    cloudName?: string;
+    folder?: string;
+    signature?: string;
+    timestamp?: number;
+  };
+}
+
+interface CloudinaryUploadResponse {
+  secure_url?: string;
+  public_id?: string;
+  bytes?: number;
+}
+
+export async function uploadProfileImage(file: File): Promise<UploadedImage> {
+  validateImageFile(file);
+  const token = await getClerkSessionToken();
+  if (!token) throw new DomainError("unauthenticated", "Sign in before uploading a profile image.");
+  if (!appConfig.apiBaseUrl) throw new DomainError("not_configured", "The media upload service is not configured.");
+
+  const signatureResponse = await fetch(`${appConfig.apiBaseUrl.replace(/\/+$/, "")}/media/upload-signature`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  let signatureBody: UploadSignatureResponse | null = null;
+  try {
+    signatureBody = await signatureResponse.json() as UploadSignatureResponse;
+  } catch {
+    signatureBody = null;
+  }
+  const signature = signatureBody?.data;
+  if (
+    !signatureResponse.ok
+    || !signature?.apiKey
+    || !signature.cloudName
+    || !signature.folder
+    || !signature.signature
+    || !signature.timestamp
+  ) {
+    throw new DomainError("not_configured", "We couldn't prepare a secure image upload. Please try again.");
+  }
+
+  const form = new FormData();
+  form.append("file", file);
+  form.append("api_key", signature.apiKey);
+  form.append("folder", signature.folder);
+  form.append("timestamp", String(signature.timestamp));
+  form.append("signature", signature.signature);
+  const uploadResponse = await fetch(
+    `https://api.cloudinary.com/v1_1/${encodeURIComponent(signature.cloudName)}/image/upload`,
+    { method: "POST", body: form },
+  );
+  let uploadBody: CloudinaryUploadResponse | null = null;
+  try {
+    uploadBody = await uploadResponse.json() as CloudinaryUploadResponse;
+  } catch {
+    uploadBody = null;
+  }
+  if (
+    !uploadResponse.ok
+    || typeof uploadBody?.secure_url !== "string"
+    || typeof uploadBody.public_id !== "string"
+    || typeof uploadBody.bytes !== "number"
+  ) {
+    throw new DomainError("invalid_input", "We couldn't upload that image. Choose a JPG, PNG or WebP under 10 MB.");
+  }
+  return {
+    publicId: uploadBody.public_id,
+    url: uploadBody.secure_url,
+    bytes: uploadBody.bytes,
+  };
 }
 
 /** Only https links are accepted for linked media, so no javascript:/data: URLs reach the page. */

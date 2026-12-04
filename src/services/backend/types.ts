@@ -96,6 +96,62 @@ export interface ClientOnboardingInput {
   profile: Omit<ClientProfile, "userId" | "updatedAt">;
 }
 
+export interface OnboardingImage {
+  publicId: string;
+  url: string;
+  bytes?: number;
+}
+
+export interface OnboardingService {
+  id?: string;
+  _id?: string;
+  title: string;
+  category: string;
+  description: string;
+  basePricePaise: number;
+  unit: "per_event" | "per_hour" | "per_day" | "per_piece";
+  minHours?: number;
+  durationMinutes?: number;
+  inclusions: string[];
+  addOns: { title: string; pricePaise: number }[];
+  travelFeePaise: number;
+  isActive?: boolean;
+}
+
+export interface OnboardingProgress {
+  step: number;
+  completedSteps: number[];
+  profile: {
+    displayName: string;
+    primaryCategory: string;
+    city: string;
+    state: string;
+    quickAnswers: Record<string, unknown>;
+    avatar: OnboardingImage;
+    cover: OnboardingImage;
+    tagline: string;
+    bio: string;
+    languages: string[];
+    experienceYears: number;
+    socials: { instagram: string; youtube: string; website: string };
+  };
+  services: OnboardingService[];
+  availability: {
+    weekly: { day: number; available: boolean }[];
+    leadTimeDays: number;
+    maxBookingsPerDay: number;
+  };
+  consents: { termsAccepted: boolean; privacyAccepted: boolean };
+  completedAt: string | null;
+  missing: { item: string; screen: string }[];
+}
+
+export interface OnboardingCompletion {
+  completed: true;
+  published: boolean;
+  missing: { item: string; screen: string }[];
+}
+
 export interface ApplicationInput {
   gigId: string;
   message: string;
@@ -122,9 +178,13 @@ export interface MarketplaceApi {
 
   // Onboarding
   saveArtistOnboarding(input: ArtistOnboardingInput, complete: boolean): Promise<void>;
+  getOnboarding(): Promise<OnboardingProgress>;
+  saveOnboardingStep(step: number, data: Record<string, unknown>): Promise<OnboardingProgress>;
+  completeOnboarding(): Promise<OnboardingCompletion>;
   saveClientOnboarding(input: ClientOnboardingInput, complete: boolean): Promise<void>;
 
   // Artist profile
+  publishProfile(): Promise<{ published: true; missing: [] }>;
   updateArtistProfile(patch: Partial<Omit<ArtistProfile, "id" | "ownerUserId" | "slug" | "isSample" | "createdAt" | "updatedAt">>): Promise<void>;
   upsertServicePackage(pkg: ServicePackage): Promise<void>;
   deleteServicePackage(packageId: string): Promise<void>;
