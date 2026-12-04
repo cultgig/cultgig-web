@@ -358,14 +358,22 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc("blockConversation", { conversationId });
     },
     sendProposal: async (conversationId, draft) => {
-      await rpc("sendProposal", { conversationId, draft });
+      await rpc("sendOffer", {
+        conversationId,
+        amountPaise: draft.amountPaise,
+        message: draft.message ?? draft.deliverables,
+        validityHours: draft.validityHours ?? 72,
+      });
     },
-    respondToProposal: async (conversationId, proposalId, expectedVersion, response) => rpc(
-      "respondToProposal",
-      { conversationId, proposalId, expectedVersion, response },
-    ),
-    withdrawProposal: async (conversationId, proposalId) => {
-      await rpc("withdrawProposal", { conversationId, proposalId });
+    respondToProposal: async (_conversationId, proposalId, expectedVersion, response) => {
+      if (response === "accept") {
+        return rpc<string>("acceptOffer", { offerId: proposalId, version: expectedVersion });
+      }
+      await rpc("declineOffer", { offerId: proposalId, version: expectedVersion });
+      return null;
+    },
+    withdrawProposal: async (_conversationId, proposalId) => {
+      await rpc("withdrawOffer", { offerId: proposalId });
     },
     transitionBooking: async (bookingId, to, reason) => {
       await rpc("transitionBooking", { bookingId, to, reason });

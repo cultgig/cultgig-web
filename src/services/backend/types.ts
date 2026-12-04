@@ -379,7 +379,7 @@ export interface ArtistInquiry {
 }
 
 export type InquiryResponseInput =
-  | { inquiryId: string; kind: "send_offer"; amountPaise: number; message: string }
+  | { inquiryId: string; kind: "send_offer"; amountPaise: number; message: string; validityHours?: 24 | 48 | 72 }
   | { inquiryId: string; kind: "ask_question"; message: string }
   | { inquiryId: string; kind: "decline"; message: string; declineReason: import("../../domain/inquiries").InquiryDeclineReason };
 

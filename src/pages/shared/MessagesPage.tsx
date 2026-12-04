@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   CalendarCheck,
   ChatCircleText,
-  ClockCounterClockwise,
   DotsThreeVertical,
   Flag,
   HandCoins,
@@ -27,7 +26,7 @@ import { UserAvatar } from "@/components/shared/primitives";
 import { EmptyState, NotFoundState } from "@/components/shared/states";
 import { categoryLabel } from "@/data/categories";
 import { formatPaise } from "@/domain/money";
-import { currentPendingProposal, isProposalExpired, latestProposal, negotiationStage, participantRole } from "@/domain/proposals";
+import { currentPendingProposal, isProposalExpired, latestProposal, MAX_PROPOSAL_ROUNDS, negotiationStage, participantRole } from "@/domain/proposals";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { usePolling } from "@/hooks/usePolling";
 import { Link, useRouter } from "@/lib/router";
@@ -128,7 +127,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
   const cursorRef = useRef<string | null>(null);
   const [attachments, setAttachments] = useState<{ publicId: string; url: string; kind: "image" }[]>([]);
   const [composer, setComposer] = useState<{ open: boolean; basis: ProposalVersion | null }>({ open: false, basis: null });
-  const [showHistory, setShowHistory] = useState(false);
+  const [proposalDateAvailable, setProposalDateAvailable] = useState<{ date: string; available: boolean } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const messageListRef = useRef<HTMLDivElement>(null);
   const shouldAutoScrollRef = useRef(true);
@@ -139,10 +138,19 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
   const pending = currentPendingProposal(thread);
   const latest = latestProposal(thread);
   const stage = negotiationStage(thread);
-  const booking = thread.bookingId ? bookings.find((b) => b.id === thread.bookingId) : undefined;
+  const linkedBooking = thread.bookingId ? bookings.find((b) => b.id === thread.bookingId) : undefined;
+  const booking = linkedBooking && ["offer_accepted", "awaiting_payment", "confirmed", "in_progress", "completion_pending", "completed", "cancelled", "disputed"].includes(linkedBooking.status)
+    ? linkedBooking
+    : undefined;
   const sorted = [...thread.proposals].sort((a, b) => b.version - a.version);
   const history = sorted.filter((p) => p.id !== pending?.id);
   const today = todayDateOnly();
+  const roundsExhausted = thread.proposals.length >= MAX_PROPOSAL_ROUNDS;
+  const dateUnavailable = Boolean(
+    pending
+    && proposalDateAvailable?.date === pending.eventDate
+    && !proposalDateAvailable.available,
+  );
 
   const updateActivity = () => setLastActivity(Date.now());
   const pollMessages = useCallback(async () => {
@@ -162,6 +170,23 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
       console.error("Failed to load conversation messages", error);
     });
   }, [pollMessages]);
+
+  useEffect(() => {
+    if (!pending || pending.status !== "pending") {
+      setProposalDateAvailable(null);
+      return;
+    }
+    let active = true;
+    setProposalDateAvailable(null);
+    void backend.market.getPublicAvailability(thread.artistSlug, pending.eventDate, pending.eventDate)
+      .then((result) => {
+        if (active) setProposalDateAvailable(result.dates[0] ?? { date: pending.eventDate, available: false });
+      })
+      .catch((error: unknown) => {
+        console.error("Failed to check offer date availability", error);
+      });
+    return () => { active = false; };
+  }, [backend, pending?.eventDate, pending?.id, thread.artistSlug]);
 
   useEffect(() => {
     setIdle(false);
@@ -248,7 +273,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
   };
 
   const pendingIsMine = pending?.proposedByUserId === viewerId;
-  const pendingExpired = pending ? isProposalExpired(pending, today) : false;
+  const pendingExpired = pending ? isProposalExpired(pending, today, new Date()) : false;
   const previousOf = (p: ProposalVersion) => thread.proposals.find((x) => x.version === p.version - 1) ?? null;
 
   return (
@@ -362,28 +387,39 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
             <ProposalCard
               proposal={pending}
               viewerId={viewerId}
+              artistUserId={thread.artistUserId}
               previous={previousOf(pending)}
               actions={
                 pendingIsMine ? (
                   <>
                     <p className="mr-auto self-center type-body-sm text-ink-secondary">Waiting for {otherName} to respond.</p>
-                    <ConfirmDialog
-                      trigger={<Button variant="outline" size="sm">Withdraw</Button>}
-                      title={`Withdraw Proposal v${pending.version}?`}
-                      description="It stays in the history as withdrawn. You can send a new version afterwards."
-                      confirmLabel="Withdraw offer"
-                      onConfirm={() => run((b) => b.market.withdrawProposal(thread.id, pending.id), { success: "Offer withdrawn" })}
-                    />
+                    {!roundsExhausted && (
+                      <ConfirmDialog
+                        trigger={<Button variant="outline" size="sm">Withdraw</Button>}
+                        title={`Withdraw Proposal v${pending.version}?`}
+                        description="It stays in the history as withdrawn. You can send a new version afterwards."
+                        confirmLabel="Withdraw offer"
+                        onConfirm={() => run((b) => b.market.withdrawProposal(thread.id, pending.id), { success: "Offer withdrawn" })}
+                      />
+                    )}
                   </>
                 ) : pendingExpired ? (
                   <>
-                    <p className="mr-auto self-center type-body-sm text-status-warning">This offer expired on {formatDate(pending.validUntil)}. Send a counter-offer or ask for a renewed one.</p>
-                    <Button size="sm" onClick={() => setComposer({ open: true, basis: pending })}>Counter-offer</Button>
+                    <p className="mr-auto self-center type-body-sm text-status-warning">
+                      This offer expired on {formatDate(pending.validUntil)}.
+                      {roundsExhausted ? " The final offer can't be renewed." : " Ask for a renewed offer."}
+                    </p>
+                    {!roundsExhausted && <Button size="sm" onClick={() => setComposer({ open: true, basis: pending })}>Counter-offer</Button>}
                   </>
                 ) : (
                   <>
+                    {dateUnavailable && (
+                      <p role="alert" className="mr-auto self-center type-body-sm text-status-error">
+                        This date is no longer available. Ask for another date before accepting.
+                      </p>
+                    )}
                     <ConfirmDialog
-                      trigger={<Button size="sm">Accept v{pending.version}</Button>}
+                      trigger={<Button size="sm" disabled={dateUnavailable}>Accept v{pending.version}</Button>}
                       title={`Accept Proposal v${pending.version} for ${formatPaise(pending.amountPaise)}?`}
                       description={
                         <>
@@ -394,9 +430,11 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
                       confirmLabel={`Accept v${pending.version}`}
                       onConfirm={() => respond(pending, "accept")}
                     />
-                    <Button size="sm" variant="outline" onClick={() => setComposer({ open: true, basis: pending })}>
-                      Counter-offer
-                    </Button>
+                    {!roundsExhausted && (
+                      <Button size="sm" variant="outline" onClick={() => setComposer({ open: true, basis: pending })}>
+                        Counter-offer
+                      </Button>
+                    )}
                     <ConfirmDialog
                       trigger={<Button size="sm" variant="ghost">Decline</Button>}
                       title={`Decline Proposal v${pending.version}?`}
@@ -426,19 +464,15 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
 
         {/* History */}
         {history.length > 0 && (
-          <section aria-label="Offer history">
-            <button type="button" onClick={() => setShowHistory((s) => !s)} aria-expanded={showHistory} className="inline-flex items-center gap-1.5 type-label text-ink-secondary hover:text-ink">
-              <ClockCounterClockwise aria-hidden /> {showHistory ? "Hide" : "Show"} offer history ({history.length} {history.length === 1 ? "version" : "versions"})
-            </button>
-            {showHistory && (
-              <ol className="mt-2 space-y-2">
-                {history.map((p) => (
-                  <li key={p.id}>
-                    <ProposalCard proposal={p} viewerId={viewerId} previous={previousOf(p)} compact={p.status !== "accepted"} />
-                  </li>
-                ))}
-              </ol>
-            )}
+          <section aria-label="Offer timeline">
+            <p className="type-label-sm text-ink-secondary">Offer timeline</p>
+            <ol className="mt-2 space-y-2">
+              {history.map((p) => (
+                <li key={p.id}>
+                  <ProposalCard proposal={p} viewerId={viewerId} artistUserId={thread.artistUserId} previous={previousOf(p)} />
+                </li>
+              ))}
+            </ol>
           </section>
         )}
 
@@ -536,7 +570,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
             ])}
           />
         </div>
-        {!booking && !pending && (
+        {!booking && !pending && !roundsExhausted && (
           <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-surface-low p-2.5">
             <p className="flex-1 type-body-sm text-ink-secondary">
               {latest ? "No offer is open. Either of you can send a new one." : role === "artist" ? "Ready to quote? Send a formal offer with your price and terms." : "You can also propose terms yourself."}
@@ -545,6 +579,11 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
               <HandCoins aria-hidden /> {role === "artist" ? "Send offer" : "Propose terms"}
             </Button>
           </div>
+        )}
+        {!booking && !pending && roundsExhausted && (
+          <p className="mb-2 rounded-lg bg-surface-low p-2.5 type-body-sm text-ink-secondary">
+            The five-offer limit has been reached. This negotiation can no longer be changed.
+          </p>
         )}
         <form onSubmit={send} className="flex items-end gap-2">
           <label htmlFor="msg-body" className="sr-only">

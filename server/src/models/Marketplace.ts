@@ -186,6 +186,7 @@ const availabilityRuleSchema = new Schema({
   weekly: { type: [weeklyRuleSchema], default: [] },
   leadTimeDays: { type: Number, min: 0, default: 0, validate: Number.isInteger },
   maxBookingsPerDay: { type: Number, min: 1, default: 1, validate: Number.isInteger },
+  reservationRevision: { type: Number, min: 0, default: 0, validate: Number.isInteger, select: false },
 }, timestamped);
 availabilityRuleSchema.index({ artistId: 1 }, { unique: true });
 export const AvailabilityRuleModel = models.AvailabilityRule ?? model("AvailabilityRule", availabilityRuleSchema, "availabilityRules");
@@ -404,6 +405,7 @@ export const ChatAbuseQueueModel = models.ChatAbuseQueue ?? model("ChatAbuseQueu
 
 const offerSchema = new Schema({
   bookingId: { type: objectId, ref: "Booking", required: true },
+  bookingVersion: { type: Number, required: true, min: 1, default: 1, validate: Number.isInteger },
   version: { type: Number, required: true, min: 1, validate: Number.isInteger },
   fromRole: { type: String, enum: ["artist", "client"], required: true },
   amountPaise: agreedPaiseField,
@@ -416,6 +418,7 @@ offerSchema.index({ bookingId: 1 }, { unique: true, partialFilterExpression: { s
 export const OfferModel = models.Offer ?? model("Offer", offerSchema, "offers");
 
 const feeSnapshotSchema = new Schema({
+  agreedPaise: { ...agreedPaiseField, required: false },
   clientFeePaise: derivedPaiseField,
   clientTotalPaise: derivedPaiseField,
   artistCommissionPaise: derivedPaiseField,

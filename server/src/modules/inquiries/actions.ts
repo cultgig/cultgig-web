@@ -291,8 +291,11 @@ export async function listMyInquiries(user: AuthenticatedUser, now = new Date())
 
 function validatedResponse(input: InquiryResponseInput): InquiryResponseInput {
   if (input.kind === "send_offer"
-    && (!Number.isInteger(input.amountPaise) || input.amountPaise < 10_000 || input.amountPaise > 1_000_000_000)) {
-    throw new DomainError("invalid_input", "Enter an offer from ₹100 to ₹1 crore.");
+    && (!Number.isInteger(input.amountPaise) || input.amountPaise < 100 || input.amountPaise > 1_000_000_000)) {
+    throw new DomainError("invalid_input", "Enter an offer from ₹1 to ₹1 crore.");
+  }
+  if (input.kind === "send_offer" && input.validityHours !== undefined && ![24, 48, 72].includes(input.validityHours)) {
+    throw new DomainError("invalid_input", "Choose an offer validity of 24, 48, or 72 hours.");
   }
   if (input.kind === "decline" && !Object.hasOwn(INQUIRY_DECLINE_REASONS, input.declineReason)) {
     throw new DomainError("invalid_input", "Choose a reason for declining this inquiry.");
@@ -401,7 +404,7 @@ export async function respondToInquiry(
         amountPaise: input.amountPaise,
         message: maskedMessage.body,
         status: "pending",
-        expiresAt: new Date(now.valueOf() + OFFER_EXPIRY_HOURS * 3_600_000),
+        expiresAt: new Date(now.valueOf() + (input.validityHours ?? OFFER_EXPIRY_HOURS) * 3_600_000),
       }], { session });
       void offer;
       currentInquiry.status = "offer_sent";

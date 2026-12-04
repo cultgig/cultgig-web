@@ -2,6 +2,8 @@ import type { ConversationThread, MarketplaceRole, ProposalVersion } from "../ty
 import { DomainError } from "./errors";
 import { isValidPaise, MAX_AGREED_PAISE } from "./money";
 
+export const MAX_PROPOSAL_ROUNDS = 5;
+
 /**
  * Versioned proposal rules.
  *
@@ -31,7 +33,10 @@ export type ProposalDraft = Pick<
   | "travelNotes"
   | "cancellationTerms"
   | "validUntil"
->;
+> & {
+  message?: string;
+  validityHours?: 24 | 48 | 72;
+};
 
 export function participantRole(thread: ConversationThread, userId: string): MarketplaceRole | null {
   if (thread.clientUserId === userId) return "client";
@@ -61,13 +66,17 @@ export function acceptedProposal(thread: ConversationThread): ProposalVersion | 
   return thread.proposals.find((p) => p.status === "accepted") ?? null;
 }
 
-export function isProposalExpired(proposal: ProposalVersion, today: string): boolean {
-  return Boolean(proposal.validUntil) && proposal.validUntil < today;
+export function isProposalExpired(proposal: ProposalVersion, today: string, now?: Date): boolean {
+  if (!proposal.validUntil) return false;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(proposal.validUntil)) return proposal.validUntil < today;
+  const expiresAt = Date.parse(proposal.validUntil);
+  if (!Number.isFinite(expiresAt)) return false;
+  return now ? expiresAt <= now.valueOf() : proposal.validUntil.slice(0, 10) < today;
 }
 
 export function validateProposalDraft(draft: ProposalDraft, today: string): void {
-  if (!isValidPaise(draft.amountPaise)) {
-    throw new DomainError("invalid_input", "Enter an amount greater than zero.");
+  if (!isValidPaise(draft.amountPaise) || draft.amountPaise < 100) {
+    throw new DomainError("invalid_input", "Enter an amount of at least ₹1.");
   }
   if (draft.amountPaise > MAX_AGREED_PAISE) {
     throw new DomainError("invalid_input", "That amount is above the ₹1 crore limit for a single booking.");
@@ -109,6 +118,9 @@ export function createProposal(params: {
   }
 
   const nextVersion = (latestProposal(thread)?.version ?? 0) + 1;
+  if (nextVersion > MAX_PROPOSAL_ROUNDS) {
+    throw new DomainError("invalid_transition", `Offers are limited to ${MAX_PROPOSAL_ROUNDS} versions. Accept or decline the latest offer to continue.`);
+  }
   const created: ProposalVersion = {
     ...draft,
     inclusions: draft.inclusions.map((s) => s.trim()).filter(Boolean),
@@ -200,6 +212,9 @@ export function withdrawProposal(params: {
   }
   if (target.status !== "pending") {
     throw new DomainError("invalid_transition", `Proposal v${target.version} is ${target.status} and can't be withdrawn.`);
+  }
+  if (target.version >= MAX_PROPOSAL_ROUNDS) {
+    throw new DomainError("invalid_transition", "The final offer can't be withdrawn. Accept or decline it.");
   }
   const updated: ProposalVersion = { ...target, status: "withdrawn", respondedAt: now };
   return { proposals: thread.proposals.map((p) => (p.id === target.id ? updated : p)), target: updated };

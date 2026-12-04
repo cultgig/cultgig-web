@@ -7,6 +7,12 @@ import { applyToGig, listMyApplications, withdrawApplication } from "../modules/
 import { createInquiry, listMyInquiries, respondToInquiry } from "../modules/inquiries/actions";
 import { transitionBooking } from "../modules/bookings/actions";
 import {
+  acceptOffer,
+  declineOffer,
+  sendOffer,
+  withdrawOffer,
+} from "../modules/proposals/actions";
+import {
   blockConversation,
   getMessages,
   listConversations,
@@ -277,7 +283,7 @@ const applicationInput = actionObject({
 const applicationStatus = z.enum(["submitted", "shortlisted", "in_negotiation", "accepted", "declined", "withdrawn"]);
 
 const proposalDraftInput = actionObject({
-  amountPaise: z.number().int().min(0).max(1_000_000_000),
+  amountPaise: z.number().int().min(100).max(1_000_000_000),
   eventDate: text(40),
   duration: text(160),
   deliverables: text(2_000),
@@ -286,6 +292,18 @@ const proposalDraftInput = actionObject({
   travelNotes: text(1_000),
   cancellationTerms: text(2_000),
   validUntil: text(40),
+  message: z.string().max(2_000).optional(),
+  validityHours: z.union([z.literal(24), z.literal(48), z.literal(72)]).optional(),
+});
+const sendOfferInput = actionObject({
+  conversationId: objectId,
+  amountPaise: z.number().int().min(100).max(1_000_000_000),
+  message: z.string().max(2_000),
+  validityHours: z.union([z.literal(24), z.literal(48), z.literal(72)]),
+});
+const offerResponseInput = actionObject({
+  offerId: objectId,
+  version: z.number().int().positive(),
 });
 
 function requireUser(context: RpcContext): AuthenticatedUser {
@@ -1052,12 +1070,56 @@ const actions = [
     write: true,
   }),
   defineAction({
+    name: "sendOffer",
+    roles: ["artist", "client"],
+    input: sendOfferInput,
+    async handler(context, input) {
+      return sendOffer(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "acceptOffer",
+    roles: ["artist", "client"],
+    input: offerResponseInput,
+    async handler(context, input) {
+      return acceptOffer(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "declineOffer",
+    roles: ["artist", "client"],
+    input: actionObject({
+      ...offerResponseInput.shape,
+      reason: z.string().max(300).optional(),
+    }),
+    async handler(context, input) {
+      return declineOffer(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "withdrawOffer",
+    roles: ["artist", "client"],
+    input: actionObject({ offerId: objectId }),
+    async handler(context, input) {
+      return withdrawOffer(requireUser(context), input.offerId);
+    },
+    write: true,
+  }),
+  defineAction({
     name: "sendProposal",
     roles: ["artist", "client"],
     input: actionObject({ conversationId: objectId, draft: proposalDraftInput }),
     async handler(context, input) {
       await assertOwnsConversation(input.conversationId, requireUser(context));
-      return unavailable();
+      return sendOffer(requireUser(context), {
+        conversationId: input.conversationId,
+        amountPaise: input.draft.amountPaise,
+        message: input.draft.message ?? input.draft.deliverables,
+        validityHours: input.draft.validityHours ?? 72,
+      });
     },
     write: true,
   }),
@@ -1072,7 +1134,11 @@ const actions = [
     }),
     async handler(context, input) {
       await assertOwnsConversation(input.conversationId, requireUser(context));
-      return unavailable();
+      if (input.response === "accept") {
+        return acceptOffer(requireUser(context), { offerId: input.proposalId, version: input.expectedVersion });
+      }
+      await declineOffer(requireUser(context), { offerId: input.proposalId, version: input.expectedVersion });
+      return null;
     },
     write: true,
   }),
@@ -1082,7 +1148,7 @@ const actions = [
     input: actionObject({ conversationId: objectId, proposalId: objectId }),
     async handler(context, input) {
       await assertOwnsConversation(input.conversationId, requireUser(context));
-      return unavailable();
+      return withdrawOffer(requireUser(context), input.proposalId);
     },
     write: true,
   }),
