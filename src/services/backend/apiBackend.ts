@@ -7,6 +7,8 @@ import type {
   ClientOnboardingInput,
   MarketplaceApi,
   MarketplaceSnapshot,
+  OnboardingCompletion,
+  OnboardingProgress,
   SessionProfile,
 } from "./types";
 import type {
@@ -148,9 +150,15 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     saveArtistOnboarding: async (input: ArtistOnboardingInput, complete: boolean) => {
       await rpc("saveArtistOnboarding", { input, complete });
     },
+    getOnboarding: async () => rpc<OnboardingProgress>("getOnboarding", {}),
+    saveOnboardingStep: async (step: number, data: Record<string, unknown>) => (
+      rpc<OnboardingProgress>("saveOnboardingStep", { step, data })
+    ),
+    completeOnboarding: async () => rpc<OnboardingCompletion>("completeOnboarding", {}),
     saveClientOnboarding: async (input: ClientOnboardingInput, complete: boolean) => {
       await rpc("saveClientOnboarding", { input, complete });
     },
+    publishProfile: async () => rpc("publishProfile", {}),
     updateArtistProfile: async (patch) => {
       await rpc("updateArtistProfile", toServerProfilePatch(patch));
     },

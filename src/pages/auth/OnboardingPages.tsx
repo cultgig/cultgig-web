@@ -18,6 +18,7 @@ import type { ArtistOnboardingInput, ClientOnboardingInput } from "@/services/ba
 import { useMarketplace } from "@/state/MarketplaceContext";
 import type { ArtistFormat, CategorySlug, ClientAccountType, MarketplaceRole, ServicePackage, WorkingMode } from "@/types/marketplace";
 import { toast } from "sonner";
+export { ArtistOnboardingFlow as ArtistOnboardingPage } from "./ArtistOnboardingFlow";
 
 function OnboardingFrame({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
   return (
@@ -108,7 +109,7 @@ export function OnboardingChooserPage() {
 
 const ARTIST_STEPS = ["Personal details", "Artist identity", "Services", "Portfolio", "Availability & travel", "Preview"];
 
-export function ArtistOnboardingPage() {
+export function LegacyArtistOnboardingPage() {
   usePageMeta("Set up your artist profile");
   const { viewer, myArtistProfile, run } = useMarketplace();
   const { navigate, query } = useRouter();

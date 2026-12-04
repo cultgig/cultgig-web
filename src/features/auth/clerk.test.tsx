@@ -63,7 +63,35 @@ function fakeApi(initialRoles: Roles, { artistComplete = false } = {}) {
       ? { id: clerk.userId, email: "a@example.com", displayName: "Asha", roles, activeRole: roles[0] ?? "client", avatarUrl: "", phone: "", city: "", onboarding: { artist: artistComplete ? "complete" : "not_started", client: "not_started" } }
       : null;
     const snapshot = { viewer, settings: null, artists: [], myArtistProfile: null, myClientProfile: null, gigs: [], applications: [], conversations: [], bookings: [], notifications: [], savedArtistIds: [], reviews: [], supportTickets: [] } as unknown as MarketplaceSnapshot;
-    return new Response(JSON.stringify({ ok: true, data: action === "snapshot" ? snapshot : account }), { status: 200 });
+    const onboarding = {
+      step: 2,
+      completedSteps: [1],
+      profile: {
+        displayName: "Asha",
+        primaryCategory: "",
+        city: "",
+        state: "",
+        quickAnswers: {},
+        avatar: { publicId: "", url: "" },
+        cover: { publicId: "", url: "" },
+        tagline: "",
+        bio: "",
+        languages: [],
+        experienceYears: 0,
+        socials: { instagram: "", youtube: "", website: "" },
+      },
+      services: [],
+      availability: { weekly: Array.from({ length: 7 }, (_, day) => ({ day, available: day < 5 })), leadTimeDays: 0, maxBookingsPerDay: 1 },
+      consents: { termsAccepted: false, privacyAccepted: false },
+      completedAt: null,
+      missing: [],
+    };
+    const data = action === "snapshot"
+      ? snapshot
+      : action === "getOnboarding" || action === "saveOnboardingStep"
+        ? onboarding
+        : account;
+    return new Response(JSON.stringify({ ok: true, data }), { status: 200 });
   });
   const backend = createApiBackend({ baseUrl: "https://api.example.test", getToken: async () => (clerk.userId ? "token" : null), fetch: fetch as typeof globalThis.fetch });
   return { backend, actions, fetch };

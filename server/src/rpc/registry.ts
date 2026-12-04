@@ -2,6 +2,12 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import { DomainError } from "../lib/errors";
 import { acceptTerms, addRole, deleteAccount, me, setActiveRole } from "../modules/auth/actions";
+import {
+  completeOnboarding,
+  getOnboarding,
+  publishProfile,
+  saveOnboardingStep,
+} from "../modules/onboarding/actions";
 import { getSnapshot } from "../modules/snapshot";
 import {
   ApplicationModel,
@@ -63,6 +69,10 @@ const roleInput = actionObject({ role: z.enum(["artist", "client"]) });
 const acceptTermsInput = actionObject({
   termsVersion: requiredText(40),
   privacyVersion: requiredText(40),
+});
+const saveOnboardingStepInput = actionObject({
+  step: z.number().int().min(2).max(8),
+  data: z.unknown(),
 });
 
 const noExtraRecord = z.record(z.string().trim().min(1).max(80), z.unknown()).refine(
@@ -576,6 +586,41 @@ const actions = [
     roles: ["artist"],
     input: actionObject({ input: noExtraRecord, complete: z.boolean() }),
     handler: unavailable,
+    write: true,
+  }),
+  defineAction({
+    name: "getOnboarding",
+    roles: ["artist"],
+    input: emptyInput,
+    handler(context) {
+      return getOnboarding(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "saveOnboardingStep",
+    roles: ["artist"],
+    input: saveOnboardingStepInput,
+    handler(context, input) {
+      return saveOnboardingStep(requireUser(context), input.step, input.data);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "completeOnboarding",
+    roles: ["artist"],
+    input: emptyInput,
+    handler(context) {
+      return completeOnboarding(requireUser(context));
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "publishProfile",
+    roles: ["artist"],
+    input: emptyInput,
+    handler(context) {
+      return publishProfile(requireUser(context));
+    },
     write: true,
   }),
   defineAction({

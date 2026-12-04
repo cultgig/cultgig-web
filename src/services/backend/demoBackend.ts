@@ -32,7 +32,14 @@ import type {
   UserAccount,
 } from "../../types/marketplace";
 import type { KeyValueStore } from "../storage";
-import type { AuthApi, Backend, MarketplaceApi, MarketplaceSnapshot } from "./types";
+import type {
+  AuthApi,
+  Backend,
+  MarketplaceApi,
+  MarketplaceSnapshot,
+  OnboardingProgress,
+  OnboardingService,
+} from "./types";
 
 export const DEMO_DB_KEY = "cultgig.demo.db";
 export const DEMO_SESSION_KEY = "cultgig.demo.session";
@@ -62,6 +69,48 @@ function slugify(text: string): string {
 
 function clean(text: string, max = 4000): string {
   return text.replace(/\u0000/g, "").trim().slice(0, max);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function demoOnboardingServices(value: unknown): OnboardingService[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (!isRecord(entry)) return [];
+    const unit = entry.unit;
+    if (
+      typeof entry.title !== "string"
+      || typeof entry.category !== "string"
+      || typeof entry.description !== "string"
+      || typeof entry.basePricePaise !== "number"
+      || (unit !== "per_event" && unit !== "per_hour" && unit !== "per_day" && unit !== "per_piece")
+    ) return [];
+    const inclusions = Array.isArray(entry.inclusions)
+      ? entry.inclusions.filter((item): item is string => typeof item === "string")
+      : [];
+    const addOns = Array.isArray(entry.addOns)
+      ? entry.addOns.flatMap((item) => (
+        isRecord(item) && typeof item.title === "string" && typeof item.pricePaise === "number"
+          ? [{ title: item.title, pricePaise: item.pricePaise }]
+          : []
+      ))
+      : [];
+    return [{
+      ...(typeof entry.id === "string" ? { id: entry.id } : {}),
+      ...(typeof entry._id === "string" ? { _id: entry._id } : {}),
+      title: entry.title,
+      category: entry.category,
+      description: entry.description,
+      basePricePaise: entry.basePricePaise,
+      unit,
+      inclusions,
+      addOns,
+      travelFeePaise: typeof entry.travelFeePaise === "number" ? entry.travelFeePaise : 0,
+      isActive: entry.isActive !== false,
+    }];
+  });
 }
 
 /**
@@ -372,6 +421,8 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
   /* Marketplace                                                      */
   /* ---------------------------------------------------------------- */
 
+  let demoOnboarding: OnboardingProgress | null = null;
+
   const market: MarketplaceApi = {
     provider: "demo",
 
@@ -522,6 +573,133 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         }
         audit(db, viewer.id, complete ? "artist.onboarding_completed" : "artist.onboarding_draft_saved", "artistProfile", viewer.id);
       });
+    },
+
+    async getOnboarding() {
+      const current = buildSnapshot(load());
+      const viewer = current.viewer;
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      if (!viewer.roles.includes("artist")) throw new DomainError("forbidden", "Choose the artist role before continuing.");
+      if (demoOnboarding) return structuredClone(demoOnboarding);
+      const profile = current.myArtistProfile;
+      return {
+        step: viewer.onboarding.artist === "complete" ? 8 : 2,
+        completedSteps: viewer.onboarding.artist === "complete" ? [1, 2, 3, 4, 5, 6, 7, 8] : [1],
+        profile: {
+          displayName: profile?.displayName ?? viewer.displayName,
+          primaryCategory: profile?.primaryCategory ?? "",
+          city: profile?.city ?? viewer.city,
+          state: "",
+          quickAnswers: {},
+          avatar: { publicId: "", url: profile?.avatarUrl ?? "" },
+          cover: { publicId: "", url: profile?.coverUrl ?? "" },
+          tagline: profile?.tagline ?? "",
+          bio: profile?.bio ?? "",
+          languages: profile?.languages ?? [],
+          experienceYears: profile?.experienceYears ?? 0,
+          socials: { instagram: "", youtube: "", website: "" },
+        },
+        services: (profile?.packages ?? []).map((pkg) => ({
+          id: pkg.id,
+          title: pkg.title,
+          category: pkg.category,
+          description: pkg.description,
+          basePricePaise: (pkg.priceInr ?? 0) * 100,
+          unit: "per_event" as const,
+          inclusions: pkg.inclusions,
+          addOns: [],
+          travelFeePaise: 0,
+          isActive: true,
+        })),
+        availability: {
+          weekly: Array.from({ length: 7 }, (_, day) => ({ day, available: day < 5 })),
+          leadTimeDays: 0,
+          maxBookingsPerDay: 1,
+        },
+        consents: { termsAccepted: viewer.onboarding.artist === "complete", privacyAccepted: viewer.onboarding.artist === "complete" },
+        completedAt: viewer.onboarding.artist === "complete" ? now() : null,
+        missing: [],
+      };
+    },
+
+    async saveOnboardingStep(step, data) {
+      const current = demoOnboarding ?? await market.getOnboarding();
+      const next = structuredClone(current);
+      if (step === 2) {
+        next.profile.displayName = typeof data.displayName === "string" ? data.displayName : next.profile.displayName;
+        next.profile.primaryCategory = typeof data.primaryCategory === "string" ? data.primaryCategory : next.profile.primaryCategory;
+        next.profile.city = typeof data.city === "string" ? data.city : next.profile.city;
+        next.profile.state = typeof data.state === "string" ? data.state : next.profile.state;
+        if (current.profile.primaryCategory && current.profile.primaryCategory !== next.profile.primaryCategory) {
+          next.profile.quickAnswers = {};
+        }
+      } else if (step === 3) {
+        next.profile.quickAnswers = data;
+      } else if (step === 4) {
+        if (isRecord(data.avatar)) {
+          next.profile.avatar = {
+            publicId: typeof data.avatar.publicId === "string" ? data.avatar.publicId : "",
+            url: typeof data.avatar.url === "string" ? data.avatar.url : "",
+            bytes: typeof data.avatar.bytes === "number" ? data.avatar.bytes : 0,
+          };
+        }
+        if (isRecord(data.cover)) {
+          next.profile.cover = {
+            publicId: typeof data.cover.publicId === "string" ? data.cover.publicId : "",
+            url: typeof data.cover.url === "string" ? data.cover.url : "",
+            bytes: typeof data.cover.bytes === "number" ? data.cover.bytes : 0,
+          };
+        }
+      } else if (step === 5) {
+        next.profile.tagline = typeof data.tagline === "string" ? data.tagline : next.profile.tagline;
+        next.profile.bio = typeof data.bio === "string" ? data.bio : next.profile.bio;
+        next.profile.languages = Array.isArray(data.languages) ? data.languages.filter((item): item is string => typeof item === "string") : next.profile.languages;
+        next.profile.experienceYears = typeof data.experienceYears === "number" ? data.experienceYears : next.profile.experienceYears;
+        if (isRecord(data.socials)) {
+          next.profile.socials = {
+            instagram: typeof data.socials.instagram === "string" ? data.socials.instagram : "",
+            youtube: typeof data.socials.youtube === "string" ? data.socials.youtube : "",
+            website: typeof data.socials.website === "string" ? data.socials.website : "",
+          };
+        }
+      } else if (step === 6 && Array.isArray(data.services)) {
+        next.services = demoOnboardingServices(data.services);
+      } else if (step === 7 && Array.isArray(data.weekly)) {
+        next.availability = {
+          weekly: data.weekly.filter(isRecord).map((day) => ({
+            day: typeof day.day === "number" ? day.day : 0,
+            available: day.available === true,
+          })),
+          leadTimeDays: typeof data.leadTimeDays === "number" ? data.leadTimeDays : next.availability.leadTimeDays,
+          maxBookingsPerDay: typeof data.maxBookingsPerDay === "number" ? data.maxBookingsPerDay : next.availability.maxBookingsPerDay,
+        };
+      } else if (step === 8) {
+        next.consents = { termsAccepted: true, privacyAccepted: true };
+      }
+      next.step = Math.max(2, Math.min(8, step + 1));
+      next.completedSteps = Array.from({ length: step }, (_, index) => index + 1);
+      demoOnboarding = next;
+      emit();
+      return structuredClone(next);
+    },
+
+    async completeOnboarding() {
+      const current = await market.getOnboarding();
+      if (current.completedSteps.length < 8) throw new DomainError("invalid_input", `Complete step ${current.completedSteps.length + 1} first.`);
+      const missing = current.profile.bio.trim().length < 80
+        ? [{ item: "Bio of at least 80 characters", screen: "/onboarding/artist?step=5" }]
+        : [];
+      mutate((_db, viewer) => {
+        ensureRole(viewer, "artist");
+        viewer.onboarding = { ...viewer.onboarding, artist: "complete" };
+        viewer.activeRole = "artist";
+      });
+      demoOnboarding = { ...current, completedAt: now(), missing };
+      return { completed: true, published: missing.length === 0, missing };
+    },
+
+    async publishProfile() {
+      return { published: true, missing: [] };
     },
 
     async saveClientOnboarding(input, complete) {
