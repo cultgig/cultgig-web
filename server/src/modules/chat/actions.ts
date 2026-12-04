@@ -14,9 +14,9 @@ import {
   MediaAssetModel,
   MessageModel,
   MessageOriginalModel,
-  NotificationModel,
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
+import { notify } from "../notifications";
 import { mediaUrl } from "../../../../src/domain/mediaUrl";
 import { env } from "../../config/env";
 
@@ -311,13 +311,14 @@ export async function sendMessage(
         strikeCount: priorStrikes + 1,
         cooldownUntil,
       }], { session });
-      await NotificationModel.create([{
-        userId,
+      await notify({
+        userId: String(userId),
         type: "system",
         title: "Keep contact and payment details in Cultgig",
         body: "Your message was masked. Messaging in this conversation is paused for one hour after repeated attempts.",
         link: `/messages/${String(current._id)}`,
-      }], { session });
+        session,
+      });
     }
     return message!;
   });

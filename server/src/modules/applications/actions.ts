@@ -21,13 +21,13 @@ import {
   ConversationModel,
   GigModel,
   MessageModel,
-  NotificationModel,
   OfferModel,
   ServiceModel,
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
 import { assertOwns } from "../../rpc/ownership";
 import { availabilityData } from "../availability/actions";
+import { notify } from "../notifications";
 
 const PAGE_SIZE = 20;
 const STATUSES: readonly ApplicationStatus[] = ["submitted", "shortlisted", "in_negotiation", "accepted", "declined", "withdrawn"];
@@ -188,14 +188,15 @@ export async function applyToGig(user: AuthenticatedUser, input: ApplyInput, now
         session,
       );
 
-      await NotificationModel.create([{
-        userId: gig.clientId,
+      await notify({
+        userId: String(gig.clientId),
         type: "application",
         title: `New application from ${profile.displayName}`.slice(0, 160),
         body: `${gig.title} · quote ${formatPaise(input.quotePaise)}`.slice(0, 1_000),
         link: `/client/gigs/${String(gig._id)}`,
         dedupeKey: `application:${String(application!._id)}:submitted`,
-      }], { session });
+        session,
+      });
 
       return {
         id: String(application!._id),
@@ -255,14 +256,15 @@ export async function withdrawApplication(user: AuthenticatedUser, applicationId
     if (conversation) {
       await postSystemMessage(conversation._id, gig.clientId, `${profile.displayName} withdrew this application`, session);
     }
-    await NotificationModel.create([{
-      userId: gig.clientId,
+    await notify({
+      userId: String(gig.clientId),
       type: "application",
       title: `${profile.displayName} withdrew their application`.slice(0, 160),
       body: gig.title,
       link: `/client/gigs/${String(found.gigId)}`,
       dedupeKey: `application:${String(found._id)}:withdrawn`,
-    }], { session });
+      session,
+    });
   });
   return { withdrawn: true as const };
 }

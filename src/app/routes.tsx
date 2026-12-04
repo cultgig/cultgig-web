@@ -64,6 +64,7 @@ const Settings = lazy(() => import("@/pages/shared/SettingsPage"));
 const Checkout = lazy(() => import("@/pages/shared/CheckoutPages").then((m) => ({ default: m.CheckoutPage })));
 const PaymentStatus = lazy(() => import("@/pages/shared/CheckoutPages").then((m) => ({ default: m.PaymentStatusPage })));
 const Readiness = lazy(() => import("@/pages/shared/ReadinessPage"));
+const AdminEmailQuota = lazy(() => import("@/pages/shared/AdminEmailQuotaPage"));
 
 export interface ResolvedRoute {
   element: ReactNode;
@@ -145,6 +146,7 @@ const routes: RouteDef[] = [
   { path: "/messages/:conversationId", layout: "workspace", render: (p) => authed(<Messages conversationId={p.conversationId} />) },
   { path: "/bookings/:bookingId", layout: "workspace", render: (p) => authed(<BookingDetail bookingId={p.bookingId} />) },
   { path: "/notifications", layout: "workspace", render: () => authed(<Notifications />) },
+  { path: "/admin/email-quota", layout: "workspace", render: () => authed(<AdminEmailQuota />) },
   { path: "/settings", layout: "workspace", render: () => authed(<Settings />) },
   { path: "/checkout/:bookingId", render: (p) => authed(<Checkout bookingId={p.bookingId} />) },
   { path: "/payment/:status", render: (p) => <PaymentStatus status={p.status} /> },

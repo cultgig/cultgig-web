@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { Bell, CaretDown, ChatCircleText, List, SignOut, SquaresFour, ArrowsLeftRight, UserCircle, Gear } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,6 +19,8 @@ import { cn } from "@/lib/utils";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import { totalUnreadMessages, workspaceHome } from "@/state/selectors";
 import type { MarketplaceRole } from "@/types/marketplace";
+import { usePolling } from "@/hooks/usePolling";
+import { formatRelative } from "@/utils/format";
 
 export function Wordmark({ className }: { className?: string }) {
   return (
@@ -40,11 +42,15 @@ function CountBadge({ count, label }: { count: number; label: string }) {
 
 export function SiteHeader() {
   const { pathname, navigate } = useRouter();
-  const { viewer, notifications, conversations, run } = useMarketplace();
+  const { viewer, notifications, conversations, unreadNotificationCount, run, refresh } = useMarketplace();
   const [mobileOpen, setMobileOpen] = useState(false);
   const signOut = useSignOut();
-  const unreadNotifications = notifications.filter((n) => !n.read).length;
+  const unreadNotifications = unreadNotificationCount;
   const unreadMessages = viewer ? totalUnreadMessages(conversations, viewer.id) : 0;
+  const refreshSnapshot = useCallback(async () => {
+    if (!await refresh()) throw new Error("The notification refresh failed.");
+  }, [refresh]);
+  usePolling(refreshSnapshot, 30_000, { enabled: Boolean(viewer) });
 
   const switchRole = async (role: MarketplaceRole) => {
     if (!viewer) return;
@@ -106,12 +112,43 @@ export function SiteHeader() {
                   <CountBadge count={unreadMessages} label="unread messages" />
                 </Link>
               </Button>
-              <Button asChild variant="ghost" size="icon" className="relative">
-                <Link to="/notifications" aria-label="Notifications">
-                  <Bell size={20} aria-hidden />
-                  <CountBadge count={unreadNotifications} label="unread notifications" />
-                </Link>
-              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" className="relative" aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ""}`}>
+                    <Bell size={20} aria-hidden />
+                    <CountBadge count={unreadNotifications} label="unread notifications" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-[min(360px,calc(100vw-2rem))] p-2">
+                  <DropdownMenuLabel className="flex items-center justify-between">
+                    <span>Notifications</span>
+                    <span className="font-normal text-ink-secondary">{unreadNotifications} unread</span>
+                  </DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                  {notifications.slice(0, 8).map((notification) => (
+                    <DropdownMenuItem key={notification.id} asChild className="whitespace-normal">
+                      <Link
+                        to={notification.path || "/notifications"}
+                        onClick={() => {
+                          if (!notification.read) void run((b) => b.market.markNotificationRead(notification.id), { silent: true });
+                        }}
+                        className="flex items-start gap-3 py-2"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate type-body-sm font-medium">{notification.title}</span>
+                          <span className="block truncate type-caption text-ink-secondary">{notification.detail}</span>
+                        </span>
+                        <span className="shrink-0 type-caption text-ink-secondary">{formatRelative(notification.createdAt)}</span>
+                      </Link>
+                    </DropdownMenuItem>
+                  ))}
+                  {!notifications.length && <p className="px-2 py-4 type-body-sm text-ink-secondary">No notifications yet.</p>}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem asChild className="justify-center font-semibold text-brand">
+                    <Link to="/notifications">View all notifications</Link>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
               <DropdownMenu>
                 <DropdownMenuTrigger className="ml-1 flex items-center gap-1 rounded-full p-0.5 hover:bg-surface-low" aria-label="Account menu">
                   <UserAvatar name={viewer.displayName} src={viewer.avatarUrl} className="size-8" />

@@ -14,7 +14,7 @@ import { useSignOut } from "@/features/auth/useSignOut";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, useRouter } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
-import type { MarketplaceRole, NotificationPreferences } from "@/types/marketplace";
+import type { MarketplaceRole } from "@/types/marketplace";
 import { formatDate } from "@/utils/format";
 
 function ToggleRow({ id, label, description, checked, onChange }: { id: string; label: string; description: string; checked: boolean; onChange: (v: boolean) => void }) {
@@ -43,14 +43,14 @@ function ManageSignInButton() {
 
 export default function SettingsPage() {
   usePageMeta("Settings");
-  const { viewer, settings, run, myArtistProfile } = useMarketplace();
+  const { viewer, settings, notificationPrefs, run, myArtistProfile } = useMarketplace();
   const { navigate, query } = useRouter();
   const [name, setName] = useState(viewer?.displayName ?? "");
   const [city, setCity] = useState(viewer?.city ?? "");
   const [contactPhone, setContactPhone] = useState(viewer?.contactPhone ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const signOut = useSignOut();
-  if (!viewer || !settings) return null;
+  if (!viewer) return null;
 
   const saveAccount = async () => {
     const e: Record<string, string> = {};
@@ -60,7 +60,10 @@ export default function SettingsPage() {
     await run((b) => b.market.updateAccount({ displayName: name, city, contactPhone }), { success: "Account details saved" });
   };
 
-  const setNotif = (key: keyof NotificationPreferences, value: boolean) => void run((b) => b.market.updateSettings({ notifications: { ...settings.notifications, [key]: value } }), { success: "Preferences saved" });
+  const setEventReminders = (value: boolean) => void run(
+    (b) => b.market.updateNotificationPrefs({ eventReminderEmail: value }),
+    { success: "Email preferences saved" },
+  );
 
   const switchTo = async (role: MarketplaceRole) => {
     await run((b) => b.market.setActiveRole(role));
@@ -74,7 +77,7 @@ export default function SettingsPage() {
         <TabsList className="w-full justify-start overflow-x-auto">
           <TabsTrigger value="account">Account</TabsTrigger>
           <TabsTrigger value="notifications">Notifications</TabsTrigger>
-          <TabsTrigger value="privacy">Privacy & safety</TabsTrigger>
+          {settings && <TabsTrigger value="privacy">Privacy & safety</TabsTrigger>}
           <TabsTrigger value="roles">Roles</TabsTrigger>
           <TabsTrigger value="security">Security</TabsTrigger>
         </TabsList>
@@ -108,18 +111,23 @@ export default function SettingsPage() {
         </TabsContent>
 
         <TabsContent value="notifications" className="pt-4">
-          <SectionCard title="Email notifications" description={isDemoMode ? "Demo mode never sends email; these preferences are saved for when email is configured." : "In-app notifications are always on."}>
+          <SectionCard title="Email notifications" description={isDemoMode ? "Demo mode never sends email; this preference is saved for when email is configured." : "In-app notifications are always on."}>
             <div className="divide-y divide-line">
-              <ToggleRow id="n-email" label="Email me updates" description="Master switch for all transactional email." checked={settings.notifications.email} onChange={(v) => setNotif("email", v)} />
-              <ToggleRow id="n-messages" label="New messages" description="When someone messages you." checked={settings.notifications.messages} onChange={(v) => setNotif("messages", v)} />
-              <ToggleRow id="n-proposals" label="Offers and counter-offers" description="When you receive or someone responds to an offer." checked={settings.notifications.proposals} onChange={(v) => setNotif("proposals", v)} />
-              <ToggleRow id="n-bookings" label="Booking updates and reminders" description="Confirmations, status changes and event reminders." checked={settings.notifications.bookings} onChange={(v) => setNotif("bookings", v)} />
-              <ToggleRow id="n-marketing" label="Product news" description="Occasional updates about new Cultgig features." checked={settings.notifications.marketing} onChange={(v) => setNotif("marketing", v)} />
+              <ToggleRow
+                id="n-event-reminders"
+                label="Event reminders"
+                description="Email reminders 48 hours before a confirmed booking. You can turn these off."
+                checked={notificationPrefs?.eventReminderEmail ?? true}
+                onChange={setEventReminders}
+              />
             </div>
+            <p className="mt-3 type-body-sm text-ink-secondary">
+              Transactional emails for offers, booking confirmations, payouts and disputes cannot be turned off.
+            </p>
           </SectionCard>
         </TabsContent>
 
-        <TabsContent value="privacy" className="space-y-4 pt-4">
+        {settings && <TabsContent value="privacy" className="space-y-4 pt-4">
           <SectionCard title="Profile visibility">
             <div className="divide-y divide-line">
               {myArtistProfile && (
@@ -146,7 +154,7 @@ export default function SettingsPage() {
               Read how we handle personal data in the <Link to="/legal/privacy" className="text-brand">privacy policy</Link>. To request a copy or correction of your data, <Link to="/support" className="text-brand">contact support</Link>.
             </p>
           </SectionCard>
-        </TabsContent>
+        </TabsContent>}
 
         <TabsContent value="roles" className="pt-4">
           <SectionCard title="How you use Cultgig" description="One account can hire and offer services. Switch any time.">
@@ -183,7 +191,7 @@ export default function SettingsPage() {
               </Button>
             </div>
           </SectionCard>
-          <SectionCard title="Deactivate account" description="Your profile is hidden immediately. Bookings in progress stay visible to the other participant, and support completes the request after checking for open bookings.">
+          {settings && <SectionCard title="Deactivate account" description="Your profile is hidden immediately. Bookings in progress stay visible to the other participant, and support completes the request after checking for open bookings.">
             {settings.deactivationRequestedAt ? (
               <NoticeBanner title="Deactivation requested">Requested on {formatDate(settings.deactivationRequestedAt)}. Contact support to cancel the request.</NoticeBanner>
             ) : (
@@ -196,7 +204,7 @@ export default function SettingsPage() {
                 onConfirm={() => run((b) => b.market.requestDeactivation(), { success: "Deactivation requested" })}
               />
             )}
-          </SectionCard>
+          </SectionCard>}
           <Button asChild variant="ghost">
             <Link to="/support">
               <Lifebuoy aria-hidden /> Help and support

@@ -4,6 +4,11 @@ import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
 import { cleanupMediaAssets } from "../modules/media/actions";
 import { expireInquiries } from "../modules/inquiries/actions";
+import {
+  processPendingNotificationEmails,
+  queueDailyGigMatchDigests,
+  queueDueEventReminders,
+} from "../modules/notifications";
 import { mediaAdapterForRequest } from "./media";
 
 export const jobsRouter = Router();
@@ -20,7 +25,13 @@ jobsRouter.post("/run", async (request, response, next) => {
   try {
     const removed = await cleanupMediaAssets(mediaAdapterForRequest(request));
     const inquiriesExpired = await expireInquiries();
-    response.json({ ok: true, data: { mediaAssetsRemoved: removed, inquiriesExpired } });
+    const eventRemindersQueued = await queueDueEventReminders();
+    const gigMatchDigestsQueued = await queueDailyGigMatchDigests();
+    const notificationEmailsProcessed = await processPendingNotificationEmails();
+    response.json({
+      ok: true,
+      data: { mediaAssetsRemoved: removed, inquiriesExpired, eventRemindersQueued, gigMatchDigestsQueued, notificationEmailsProcessed },
+    });
   } catch (error) {
     next(error);
   }

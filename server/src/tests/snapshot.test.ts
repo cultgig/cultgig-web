@@ -193,6 +193,8 @@ describe("marketplace snapshot visibility", () => {
     expect(snapshot.conversations[0]?.messages.map((message) => message.body)).toEqual(["Artist A message"]);
     expect(snapshot.bookings.map((booking) => booking.artistUserId)).toEqual(["artist-a"]);
     expect(snapshot.notifications.map((notification) => notification.title)).toEqual(["For A"]);
+    expect(snapshot.unreadNotificationCount).toBe(1);
+    expect(snapshot.notificationPrefs).toEqual({ eventReminderEmail: true });
     expect(snapshot.artists.find((artist) => artist.displayName === "Artist A")?.portfolio[0]).toMatchObject({
       publicId: "cultgig/test/artist-a/video",
       posterUrl: "https://res.cloudinary.com/test/video/upload/so_0,f_jpg,w_640/cultgig/test/artist-a/video.jpg",
@@ -219,6 +221,7 @@ describe("marketplace snapshot visibility", () => {
     expect(snapshot.conversations).toEqual([]);
     expect(snapshot.bookings).toEqual([]);
     expect(snapshot.notifications).toEqual([]);
+    expect(snapshot.unreadNotificationCount).toBe(0);
     expect(snapshot.artists.find((artist) => artist.displayName === "Artist A")?.portfolio[0]).toMatchObject({
       posterUrl: "https://res.cloudinary.com/test/video/upload/so_0,f_jpg,w_640/cultgig/test/artist-a/video.jpg",
       durationSec: 20,

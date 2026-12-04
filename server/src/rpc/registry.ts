@@ -72,6 +72,13 @@ import {
 } from "../modules/artistProfile/actions";
 import { getSnapshot } from "../modules/snapshot";
 import {
+  getDailyEmailQuota,
+  listNotifications,
+  markAllRead,
+  markNotificationRead,
+  updateNotificationPrefs,
+} from "../modules/notifications";
+import {
   ApplicationModel,
   ArtistProfileModel,
   BookingModel,
@@ -79,7 +86,6 @@ import {
   ConversationModel,
   GigModel,
   MediaAssetModel,
-  NotificationModel,
   PayoutModel,
   ServiceModel,
 } from "../models/Marketplace";
@@ -344,12 +350,6 @@ async function assertOwnsConversation(conversationId: string, user: Authenticate
   assertOwns({ ownerUserIds: conversation.participants }, user);
   return conversation;
   return conversation;
-}
-
-async function assertOwnsNotification(notificationId: string, user: AuthenticatedUser) {
-  const notification = await NotificationModel.findById(notificationId).lean().exec();
-  if (!notification) notFound();
-  assertOwns({ ownerUserId: notification.userId }, user);
 }
 
 async function assertOwnsPayout(payoutId: string, user: AuthenticatedUser) {
@@ -643,6 +643,7 @@ const actions = [
           proposals: z.boolean().optional(),
           bookings: z.boolean().optional(),
           marketing: z.boolean().optional(),
+          eventReminders: z.boolean().optional(),
         }).optional(),
         profileVisibility: z.enum(["public", "hidden"]).optional(),
         showCityOnProfile: z.boolean().optional(),
@@ -1111,12 +1112,28 @@ const actions = [
     write: true,
   }),
   defineAction({
+    name: "listNotifications",
+    roles: [],
+    input: actionObject({ unreadOnly: z.boolean().optional(), limit: z.number().int().min(1).max(100).optional() }),
+    async handler(context, input) {
+      return listNotifications(requireUser(context), input);
+    },
+  }),
+  defineAction({
     name: "markNotificationRead",
     roles: [],
     input: actionObject({ notificationId: objectId }),
     async handler(context, input) {
-      await assertOwnsNotification(input.notificationId, requireUser(context));
-      return unavailable();
+      return markNotificationRead(requireUser(context), input.notificationId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "markAllRead",
+    roles: [],
+    input: emptyInput,
+    async handler(context) {
+      return markAllRead(requireUser(context));
     },
     write: true,
   }),
@@ -1124,7 +1141,28 @@ const actions = [
     name: "markAllNotificationsRead",
     roles: [],
     input: emptyInput,
-    handler: unavailable,
+    async handler(context) {
+      return markAllRead(requireUser(context));
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "updateNotificationPrefs",
+    roles: [],
+    input: actionObject({ patch: actionObject({ eventReminderEmail: z.boolean() }) }),
+    async handler(context, input) {
+      return updateNotificationPrefs(requireUser(context), input.patch);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "getEmailQuota",
+    roles: ["admin"],
+    input: emptyInput,
+    async handler(context) {
+      requireUser(context);
+      return getDailyEmailQuota();
+    },
     write: true,
   }),
   defineAction({

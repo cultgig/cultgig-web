@@ -1,16 +1,22 @@
 import { Resend } from "resend";
 import { Types, type ClientSession } from "mongoose";
 import { istDateOnly } from "../../../../src/domain/availability";
+import { scoreGigMatch } from "../../../../src/domain/gigs";
 import { maskPreBookingMessage } from "../../../../src/domain/masking";
 import { DomainError } from "../../lib/errors";
 import { env } from "../../config/env";
 import { logger } from "../../lib/logger";
 import {
+  ArtistProfileModel,
+  BookingModel,
   EmailDeliveryModel,
   EmailLogModel,
+  GigModel,
   NotificationModel,
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
+import type { AuthenticatedUser } from "../../middleware/auth";
+import type { MarketplaceNotification } from "../../../../src/types/marketplace";
 
 export const EMAIL_DAILY_LIMIT = 90;
 
@@ -97,7 +103,7 @@ export function renderNotificationEmail(input: {
   const body = safeEmailText(input.body).slice(0, 1_000);
   const actionUrl = safeInternalLink(input.link, input.appUrl);
   const supportUrl = new URL("/support", input.appUrl).toString();
-  const grievanceContact = input.grievanceEmail?.trim() || "Cultgig Support";
+  const grievanceContact = input.grievanceEmail?.trim().replace(/[\r\n]+/g, " ").slice(0, 200) || "Cultgig Support";
   const subject = title || "A new Cultgig notification";
   const text = `${body}\n\nView details: ${actionUrl}\n\nNeed help? Contact ${grievanceContact}: ${supportUrl}`;
   const html = [
@@ -154,11 +160,17 @@ async function markDelivery(
 
 export async function processNotificationEmail(deliveryId: string): Promise<void> {
   if (!Types.ObjectId.isValid(deliveryId)) return;
-  const claimed = await EmailDeliveryModel.findOneAndUpdate(
-    { _id: new Types.ObjectId(deliveryId), status: "pending" },
-    { $set: { status: "sending" } },
-    { returnDocument: "after" },
-  ).lean().exec();
+  let claimed;
+  try {
+    claimed = await EmailDeliveryModel.findOneAndUpdate(
+      { _id: new Types.ObjectId(deliveryId), status: "pending" },
+      { $set: { status: "sending" } },
+      { returnDocument: "after" },
+    ).lean().exec();
+  } catch (error) {
+    logger.error({ deliveryId, error: error instanceof Error ? error.message : "Email queue unavailable." }, "Could not claim notification email.");
+    return;
+  }
   if (!claimed) return;
 
   try {
@@ -176,7 +188,7 @@ export async function processNotificationEmail(deliveryId: string): Promise<void
       await markDelivery(claimed._id, { status: "skipped" });
       return;
     }
-    if (!env.RESEND_API_KEY || !env.EMAIL_FROM) {
+    if ((!env.RESEND_API_KEY || !env.EMAIL_FROM) && !testEmailSender) {
       await markDelivery(claimed._id, { status: "skipped" });
       return;
     }
@@ -195,27 +207,34 @@ export async function processNotificationEmail(deliveryId: string): Promise<void
       appUrl: env.APP_URL,
       grievanceEmail: env.GRIEVANCE_EMAIL,
     });
-    let lastError: unknown;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
         await sendEmail({
-          from: env.EMAIL_FROM,
+          from: env.EMAIL_FROM ?? "Cultgig Test <test@example.test>",
           to: user.email,
           ...template,
         });
         await markDelivery(claimed._id, { status: "sent", attempts: attempt });
         return;
-      } catch (error) {
-        lastError = error;
+      } catch {
+        if (attempt === 2) {
+          logger.error({ deliveryId, attempts: 2, error: "Email provider failed." }, "Notification email delivery failed.");
+          await markDelivery(claimed._id, { status: "failed", attempts: 2, lastError: "Email provider failed." });
+          return;
+        }
       }
     }
-    const message = lastError instanceof Error ? lastError.message.slice(0, 200) : "Email provider failed.";
-    logger.error({ deliveryId, attempts: 2, error: message }, "Notification email delivery failed.");
-    await markDelivery(claimed._id, { status: "failed", attempts: 2, lastError: message });
   } catch (error) {
     const message = error instanceof Error ? error.message.slice(0, 200) : "Email delivery failed.";
     logger.error({ deliveryId, error: message }, "Notification email processing failed.");
-    await markDelivery(claimed._id, { status: "failed", lastError: message });
+    try {
+      await markDelivery(claimed._id, { status: "failed", lastError: "Email delivery failed." });
+    } catch (markError) {
+      logger.error({
+        deliveryId,
+        error: markError instanceof Error ? markError.message : "Email queue update failed.",
+      }, "Could not record notification email failure.");
+    }
   }
 }
 
@@ -234,6 +253,168 @@ export async function getDailyEmailQuota(now = new Date()): Promise<{ day: strin
   const day = istDateOnly(now);
   const record = await EmailLogModel.findOne({ day }).select("count").lean().exec();
   return { day, count: record?.count ?? 0, limit: EMAIL_DAILY_LIMIT };
+}
+
+function notificationKind(type: string): MarketplaceNotification["kind"] {
+  if (type === "application_shortlisted") return "shortlist";
+  if (type === "gig_matches_digest" || type === "application") return "application";
+  if (type === "offer_received") return "proposal";
+  if (type === "offer_countered") return "counter_offer";
+  if (type === "offer_accepted") return "offer_accepted";
+  if (type === "offer_rejected") return "offer_rejected";
+  if (type === "booking_confirmed" || type === "completion_requested" || type === "booking") return "booking";
+  if (type === "payout_paid" || type === "payout_released" || type === "payment") return "payment";
+  if (type === "event_reminder" || type === "offer_expiring" || type === "reminder") return "reminder";
+  if (type === "review_received" || type === "review") return "review";
+  if (type === "shortlist") return "shortlist";
+  if (type === "message") return "message";
+  return "system";
+}
+
+export async function listNotifications(
+  user: AuthenticatedUser,
+  options: { unreadOnly?: boolean; limit?: number } = {},
+): Promise<MarketplaceNotification[]> {
+  const query = {
+    userId: new Types.ObjectId(user.id),
+    ...(options.unreadOnly ? { readAt: null } : {}),
+  };
+  const notifications = await NotificationModel.find(query)
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(Math.min(Math.max(options.limit ?? 100, 1), 100))
+    .lean()
+    .exec();
+  return notifications.map((notification) => ({
+    id: String(notification._id),
+    userId: user.clerkUserId,
+    kind: notificationKind(notification.type),
+    title: notification.title,
+    detail: notification.body,
+    path: notification.link,
+    read: Boolean(notification.readAt),
+    createdAt: notification.createdAt.toISOString(),
+  }));
+}
+
+export async function markNotificationRead(user: AuthenticatedUser, notificationId: string): Promise<{ marked: true }> {
+  const result = await NotificationModel.updateOne(
+    { _id: new Types.ObjectId(notificationId), userId: new Types.ObjectId(user.id) },
+    { $set: { readAt: new Date() } },
+  ).exec();
+  if (!result.matchedCount) throw new DomainError("not_found", "Notification not found.");
+  return { marked: true };
+}
+
+export async function markAllRead(user: AuthenticatedUser): Promise<{ marked: number }> {
+  const result = await NotificationModel.updateMany(
+    { userId: new Types.ObjectId(user.id), readAt: null },
+    { $set: { readAt: new Date() } },
+  ).exec();
+  return { marked: result.modifiedCount };
+}
+
+export async function updateNotificationPrefs(
+  user: AuthenticatedUser,
+  patch: { eventReminderEmail: boolean },
+): Promise<{ updated: true }> {
+  const result = await UserModel.updateOne(
+    { _id: new Types.ObjectId(user.id), status: "active" },
+    { $set: { "notificationPrefs.eventReminderEmail": patch.eventReminderEmail } },
+    { runValidators: true },
+  ).exec();
+  if (!result.matchedCount) throw new DomainError("not_found", "Account not found.");
+  return { updated: true };
+}
+
+export async function queueDueEventReminders(now = new Date()): Promise<number> {
+  const startsAfter = new Date(now.valueOf() + 47 * 60 * 60 * 1_000);
+  const startsBefore = new Date(now.valueOf() + 49 * 60 * 60 * 1_000);
+  const bookings = await BookingModel.find({
+    status: "confirmed",
+    eventStartsAt: { $gte: startsAfter, $lt: startsBefore },
+  }).select("_id artistId clientId eventDate city").sort({ eventStartsAt: 1, _id: 1 }).limit(500).lean().exec();
+  const participantIds = [...new Set(bookings.flatMap((booking) => [String(booking.artistId), String(booking.clientId)]))]
+    .map((id) => new Types.ObjectId(id));
+  const activeUsers = await UserModel.find({ _id: { $in: participantIds }, status: "active" })
+    .select("_id")
+    .lean()
+    .exec();
+  const activeUserIds = new Set(activeUsers.map((user) => String(user._id)));
+  let queued = 0;
+  for (const booking of bookings) {
+    for (const userId of new Set([String(booking.artistId), String(booking.clientId)])) {
+      if (!activeUserIds.has(userId)) continue;
+      const result = await notify({
+        userId,
+        type: "event_reminder",
+        title: "Your event is in 48 hours",
+        body: `Confirmed booking on ${booking.eventDate} in ${booking.city}.`,
+        link: `/bookings/${String(booking._id)}`,
+        dedupeKey: `booking:${String(booking._id)}:event-reminder:${userId}`,
+      });
+      if (result.created) queued += 1;
+    }
+  }
+  return queued;
+}
+
+export async function queueDailyGigMatchDigests(now = new Date()): Promise<number> {
+  const day = istDateOnly(now);
+  const gigs = await GigModel.find({
+    status: "open",
+    expiresAt: { $gt: now },
+    eventDate: { $gte: day },
+    createdAt: { $gte: new Date(now.valueOf() - 24 * 60 * 60 * 1_000) },
+  }).select("clientId category city budgetMinPaise budgetMaxPaise").sort({ createdAt: -1 }).limit(1_000).lean().exec();
+  if (!gigs.length) return 0;
+  const profiles = await ArtistProfileModel.find({ status: "published" })
+    .select("_id userId primaryCategory secondaryCategories city serviceCities quickAnswers")
+    .sort({ createdAt: -1 })
+    .limit(2_000)
+    .lean()
+    .exec();
+  if (!profiles.length) return 0;
+  const users = await UserModel.find({
+    _id: { $in: profiles.map((profile) => profile.userId) },
+    status: "active",
+  }).select("_id").lean().exec();
+  const activeUsers = new Set(users.map((user) => String(user._id)));
+  let queued = 0;
+  for (const profile of profiles) {
+    const userId = String(profile.userId);
+    if (!activeUsers.has(userId)) continue;
+    const answers = profile.quickAnswers && typeof profile.quickAnswers === "object"
+      ? profile.quickAnswers as Record<string, unknown>
+      : {};
+    const typicalPriceBand = typeof answers.typicalPriceBand === "string" ? answers.typicalPriceBand : null;
+    const artist = {
+      primaryCategory: profile.primaryCategory,
+      secondaryCategories: profile.secondaryCategories ?? [],
+      city: profile.city,
+      serviceCities: profile.serviceCities ?? [],
+      quickAnswers: answers,
+      typicalPriceBand,
+    };
+    const matches = gigs.filter((gig) => String(gig.clientId) !== userId && scoreGigMatch({
+      category: gig.category,
+      city: gig.city,
+      eventType: gig.category,
+      budgetMinPaise: gig.budgetMinPaise ?? null,
+      budgetMaxPaise: gig.budgetMaxPaise ?? null,
+    }, artist).score > 0).length;
+    if (!matches) continue;
+    const result = await notify({
+      userId,
+      type: "gig_matches_digest",
+      title: `${matches} new ${matches === 1 ? "gig matches" : "gigs match"} you`,
+      body: `${matches} new gig${matches === 1 ? "" : "s"} match your profile. Browse the latest opportunities.`,
+      link: "/artist/gigs",
+      dedupeKey: `gig-matches-digest:${day}`,
+      email: false,
+    });
+    if (result.created) queued += 1;
+  }
+  return queued;
 }
 
 export async function notify(input: NotifyInput): Promise<{ id: string; created: boolean }> {
@@ -277,7 +458,9 @@ export async function notify(input: NotifyInput): Promise<{ id: string; created:
   }
 
   if (!created) return { id: String(notificationId), created: false };
-  if (EMAIL_NOTIFICATION_TYPES.includes(input.type as typeof EMAIL_NOTIFICATION_TYPES[number]) && input.email !== false) {
+  const isEmailType = EMAIL_NOTIFICATION_TYPES.includes(input.type as typeof EMAIL_NOTIFICATION_TYPES[number]);
+  const isTransactionalEmail = isEmailType && input.type !== "event_reminder";
+  if (isEmailType && (isTransactionalEmail || input.email !== false)) {
     const [delivery] = await EmailDeliveryModel.create(
       [{ notificationId }],
       { session: input.session },

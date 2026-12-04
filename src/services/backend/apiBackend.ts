@@ -246,6 +246,9 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     updateSettings: async (patch) => {
       await rpc("updateSettings", { patch });
     },
+    updateNotificationPrefs: async (patch) => {
+      await rpc("updateNotificationPrefs", { patch });
+    },
     requestDeactivation: async () => {
       await rpc("requestDeactivation", {});
     },
@@ -369,12 +372,17 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     },
     confirmBookingWithoutPayment: notConfigured("Demo-only booking confirmation"),
     createPaymentOrder: async (bookingId) => rpc("createPaymentOrder", { bookingId }),
+    listNotifications: async () => rpc("listNotifications", {}),
     markNotificationRead: async (notificationId) => {
       await rpc("markNotificationRead", { notificationId });
     },
-    markAllNotificationsRead: async () => {
-      await rpc("markAllNotificationsRead", {});
+    markAllRead: async () => {
+      await rpc("markAllRead", {});
     },
+    markAllNotificationsRead: async () => {
+      await rpc("markAllRead", {});
+    },
+    getEmailQuota: async () => rpc("getEmailQuota", {}),
     submitReview: async (bookingId, ratings, text) => {
       await rpc("submitReview", { bookingId, ratings, text });
     },

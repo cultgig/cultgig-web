@@ -36,6 +36,7 @@ import type {
 export interface MarketplaceSnapshot {
   viewer: UserAccount | null;
   settings: UserSettings | null;
+  notificationPrefs: { eventReminderEmail: boolean } | null;
   unreadNotificationCount: number;
   /** Published public artist profiles (plus the viewer's own profile even if unpublished). */
   artists: ArtistProfile[];
@@ -506,7 +507,9 @@ export interface MarketplaceApi {
 
   // Notifications
   updateNotificationPrefs(patch: { eventReminderEmail: boolean }): Promise<void>;
+  listNotifications(): Promise<MarketplaceNotification[]>;
   markNotificationRead(notificationId: string): Promise<void>;
+  markAllRead(): Promise<void>;
   markAllNotificationsRead(): Promise<void>;
   getEmailQuota(): Promise<{ day: string; count: number; limit: number }>;
 

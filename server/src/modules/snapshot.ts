@@ -259,8 +259,21 @@ function mapApplication(application: Doc, user: Doc, conversationId: string | nu
 
 function mapNotification(notification: Doc, user: Doc): MarketplaceSnapshot["notifications"][number] {
   const rawType = stringOf(notification.type).toLowerCase();
-  const knownKinds = ["message", "application", "shortlist", "proposal", "counter_offer", "offer_accepted", "offer_rejected", "booking", "payment", "reminder", "review"] as const;
-  const kind = knownKinds.find((candidate) => rawType.includes(candidate)) ?? "system";
+  const kind = rawType === "application_shortlisted"
+    ? "shortlist"
+    : rawType === "gig_matches_digest" || rawType === "application"
+    ? "application"
+    : rawType === "offer_received" ? "proposal"
+      : rawType === "offer_countered" ? "counter_offer"
+        : rawType === "offer_accepted" ? "offer_accepted"
+          : rawType === "offer_rejected" ? "offer_rejected"
+            : ["booking_confirmed", "completion_requested", "booking"].includes(rawType) ? "booking"
+              : ["payout_paid", "payout_released", "payment"].includes(rawType) ? "payment"
+                : ["event_reminder", "offer_expiring", "reminder"].includes(rawType) ? "reminder"
+                  : ["review_received", "review"].includes(rawType) ? "review"
+                    : rawType === "shortlist" ? "shortlist"
+                      : rawType === "message" ? "message"
+                        : "system";
   return {
     id: idOf(notification._id),
     userId: stringOf(user.clerkUserId),
@@ -384,7 +397,7 @@ export async function buildSnapshot(
   const now = new Date();
   const todayIst = istDateOnly(now);
 
-  const [publicProfiles, ownedProfiles, publicGigs, ownedGigs, conversations, bookings, notifications, reviews] = await Promise.all([
+  const [publicProfiles, ownedProfiles, publicGigs, ownedGigs, conversations, bookings, notifications, reviews, unreadNotificationCount] = await Promise.all([
     ArtistProfileModel.find({ status: "published" }).sort({ publishedAt: -1, createdAt: -1 }).limit(200).lean().exec(),
     viewerId && options.role !== "client" && options.role !== "public"
       ? ArtistProfileModel.find({ userId: viewerId }).limit(1).lean().exec()
@@ -413,6 +426,9 @@ export async function buildSnapshot(
     ReviewModel.find(viewerId && options.role !== "public"
       ? { $or: [{ status: "visible" }, { clientId: viewerId }] }
       : { status: "visible" }).sort({ createdAt: -1 }).limit(500).lean().exec(),
+    viewerId && options.role !== "public"
+      ? NotificationModel.countDocuments({ userId: viewerId, readAt: null }).exec()
+      : Promise.resolve(0),
   ]);
   const profileDocs = [...publicProfiles, ...ownedProfiles]
     .map(asDoc)
@@ -777,6 +793,10 @@ export async function buildSnapshot(
   const snapshot: MarketplaceSnapshot = {
     viewer: mapViewer(viewer),
     settings: null,
+    notificationPrefs: viewerDocument
+      ? { eventReminderEmail: asDoc(viewer.notificationPrefs).eventReminderEmail !== false }
+      : null,
+    unreadNotificationCount,
     artists,
     myArtistProfile: viewerProfile
       ? artists.find((artist) => artist.id === idOf(viewerProfile._id)) ?? null
@@ -821,6 +841,7 @@ export async function buildSnapshot(
     snapshot.conversations = [];
     snapshot.bookings = [];
     snapshot.notifications = [];
+    snapshot.unreadNotificationCount = 0;
     snapshot.savedArtistIds = [];
     snapshot.reviews = snapshot.reviews.filter((review) => review.status === "published");
     snapshot.supportTickets = [];

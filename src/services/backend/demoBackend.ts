@@ -512,6 +512,8 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       return {
         viewer: null,
         settings: null,
+        notificationPrefs: null,
+        unreadNotificationCount: 0,
         artists,
         myArtistProfile: null,
         myClientProfile: null,
@@ -528,9 +530,14 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
 
     const myGigIds = new Set(db.gigs.filter((g) => g.clientId === viewer.id).map((g) => g.id));
     const appliedGigIds = new Set(db.applications.filter((a) => a.artistUserId === viewer.id).map((a) => a.gigId));
+    const viewerSettings = db.settings.find((s) => s.userId === viewer.id) ?? defaultSettings(viewer.id);
     return {
       viewer,
-      settings: db.settings.find((s) => s.userId === viewer.id) ?? defaultSettings(viewer.id),
+      settings: {
+        ...viewerSettings,
+        notifications: { ...viewerSettings.notifications, eventReminders: viewerSettings.notifications.eventReminders ?? true },
+      },
+      notificationPrefs: { eventReminderEmail: viewerSettings.notifications.eventReminders ?? true },
       artists,
       myArtistProfile: ownedArtistView,
       myClientProfile: db.clientProfiles.find((c) => c.userId === viewer.id) ?? null,
@@ -543,6 +550,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         .filter((b) => b.clientUserId === viewer.id || b.artistUserId === viewer.id)
         .sort((a, b) => a.eventDate.localeCompare(b.eventDate)),
       notifications: db.notifications.filter((n) => n.userId === viewer.id).slice(0, 100),
+      unreadNotificationCount: db.notifications.filter((n) => n.userId === viewer.id && !n.read).length,
       savedArtistIds: db.savedArtists.filter((s) => s.userId === viewer.id).map((s) => s.artistProfileId),
       reviews: publishedReviews,
       supportTickets: db.supportTickets.filter((t) => t.userId === viewer.id),
@@ -761,6 +769,19 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           if (typeof v === "boolean") notifications[key] = v;
         }
         const next = { ...current, ...safe, notifications, userId: viewer.id };
+        if (idx >= 0) db.settings[idx] = next;
+        else db.settings.push(next);
+      });
+    },
+
+    async updateNotificationPrefs(patch) {
+      mutate((db, viewer) => {
+        const idx = db.settings.findIndex((setting) => setting.userId === viewer.id);
+        const current = idx >= 0 ? db.settings[idx] : defaultSettings(viewer.id);
+        const next = {
+          ...current,
+          notifications: { ...current.notifications, eventReminders: patch.eventReminderEmail },
+        };
         if (idx >= 0) db.settings[idx] = next;
         else db.settings.push(next);
       });
@@ -2174,12 +2195,28 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
+    async markAllRead() {
+      mutate((db, viewer) => {
+        db.notifications.forEach((notification) => {
+          if (notification.userId === viewer.id) notification.read = true;
+        });
+      });
+    },
+
     async markAllNotificationsRead() {
       mutate((db, viewer) => {
         db.notifications.forEach((n) => {
           if (n.userId === viewer.id) n.read = true;
         });
       });
+    },
+
+    async listNotifications() {
+      return this.snapshot().then((snapshot) => snapshot.notifications);
+    },
+
+    async getEmailQuota() {
+      return { day: istDateOnly(new Date(now())), count: 0, limit: 90 };
     },
 
     /* Trust & safety ---------------------------------------------- */

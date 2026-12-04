@@ -3,7 +3,8 @@ import { assertTransition, BOOKING_STATUS_LABELS } from "../../../../src/domain/
 import type { BookingLifecycleStatus, MarketplaceRole } from "../../../../src/types/marketplace";
 import { DomainError } from "../../lib/errors";
 import type { AuthenticatedUser } from "../../middleware/auth";
-import { BookingModel, ConversationModel, MessageModel, NotificationModel } from "../../models/Marketplace";
+import { BookingModel, ConversationModel, MessageModel } from "../../models/Marketplace";
+import { notify } from "../notifications";
 
 export async function transitionBooking(
   user: AuthenticatedUser,
@@ -66,13 +67,14 @@ export async function transitionBooking(
       conversation!.lastMessagePreview = body.slice(0, 240);
       conversation!.unread.set(String(recipientId), Number(conversation!.unread.get(String(recipientId)) ?? 0) + 1);
       await conversation!.save({ session });
-      await NotificationModel.create([{
-        userId: recipientId,
-        type: "booking",
+      await notify({
+        userId: String(recipientId),
+        type: to === "confirmed" ? "booking_confirmed" : "booking",
         title: `Booking ${BOOKING_STATUS_LABELS[to].toLowerCase()}`,
         body: body.slice(0, 240),
         link: `/bookings/${bookingId}`,
-      }], { session });
+        session,
+      });
       result = { status: to };
     });
     if (!result) throw new DomainError("internal_error", "Booking status could not be updated.");

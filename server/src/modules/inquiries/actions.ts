@@ -24,10 +24,10 @@ import {
   InquiryQuotaModel,
   MessageModel,
   MessageOriginalModel,
-  NotificationModel,
   OfferModel,
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
+import { notify } from "../notifications";
 
 const DATE_PROBLEMS = {
   past: "The event date has already passed.",
@@ -227,14 +227,15 @@ export async function createInquiry(user: AuthenticatedUser, input: CreateInquir
         { masked: maskedMessage.masked, reasons: maskedMessage.reasons },
         originalMessage,
       );
-      await NotificationModel.create([{
-        userId: artistUserId,
+      await notify({
+        userId: String(artistUserId),
         type: "message",
         title: `New inquiry from ${client.name}`.slice(0, 160),
         body: `${content.eventTitle.trim()} · ${content.city.trim()}`.slice(0, 1_000),
         link: `/artist/applications?tab=inquiries`,
         dedupeKey: `inquiry:${String(inquiry!._id)}:created`,
-      }], { session });
+        session,
+      });
       return String(conversation!._id);
     });
   } catch (error) {
@@ -434,17 +435,18 @@ export async function respondToInquiry(
       input.message,
     );
     if (input.kind === "send_offer") {
-      await NotificationModel.create([{
-        userId: currentInquiry.clientId,
-        type: "message",
+      await notify({
+        userId: String(currentInquiry.clientId),
+        type: "offer_received",
         title: notificationTitle,
         body: `Offer ${formatPaise(input.amountPaise)} · ${currentInquiry.eventTitle}`.slice(0, 1_000),
         link: `/messages/${String(currentConversation._id)}`,
         dedupeKey: `inquiry:${String(currentInquiry._id)}:offer:${String(bookingId)}`,
-      }], { session });
+        session,
+      });
     } else {
-      await NotificationModel.create([{
-        userId: currentInquiry.clientId,
+      await notify({
+        userId: String(currentInquiry.clientId),
         type: "message",
         title: notificationTitle,
         body: input.kind === "decline"
@@ -452,7 +454,8 @@ export async function respondToInquiry(
           : currentInquiry.eventTitle,
         link: `/messages/${String(currentConversation._id)}`,
         dedupeKey: `inquiry:${String(currentInquiry._id)}:message:${String(posted._id)}`,
-      }], { session });
+        session,
+      });
     }
     return {
       kind: input.kind,
@@ -482,14 +485,15 @@ export async function expireInquiries(now = new Date()): Promise<number> {
         "context.type": "inquiry",
         "context.refId": inquiry._id,
       }).select("_id").session(session).lean().exec();
-      await NotificationModel.create([{
-        userId: inquiry.clientId,
+      await notify({
+        userId: String(inquiry.clientId),
         type: "message",
         title: "Your inquiry expired",
         body: `${inquiry.eventTitle} · the artist did not respond within 7 days.`,
         link: conversation ? `/messages/${String(conversation._id)}` : "",
         dedupeKey: `inquiry:${String(inquiry._id)}:expired`,
-      }], { session });
+        session,
+      });
       return true;
     });
     if (changed) expiredCount += 1;

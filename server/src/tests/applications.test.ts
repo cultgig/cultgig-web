@@ -301,7 +301,7 @@ describe("gig applications", () => {
     ["conversation", ConversationModel, "create"],
     ["system message", MessageModel, "create"],
     ["conversation preview", ConversationModel, "updateOne"],
-    ["notification", NotificationModel, "create"],
+    ["notification", NotificationModel, "updateOne"],
   ] as const)("rolls everything back when the %s write fails", async (_step, model, method) => {
     const { artist, input } = await scenario();
     const original = (model[method] as (...args: unknown[]) => unknown).bind(model);
