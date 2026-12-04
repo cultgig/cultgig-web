@@ -9,6 +9,11 @@ async function syncIndexes(): Promise<void> {
 
   await mongoose.connect(env.MONGODB_URI, { dbName: env.MONGODB_DB });
   try {
+    // The old index allowed only one conversation per pair, which blocks a second application.
+    await mongoose.connection.collection("conversations").dropIndex("participantsKey_1").catch((error: unknown) => {
+      const code = (error as { codeName?: string }).codeName;
+      if (code !== "IndexNotFound" && code !== "NamespaceNotFound") throw error;
+    });
     for (const model of indexModels) {
       await model.createIndexes();
       process.stdout.write(`Created indexes for ${model.collection.collectionName}\n`);

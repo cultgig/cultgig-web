@@ -4,6 +4,7 @@ import mongoose, { model, Schema } from "mongoose";
 const { models } = mongoose;
 import { agreedPaiseField, allowedSocialUrl, derivedPaiseField, isSmallJsonObject, safeWebsiteUrl } from "./fields";
 import { isValidArtistSlug } from "../../../src/domain/artistSlug.js";
+import { isDateOnly, istDateTimeToDate } from "../../../src/domain/availability.js";
 
 const objectId = Schema.Types.ObjectId;
 const timestamped = { timestamps: true, strict: true } as const;
@@ -54,6 +55,11 @@ const responseStatsSchema = new Schema({
     min: 0,
     default: null,
     validate: (value: number | null) => value === null || Number.isInteger(value),
+  },
+  recentReplyMinutes: {
+    type: [{ type: Number, min: 0, validate: Number.isInteger }],
+    default: [],
+    validate: { validator: (values: number[]) => values.length <= 20, message: "Keep only the latest 20 reply samples." },
   },
 }, noIdStrict);
 
@@ -180,17 +186,20 @@ const availabilityRuleSchema = new Schema({
   weekly: { type: [weeklyRuleSchema], default: [] },
   leadTimeDays: { type: Number, min: 0, default: 0, validate: Number.isInteger },
   maxBookingsPerDay: { type: Number, min: 1, default: 1, validate: Number.isInteger },
+  reservationRevision: { type: Number, min: 0, default: 0, validate: Number.isInteger, select: false },
 }, timestamped);
 availabilityRuleSchema.index({ artistId: 1 }, { unique: true });
 export const AvailabilityRuleModel = models.AvailabilityRule ?? model("AvailabilityRule", availabilityRuleSchema, "availabilityRules");
 
 const blockedDateSchema = new Schema({
   artistId: { type: objectId, ref: "ArtistProfile", required: true },
-  date: { type: Date, required: true, validate: (value: Date) => value.getUTCHours() === 0 && value.getUTCMinutes() === 0 && value.getUTCSeconds() === 0 && value.getUTCMilliseconds() === 0 },
+  date: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/, validate: isDateOnly },
   reason: { type: String, enum: ["manual", "booking", "hold"], required: true },
+  note: { type: String, default: "", maxlength: 200 },
   bookingId: { type: objectId, ref: "Booking", default: undefined },
 }, timestamped);
 blockedDateSchema.index({ artistId: 1, date: 1, reason: 1, bookingId: 1 }, { unique: true });
+blockedDateSchema.index({ bookingId: 1 }, { sparse: true });
 export const BlockedDateModel = models.BlockedDate ?? model("BlockedDate", blockedDateSchema, "blockedDates");
 
 const gigSchema = new Schema({
@@ -201,16 +210,48 @@ const gigSchema = new Schema({
   description: { type: String, required: true, maxlength: 4_000 },
   city: { type: String, required: true, trim: true, maxlength: 80 },
   venueType: { type: String, required: true, maxlength: 80 },
-  eventDate: { type: Date, required: true },
+  eventDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/, validate: isDateOnly },
   startTime: { type: String, required: true, match: /^(?:[01]\d|2[0-3]):[0-5]\d$/ },
+  eventStartsAt: { type: Date, required: true },
   durationHours: { type: Number, required: true, min: 0.25, max: 24 },
+  endTime: { type: String, default: "", match: /^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$/ },
+  venueArea: { type: String, default: "", maxlength: 120 },
+  workingMode: { type: String, enum: ["on_site", "remote"], default: "on_site" },
+  artistsNeeded: { type: Number, min: 1, max: 100, default: 1, validate: Number.isInteger },
+  durationSummary: { type: String, default: "", maxlength: 160 },
+  requirements: { type: String, default: "", maxlength: 2_000 },
+  deliverables: { type: String, default: "", maxlength: 2_000 },
+  specialInstructions: { type: String, default: "", maxlength: 2_000 },
+  references: { type: String, default: "", maxlength: 2_000 },
+  equipmentAndSpaceNotes: { type: String, default: "", maxlength: 2_000 },
+  budgetMode: { type: String, enum: ["fixed", "range", "open_to_quotes"], default: "range" },
   budgetMinPaise: agreedPaiseField,
   budgetMaxPaise: agreedPaiseField,
+  travelCovered: { type: Boolean, default: false },
+  experiencePreference: { type: String, default: "", maxlength: 120 },
+  locationPreference: { type: String, default: "", maxlength: 120 },
   status: { type: String, enum: ["draft", "open", "paused", "filled", "closed"], default: "draft" },
   expiresAt: { type: Date, required: true },
 }, timestamped);
+gigSchema.pre("validate", function deriveEventStartFromIST() {
+  if (this.eventDate && this.startTime) {
+    this.eventStartsAt = istDateTimeToDate(this.eventDate, this.startTime);
+  }
+});
 gigSchema.index({ status: 1, category: 1, city: 1, eventDate: 1 });
+gigSchema.index({ status: 1, expiresAt: 1, createdAt: -1, _id: -1 });
+gigSchema.index({ status: 1, expiresAt: 1, eventDate: 1, createdAt: -1, _id: -1 });
+gigSchema.index({ title: "text" });
+gigSchema.index({ status: 1, expiresAt: 1, budgetMaxPaise: -1, createdAt: -1, _id: -1 });
 export const GigModel = models.Gig ?? model("Gig", gigSchema, "gigs");
+
+const savedGigSchema = new Schema({
+  artistId: { type: objectId, ref: "ArtistProfile", required: true },
+  gigId: { type: objectId, ref: "Gig", required: true },
+}, timestamped);
+savedGigSchema.index({ artistId: 1, gigId: 1 }, { unique: true });
+savedGigSchema.index({ artistId: 1, createdAt: -1 });
+export const SavedGigModel = models.SavedGig ?? model("SavedGig", savedGigSchema, "savedGigs");
 
 const applicationSchema = new Schema({
   gigId: { type: objectId, ref: "Gig", required: true },
@@ -222,21 +263,60 @@ const applicationSchema = new Schema({
 }, timestamped);
 applicationSchema.index({ gigId: 1, artistId: 1 }, { unique: true });
 applicationSchema.index({ gigId: 1, status: 1 });
-applicationSchema.index({ artistId: 1, status: 1 });
+applicationSchema.index({ artistId: 1, status: 1, createdAt: -1, _id: -1 });
+applicationSchema.index({ artistId: 1, createdAt: -1, _id: -1 });
 export const ApplicationModel = models.Application ?? model("Application", applicationSchema, "applications");
+
+/** Applications sent by an artist on one IST day. Counted atomically to enforce the daily limit. */
+const applicationQuotaSchema = new Schema({
+  artistId: { type: objectId, ref: "ArtistProfile", required: true },
+  day: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+  count: { type: Number, required: true, min: 0, default: 0, validate: Number.isInteger },
+}, timestamped);
+applicationQuotaSchema.index({ artistId: 1, day: 1 }, { unique: true });
+applicationQuotaSchema.index({ createdAt: 1 }, { expireAfterSeconds: 3 * 24 * 60 * 60 });
+export const ApplicationQuotaModel = models.ApplicationQuota ?? model("ApplicationQuota", applicationQuotaSchema, "applicationQuotas");
 
 const inquirySchema = new Schema({
   artistId: { type: objectId, ref: "ArtistProfile", required: true },
   clientId: { type: objectId, ref: "User", required: true },
   serviceId: { type: objectId, ref: "Service", default: undefined },
-  eventDate: { type: Date, required: true },
+  eventTitle: { type: String, required: true, trim: true, maxlength: 120 },
+  eventType: { type: String, required: true, trim: true, maxlength: 80 },
+  eventDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/, validate: isDateOnly },
+  eventTime: { type: String, default: "", match: /^(?:|(?:[01]\d|2[0-3]):[0-5]\d)$/ },
   city: { type: String, required: true, maxlength: 80 },
+  venue: { type: String, default: "", maxlength: 160 },
+  duration: { type: String, default: "", maxlength: 80 },
+  requirements: { type: String, default: "", maxlength: 1_000 },
   budgetPaise: { ...agreedPaiseField, required: false, default: undefined },
   message: { type: String, required: true, maxlength: 2_000 },
-  status: { type: String, required: true, maxlength: 40 },
+  status: { type: String, enum: ["open", "declined", "expired", "offer_sent"], default: "open", required: true },
+  expiresAt: { type: Date, required: true },
+  firstRespondedAt: { type: Date, default: null },
+  declineReason: {
+    type: String,
+    enum: ["date_unavailable", "outside_service_area", "budget_mismatch", "not_a_fit", "other", null],
+    default: null,
+  },
 }, timestamped);
-inquirySchema.index({ artistId: 1, clientId: 1, createdAt: -1 });
+inquirySchema.index(
+  { artistId: 1, clientId: 1 },
+  { unique: true, partialFilterExpression: { status: "open" } },
+);
+inquirySchema.index({ artistId: 1, status: 1, expiresAt: 1, createdAt: -1 });
+inquirySchema.index({ clientId: 1, createdAt: -1 });
+inquirySchema.index({ status: 1, expiresAt: 1 });
 export const InquiryModel = models.Inquiry ?? model("Inquiry", inquirySchema, "inquiries");
+
+const inquiryQuotaSchema = new Schema({
+  clientId: { type: objectId, ref: "User", required: true },
+  day: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+  count: { type: Number, required: true, min: 0, default: 0, validate: Number.isInteger },
+}, timestamped);
+inquiryQuotaSchema.index({ clientId: 1, day: 1 }, { unique: true });
+inquiryQuotaSchema.index({ createdAt: 1 }, { expireAfterSeconds: 3 * 24 * 60 * 60 });
+export const InquiryQuotaModel = models.InquiryQuota ?? model("InquiryQuota", inquiryQuotaSchema, "inquiryQuotas");
 
 const conversationContextSchema = new Schema({
   type: { type: String, enum: ["gig", "inquiry", "booking"], required: true },
@@ -254,13 +334,23 @@ const conversationSchema = new Schema({
   lastMessageAt: { type: Date, default: null },
   lastMessagePreview: { type: String, default: "", maxlength: 240 },
   unread: { type: Map, of: { type: Number, min: 0, validate: Number.isInteger }, default: () => new Map() },
+  contactsUnlocked: { type: Boolean, default: false },
+  blockedBy: { type: [{ type: objectId, ref: "User" }], default: [] },
+  sendCooldowns: {
+    type: [{
+      userId: { type: objectId, ref: "User", required: true },
+      until: { type: Date, required: true },
+    }],
+    default: [],
+  },
 }, timestamped);
 conversationSchema.pre("validate", function setParticipantsKey() {
   if (this.participants?.length === 2) {
     this.participantsKey = this.participants.map((participant) => participant.toString()).sort().join(":");
   }
 });
-conversationSchema.index({ participantsKey: 1 }, { unique: true });
+// One conversation per pair and subject, so each booking has its own thread and offers.
+conversationSchema.index({ participantsKey: 1, "context.refId": 1 }, { unique: true });
 conversationSchema.index({ participants: 1, lastMessageAt: -1 });
 export const ConversationModel = models.Conversation ?? model("Conversation", conversationSchema, "conversations");
 
@@ -272,7 +362,14 @@ const messageAttachmentSchema = new Schema({
 
 const messageSchema = new Schema({
   conversationId: { type: objectId, ref: "Conversation", required: true },
-  senderId: { type: objectId, ref: "User", required: true },
+  senderId: {
+    type: objectId,
+    ref: "User",
+    required: function requiresSender(this: { system?: boolean }) { return !this.system; },
+    default: null,
+  },
+  kind: { type: String, enum: ["user", "system"], default: "user", required: true },
+  system: { type: Boolean, default: false },
   body: { type: String, required: true, maxlength: 2_000 },
   flags: {
     type: new Schema({
@@ -284,34 +381,60 @@ const messageSchema = new Schema({
   attachments: { type: [messageAttachmentSchema], default: [] },
 }, timestamped);
 messageSchema.index({ conversationId: 1, createdAt: 1 });
+messageSchema.index({ conversationId: 1, _id: 1 });
+messageSchema.index({ senderId: 1, "flags.masked": 1, createdAt: -1 });
 export const MessageModel = models.Message ?? model("Message", messageSchema, "messages");
 
 const messageOriginalSchema = new Schema({
   messageId: { type: objectId, ref: "Message", required: true },
-  body: { type: String, required: true, maxlength: 2_000 },
+  body: { type: String, required: true, maxlength: 2_000, select: false },
+  expiresAt: { type: Date, required: true, default: () => new Date(Date.now() + 90 * 24 * 60 * 60 * 1000) },
 }, timestamped);
 messageOriginalSchema.index({ messageId: 1 }, { unique: true });
+messageOriginalSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 export const MessageOriginalModel = models.MessageOriginal ?? model("MessageOriginal", messageOriginalSchema, "messageOriginals");
+
+const chatAbuseQueueSchema = new Schema({
+  conversationId: { type: objectId, ref: "Conversation", required: true },
+  userId: { type: objectId, ref: "User", required: true },
+  strikeCount: { type: Number, required: true, min: 1, validate: Number.isInteger },
+  cooldownUntil: { type: Date, required: true },
+  status: { type: String, enum: ["open", "reviewed"], default: "open", required: true },
+}, timestamped);
+chatAbuseQueueSchema.index({ status: 1, createdAt: 1 });
+chatAbuseQueueSchema.index({ conversationId: 1, userId: 1, createdAt: -1 });
+export const ChatAbuseQueueModel = models.ChatAbuseQueue ?? model("ChatAbuseQueue", chatAbuseQueueSchema, "chatAbuseQueue");
 
 const offerSchema = new Schema({
   bookingId: { type: objectId, ref: "Booking", required: true },
+  bookingVersion: { type: Number, required: true, min: 1, default: 1, validate: Number.isInteger },
   version: { type: Number, required: true, min: 1, validate: Number.isInteger },
   fromRole: { type: String, enum: ["artist", "client"], required: true },
   amountPaise: agreedPaiseField,
   message: { type: String, default: "", maxlength: 2_000 },
-  status: { type: String, enum: ["pending", "accepted", "declined", "superseded", "expired"], default: "pending" },
+  status: { type: String, enum: ["pending", "accepted", "declined", "superseded", "expired", "withdrawn"], default: "pending" },
   expiresAt: { type: Date, required: true },
 }, timestamped);
 offerSchema.index({ bookingId: 1, version: 1 }, { unique: true });
 offerSchema.index({ bookingId: 1 }, { unique: true, partialFilterExpression: { status: "pending" } });
+offerSchema.index({ status: 1, expiresAt: 1 });
 export const OfferModel = models.Offer ?? model("Offer", offerSchema, "offers");
 
 const feeSnapshotSchema = new Schema({
+  agreedPaise: { ...agreedPaiseField, required: false },
   clientFeePaise: derivedPaiseField,
   clientTotalPaise: derivedPaiseField,
   artistCommissionPaise: derivedPaiseField,
   artistPayoutPaise: derivedPaiseField,
   cultgigRevenuePaise: derivedPaiseField,
+}, noIdStrict);
+
+const bookingStatusChangeSchema = new Schema({
+  status: { type: String, required: true, maxlength: 40 },
+  actorId: { type: objectId, ref: "User", default: null },
+  actorRole: { type: String, enum: ["artist", "client", "system", "admin"], required: true },
+  note: { type: String, default: "", maxlength: 600 },
+  at: { type: Date, required: true },
 }, noIdStrict);
 
 const bookingSchema = new Schema({
@@ -322,21 +445,36 @@ const bookingSchema = new Schema({
   inquiryId: { type: objectId, ref: "Inquiry", default: undefined },
   serviceId: { type: objectId, ref: "Service", default: undefined },
   status: { type: String, enum: ["inquiry", "proposal_received", "negotiating", "offer_accepted", "awaiting_payment", "confirmed", "in_progress", "completion_pending", "completed", "cancelled", "disputed"], required: true },
-  eventDate: { type: Date, required: true },
+  eventDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/, validate: isDateOnly },
+  eventTime: { type: String, required: true, match: /^(?:[01]\d|2[0-3]):[0-5]\d$/ },
   eventStartsAt: { type: Date, required: true },
   city: { type: String, required: true, maxlength: 80 },
   agreedPaise: agreedPaiseField,
   feeSnapshot: { type: feeSnapshotSchema, required: true },
   awaitingPaymentUntil: { type: Date, default: null },
   completionDueAt: { type: Date, default: null },
+  completedAt: { type: Date, default: null },
+  /** Set once the payout hold has passed, so the release job never picks the booking up again. */
+  payoutReleasableAt: { type: Date, default: null },
+  statusHistory: { type: [bookingStatusChangeSchema], default: [] },
   cancelledBy: { type: String, enum: ["artist", "client", "system"], default: null },
   cancelReason: { type: String, default: "", maxlength: 600 },
   paymentStatus: { type: String, enum: ["provider_unavailable", "not_collected_demo", "pending", "paid", "failed", "refund_pending", "refunded"], default: "provider_unavailable" },
   version: { type: Number, min: 1, default: 1, validate: Number.isInteger },
 }, timestamped);
+bookingSchema.pre("validate", function deriveEventStartFromIST() {
+  if (this.eventDate && this.eventTime) {
+    this.eventStartsAt = istDateTimeToDate(this.eventDate, this.eventTime);
+  }
+});
 bookingSchema.index({ clientId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ artistId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ gigId: 1 });
+bookingSchema.index({ applicationId: 1 });
+bookingSchema.index({ status: 1, awaitingPaymentUntil: 1 });
+bookingSchema.index({ status: 1, eventStartsAt: 1 });
+bookingSchema.index({ status: 1, completionDueAt: 1 });
+bookingSchema.index({ status: 1, paymentStatus: 1, payoutReleasableAt: 1, completedAt: 1 });
 export const BookingModel = models.Booking ?? model("Booking", bookingSchema, "bookings");
 
 const paymentSchema = new Schema({
@@ -421,6 +559,16 @@ notificationSchema.index(
 notificationSchema.index({ createdAt: 1 }, { expireAfterSeconds: 180 * 24 * 60 * 60 });
 export const NotificationModel = models.Notification ?? model("Notification", notificationSchema, "notifications");
 
+const emailDeliverySchema = new Schema({
+  notificationId: { type: objectId, ref: "Notification", required: true },
+  status: { type: String, enum: ["pending", "sending", "sent", "skipped", "failed"], default: "pending" },
+  attempts: { type: Number, min: 0, max: 2, default: 0, validate: Number.isInteger },
+  lastError: { type: String, default: "", maxlength: 200 },
+}, timestamped);
+emailDeliverySchema.index({ notificationId: 1 }, { unique: true });
+emailDeliverySchema.index({ status: 1, createdAt: 1 });
+export const EmailDeliveryModel = models.EmailDelivery ?? model("EmailDelivery", emailDeliverySchema, "emailDeliveries");
+
 const reportSchema = new Schema({
   reporterId: { type: objectId, ref: "User", required: true },
   targetType: { type: String, required: true, maxlength: 60 },
@@ -431,6 +579,7 @@ const reportSchema = new Schema({
   resolvedBy: { type: objectId, ref: "User", default: null },
 }, timestamped);
 reportSchema.index({ status: 1, createdAt: -1 });
+reportSchema.index({ targetType: 1, targetId: 1, status: 1 });
 export const ReportModel = models.Report ?? model("Report", reportSchema, "reports");
 
 const mediaAssetSchema = new Schema({
@@ -483,6 +632,7 @@ export const EmailLogModel = models.EmailLog ?? model("EmailLog", emailLogSchema
 const jobLockSchema = new Schema({
   name: { type: String, required: true, trim: true, maxlength: 120 },
   lockedUntil: { type: Date, required: true },
+  owner: { type: String, default: "", maxlength: 64 },
 }, timestamped);
 jobLockSchema.index({ name: 1 }, { unique: true });
 jobLockSchema.index({ lockedUntil: 1 });

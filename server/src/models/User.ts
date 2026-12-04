@@ -9,6 +9,17 @@ const userSchema = new Schema(
     email: { type: String, required: true, trim: true, lowercase: true, maxlength: 320 },
     name: { type: String, required: true, trim: true, maxlength: 120 },
     avatarUrl: { type: String, default: "", maxlength: 2_048 },
+    city: { type: String, default: "", trim: true, maxlength: 80 },
+    contactPhone: {
+      type: String,
+      default: "",
+      trim: true,
+      maxlength: 32,
+      validate: {
+        validator: (value: string) => !value || /^\+?[0-9][0-9 ()-]{6,24}$/.test(value),
+        message: "Enter a valid contact phone number.",
+      },
+    },
     roles: { type: [{ type: String, enum: ["artist", "client"] }], default: [] },
     activeRole: { type: String, enum: ["artist", "client"], default: null },
     onboarding: {
@@ -45,6 +56,7 @@ const userSchema = new Schema(
       type: new Schema({
         emailCritical: { type: Boolean, default: true },
         inApp: { type: Boolean, default: true },
+        eventReminderEmail: { type: Boolean, default: true },
       }, { _id: false, strict: true }),
       default: () => ({}),
     },

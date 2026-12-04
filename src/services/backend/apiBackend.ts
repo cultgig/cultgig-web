@@ -10,21 +10,35 @@ import {
 import { getClerkSessionToken, clerkSignOut } from "../../features/auth/sessionToken";
 import { compressImage, readMediaDuration, validateDuration, validateMediaFile } from "../media";
 import type {
+  ApplicationPage,
   ArtistOnboardingInput,
+  ArtistAvailability,
+  ArtistAvailabilityRules,
+  ArtistGig,
+  ArtistInquiry,
   ArtistProfilePatch,
   AuthApi,
   Backend,
+  BookingDetails,
+  BookingPage,
+  ChatConversationListItem,
+  ChatMessagePage,
   ClientOnboardingInput,
   MarketplaceApi,
   MarketplaceSnapshot,
   OnboardingCompletion,
   OnboardingProgress,
+  OpenGigFilters,
+  OpenGigPage,
+  InquiryResponseInput,
+  InquiryResponseResult,
   PublicArtistResult,
+  PublicAvailability,
   SessionProfile,
   SlugAvailability,
   UploadedMedia,
 } from "./types";
-import type { MarketplaceRole, OnboardingState } from "../../types/marketplace";
+import type { ChatMessage, MarketplaceRole, OnboardingState } from "../../types/marketplace";
 import { createRpcClient } from "./serverClient";
 
 export interface ApiBackendOptions {
@@ -234,6 +248,9 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     updateSettings: async (patch) => {
       await rpc("updateSettings", { patch });
     },
+    updateNotificationPrefs: async (patch) => {
+      await rpc("updateNotificationPrefs", { patch });
+    },
     requestDeactivation: async () => {
       await rpc("requestDeactivation", {});
     },
@@ -287,6 +304,19 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     setUnavailableDates: async (dates) => {
       await rpc("setUnavailableDates", { dates });
     },
+    getMyAvailability: async (from, to) => rpc<ArtistAvailability>("getMyAvailability", { from, to }),
+    saveAvailabilityRules: async (rules: ArtistAvailabilityRules) => {
+      await rpc("saveAvailabilityRules", rules);
+    },
+    blockDates: async (dates, reason) => {
+      await rpc("blockDates", { dates, ...(reason ? { reason } : {}) });
+    },
+    unblockDates: async (dates) => {
+      await rpc("unblockDates", { dates });
+    },
+    getPublicAvailability: async (slug, from, to) => (
+      rpc<PublicAvailability>("getPublicAvailability", { slug, from, to })
+    ),
     toggleSavedArtist: async (artistProfileId) => rpc("toggleSavedArtist", { artistProfileId }),
     saveGig: async (input, options) => rpc("saveGig", {
       input: toServerGigInput(input),
@@ -295,7 +325,13 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     setGigStatus: async (gigId, status) => {
       await rpc("setGigStatus", { gigId, status });
     },
+    listOpenGigs: async (filters: OpenGigFilters = {}) => rpc<OpenGigPage>("listOpenGigs", filters),
+    getGig: async (gigId) => rpc<ArtistGig>("getGig", { gigId }),
+    saveOpenGig: async (gigId) => rpc("saveOpenGig", { gigId }),
+    unsaveGig: async (gigId) => rpc("unsaveGig", { gigId }),
+    listSavedGigs: async () => rpc<ArtistGig[]>("listSavedGigs", {}),
     applyToGig: async (input) => rpc("applyToGig", input),
+    listMyApplications: async (filters = {}) => rpc<ApplicationPage>("listMyApplications", filters),
     withdrawApplication: async (applicationId) => {
       await rpc("withdrawApplication", { applicationId });
     },
@@ -303,34 +339,69 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc("setApplicationStatus", { applicationId, status });
     },
     openApplicationConversation: async (applicationId) => rpc("openApplicationConversation", { applicationId }),
-    startInquiry: async (params) => rpc("startInquiry", params),
-    sendMessage: async (conversationId, body, attachments = []) => {
-      await rpc("sendMessage", { conversationId, body, attachments });
-    },
+    listConversations: async () => rpc<ChatConversationListItem[]>("listConversations", {}),
+    getMessages: async (conversationId, afterCursor, limit) => rpc<ChatMessagePage>("getMessages", {
+      conversationId,
+      ...(afterCursor ? { afterCursor } : {}),
+      ...(limit ? { limit } : {}),
+    }),
+    listMyInquiries: async () => rpc<ArtistInquiry[]>("listMyInquiries", {}),
+    respondToInquiry: async (input: InquiryResponseInput) => rpc<InquiryResponseResult>("respondToInquiry", input),
+    createInquiry: async (params) => rpc("createInquiry", params),
+    sendMessage: async (conversationId, body, attachments = []) => rpc<ChatMessage>("sendMessage", {
+      conversationId,
+      body,
+      attachmentIds: attachments.map((attachment) => attachment.publicId),
+    }),
     markConversationRead: async (conversationId) => {
       await rpc("markConversationRead", { conversationId });
     },
+    blockConversation: async (conversationId) => {
+      await rpc("blockConversation", { conversationId });
+    },
     sendProposal: async (conversationId, draft) => {
-      await rpc("sendProposal", { conversationId, draft });
+      await rpc("sendOffer", {
+        conversationId,
+        amountPaise: draft.amountPaise,
+        message: draft.message ?? draft.deliverables,
+        validityHours: draft.validityHours ?? 72,
+      });
     },
-    respondToProposal: async (conversationId, proposalId, expectedVersion, response) => rpc(
-      "respondToProposal",
-      { conversationId, proposalId, expectedVersion, response },
-    ),
-    withdrawProposal: async (conversationId, proposalId) => {
-      await rpc("withdrawProposal", { conversationId, proposalId });
+    respondToProposal: async (_conversationId, proposalId, expectedVersion, response) => {
+      if (response === "accept") {
+        return rpc<string>("acceptOffer", { offerId: proposalId, version: expectedVersion });
+      }
+      await rpc("declineOffer", { offerId: proposalId, version: expectedVersion });
+      return null;
     },
+    withdrawProposal: async (_conversationId, proposalId) => {
+      await rpc("withdrawOffer", { offerId: proposalId });
+    },
+    listMyBookings: async (filters = {}) => rpc<BookingPage>("listMyBookings", filters),
+    getBooking: async (id) => rpc<BookingDetails>("getBooking", { id }),
+    markEventStarted: async (id) => {
+      await rpc("markEventStarted", { id });
+    },
+    markEventCompleted: async (id) => {
+      await rpc("markEventCompleted", { id });
+    },
+    reportProblem: async (id, reason) => rpc<{ disputed: boolean }>("reportProblem", { id, reason }),
     transitionBooking: async (bookingId, to, reason) => {
       await rpc("transitionBooking", { bookingId, to, reason });
     },
     confirmBookingWithoutPayment: notConfigured("Demo-only booking confirmation"),
     createPaymentOrder: async (bookingId) => rpc("createPaymentOrder", { bookingId }),
+    listNotifications: async () => rpc("listNotifications", {}),
     markNotificationRead: async (notificationId) => {
       await rpc("markNotificationRead", { notificationId });
     },
-    markAllNotificationsRead: async () => {
-      await rpc("markAllNotificationsRead", {});
+    markAllRead: async () => {
+      await rpc("markAllRead", {});
     },
+    markAllNotificationsRead: async () => {
+      await rpc("markAllRead", {});
+    },
+    getEmailQuota: async () => rpc("getEmailQuota", {}),
     submitReview: async (bookingId, ratings, text) => {
       await rpc("submitReview", { bookingId, ratings, text });
     },

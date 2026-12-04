@@ -123,7 +123,7 @@ describe("RPC ownership and public projections", () => {
       description: "A private event request",
       city: "Mumbai",
       venueType: "indoor",
-      eventDate: new Date("2027-01-01T00:00:00.000Z"),
+      eventDate: "2027-01-01",
       startTime: "09:00",
       durationHours: 2,
       budgetMinPaise: 20_000,
@@ -140,7 +140,8 @@ describe("RPC ownership and public projections", () => {
     const booking = await BookingModel.create({
       artistId: artistB._id,
       clientId: client._id,
-      eventDate: new Date("2027-01-01T00:00:00.000Z"),
+      eventDate: "2027-01-01",
+      eventTime: "14:30",
       eventStartsAt: new Date("2027-01-01T09:00:00.000Z"),
       city: "Mumbai",
       agreedPaise: 25_000,
@@ -177,7 +178,7 @@ describe("RPC ownership and public projections", () => {
       ["getApplication", { applicationId: String(application._id) }],
       ["withdrawApplication", { applicationId: String(application._id) }],
       ["deleteService", { serviceId: String(service._id) }],
-      ["getBooking", { bookingId: String(booking._id) }],
+      ["getBooking", { id: String(booking._id) }],
       ["transitionBooking", { bookingId: String(booking._id), to: "cancelled" }],
       ["getPayout", { payoutId: String(payout._id) }],
       ["getConversationMessages", { conversationId: String(conversation._id) }],
@@ -186,8 +187,9 @@ describe("RPC ownership and public projections", () => {
 
     for (const [action, input] of calls) {
       const response = await request(app).post("/api/rpc").set(headers).send({ action, input });
-      expect(response.status, action).toBe(403);
-      expect(response.body.error.code, action).toBe("forbidden");
+      const concealedResource = action === "getConversationMessages" || action === "sendMessage";
+      expect(response.status, action).toBe(concealedResource ? 404 : 403);
+      expect(response.body.error.code, action).toBe(concealedResource ? "not_found" : "forbidden");
     }
 
     const attemptedEdit = await request(app).post("/api/rpc").set(headers).send({
@@ -230,7 +232,7 @@ describe("RPC ownership and public projections", () => {
       description: "A public gig without contact details",
       city: "Mumbai",
       venueType: "indoor",
-      eventDate: new Date("2027-01-01T00:00:00.000Z"),
+      eventDate: "2027-01-01",
       startTime: "09:00",
       durationHours: 2,
       budgetMinPaise: 10_000,
@@ -260,13 +262,15 @@ describe("RPC ownership and public projections", () => {
     expect(serialized).not.toContain("payout");
     expect(response.body.data.phone).toBeUndefined();
 
-    const gigsResponse = await request(app).post("/api/rpc").send({
+    const gigsResponse = await request(app).post("/api/rpc")
+      .set(fakeAuth.authenticate("rpc-public-artist"))
+      .send({
       action: "listOpenGigs",
       input: {},
     });
     expect(gigsResponse.status).toBe(200);
-    expect(gigsResponse.body.data).toHaveLength(1);
-    expect(JSON.stringify(gigsResponse.body.data)).not.toContain("private-client@example.test");
+    expect(gigsResponse.body.data.items).toHaveLength(1);
+    expect(JSON.stringify(gigsResponse.body.data.items)).not.toContain("private-client@example.test");
   });
 
   it("limits writes to 20 requests per user per minute", async () => {
@@ -281,7 +285,7 @@ describe("RPC ownership and public projections", () => {
       }));
     }
 
-    expect(responses.slice(0, 20).every((response) => response.status === 503)).toBe(true);
+    expect(responses.slice(0, 20).every((response) => response.status === 200)).toBe(true);
     expect(responses[20]?.status).toBe(429);
     expect(responses[20]?.body.error.code).toBe("rate_limited");
   });

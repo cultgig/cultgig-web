@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import { Bell, CalendarCheck, ChatCircleText, Checks, CurrencyInr, FileText, HandCoins, Star, UserCheck, type Icon } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shared/primitives";
@@ -28,13 +28,15 @@ const kindIcon: Record<NotificationKind, Icon> = {
 
 export default function NotificationsPage() {
   usePageMeta("Notifications");
-  const { notifications, run, refresh, viewer } = useMarketplace();
+  const { notifications, run, refresh, viewer, unreadNotificationCount } = useMarketplace();
   const { navigate } = useRouter();
+  const [filter, setFilter] = useState<"all" | "unread">("all");
   const poll = useCallback(async () => {
     if (!await refresh()) throw new Error("The notification refresh failed.");
   }, [refresh]);
   usePolling(poll, 30_000, { enabled: Boolean(viewer) });
-  const unread = notifications.filter((n) => !n.read).length;
+  const unread = unreadNotificationCount;
+  const visibleNotifications = filter === "unread" ? notifications.filter((notification) => !notification.read) : notifications;
 
   return (
     <div className="space-y-6">
@@ -43,15 +45,27 @@ export default function NotificationsPage() {
         description={unread ? `${unread} unread` : "You're all caught up."}
         actions={
           unread > 0 && (
-            <Button variant="outline" onClick={() => void run((b) => b.market.markAllNotificationsRead(), { success: "All notifications marked as read" })}>
+            <Button variant="outline" onClick={() => void run((b) => b.market.markAllRead(), { success: "All notifications marked as read" })}>
               <Checks aria-hidden /> Mark all read
             </Button>
           )
         }
       />
-      {notifications.length ? (
+      <div className="flex gap-2" role="group" aria-label="Filter notifications">
+        {(["all", "unread"] as const).map((value) => (
+          <Button
+            key={value}
+            variant={filter === value ? "default" : "outline"}
+            aria-pressed={filter === value}
+            onClick={() => setFilter(value)}
+          >
+            {value === "all" ? "All" : `Unread${unread ? ` (${unread})` : ""}`}
+          </Button>
+        ))}
+      </div>
+      {visibleNotifications.length ? (
         <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
-          {notifications.map((n) => {
+          {visibleNotifications.map((n) => {
             const IconCmp = kindIcon[n.kind] ?? Bell;
             return (
               <li key={n.id}>
@@ -81,7 +95,11 @@ export default function NotificationsPage() {
           })}
         </ul>
       ) : (
-        <EmptyState icon={Bell} title="No notifications yet" description="You'll see new messages, applications, offers and booking updates here." />
+        <EmptyState
+          icon={Bell}
+          title={filter === "unread" ? "No unread notifications" : "No notifications yet"}
+          description={filter === "unread" ? "You're all caught up." : "You'll see new messages, applications, offers and booking updates here."}
+        />
       )}
     </div>
   );

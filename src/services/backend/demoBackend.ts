@@ -9,12 +9,27 @@
  * What it never does: send email, collect or simulate a successful payment, or claim to be secure.
  */
 import { DEMO_DATA_VERSION, createDemoSeed, defaultSettings, type DemoDatabase } from "../../data/demoSeed";
-import { assertTransition, BOOKING_STATUS_LABELS, bookingRoleFor, type BookingActor } from "../../domain/bookings";
+import { assertApplicationDraft, COVER_NOTE_MAX, DAILY_APPLICATION_LIMIT } from "../../domain/applications";
+import { OFFER_EXPIRY_HOURS } from "../../domain/timers";
+import {
+  assertTransition,
+  BOOKING_STATUS_LABELS,
+  bookingActions,
+  bookingRoleFor,
+  canRevealContacts,
+  canTransition,
+  isOfferStage,
+  type BookingActor,
+} from "../../domain/bookings";
+import { scoreGigMatch } from "../../domain/gigs";
 import { canPublish } from "../../domain/canPublish";
+import { addCalendarDays, calendarDayDistance, isDateBookable, istDateOnly } from "../../domain/availability";
 import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
 import { DomainError } from "../../domain/errors";
 import { assertApplicationTransition, assertCanApply, assertGigTransition, validateGigForPublish } from "../../domain/gigs";
-import { formatPaise, isValidPaise } from "../../domain/money";
+import { INQUIRY_DECLINE_REASONS, INQUIRY_EXPIRY_DAYS, DAILY_INQUIRY_LIMIT, recordReplySample } from "../../domain/inquiries";
+import { maskMessage, maskPreBookingMessage } from "../../domain/masking";
+import { formatPaise } from "../../domain/money";
 import { MEDIA_LIMITS } from "../../domain/mediaLimits";
 import { parsePortfolioLink } from "../../domain/portfolioLinks";
 import {
@@ -26,8 +41,10 @@ import {
 } from "../../domain/proposals";
 import type {
   ArtistProfile,
+  BookingLifecycleStatus,
   BookingRecord,
   EventGig,
+  GigApplication,
   ChatMessage,
   ConversationThread,
   MarketplaceNotification,
@@ -41,17 +58,29 @@ import { compressImage, readMediaDuration, validateDuration, validateMediaFile }
 import type {
   AuthApi,
   Backend,
+  BookingListItem,
   MarketplaceApi,
   MarketplaceSnapshot,
   OnboardingProgress,
+  OpenGigFilters,
+  OpenGigPage,
   OnboardingService,
   ArtistProfilePatch,
+  ArtistAvailability,
+  ArtistAvailabilityRules,
+  ArtistGig,
+  ArtistInquiry,
+  ChatConversationListItem,
+  ChatMessagePage,
   ManagedService,
   PublicArtistResult,
+  PublicAvailability,
   SlugAvailability,
   ServiceInput,
   ServiceUnit,
   UploadedMedia,
+  InquiryResponseInput,
+  InquiryResponseResult,
 } from "./types";
 
 export const DEMO_DB_KEY = "cultgig.demo.db";
@@ -296,13 +325,105 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     if (!viewer.roles.includes(role)) viewer.roles = [...viewer.roles, role];
   }
 
+  /** The thread for an application: the cover note opens it and the quote is Proposal v1. */
+  function openApplicationThread(db: DemoDatabase, gig: EventGig, app: GigApplication, note: string): ConversationThread {
+    const profile = db.artistProfiles.find((p) => p.id === app.artistProfileId);
+    const artistUser = db.users.find((u) => u.id === app.artistUserId);
+    const client = db.users.find((u) => u.id === gig.clientId);
+    if (!profile || !artistUser) throw new DomainError("not_found", "Artist not found.");
+    const ts = now();
+    const thread: ConversationThread = {
+      id: id("conv"),
+      isSample: false,
+      subject: gig.title,
+      clientUserId: gig.clientId,
+      clientName: client?.displayName ?? gig.clientDisplayName,
+      artistUserId: artistUser.id,
+      artistProfileId: profile.id,
+      artistName: profile.displayName,
+      artistSlug: profile.slug,
+      category: gig.category,
+      city: gig.city,
+      gigId: gig.id,
+      applicationId: app.id,
+      inquiry: null,
+      bookingId: null,
+      messages: [],
+      proposals: [],
+      lastReadAt: {},
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    thread.messages.push({ id: id("msg"), conversationId: thread.id, senderUserId: artistUser.id, senderRole: "artist", senderName: profile.displayName, body: app.message, proposalId: null, createdAt: app.createdAt });
+    const { created, proposals } = createProposal({
+      thread,
+      actor: { userId: artistUser.id, role: "artist", name: profile.displayName },
+      draft: {
+        amountPaise: app.quotedAmountPaise + app.travelCostPaise,
+        eventDate: gig.eventDate,
+        duration: gig.durationSummary || "As per gig brief",
+        deliverables: app.scopeSummary || gig.deliverables,
+        inclusions: app.scopeSummary ? [app.scopeSummary] : [],
+        exclusions: [],
+        travelNotes: app.travelCostPaise ? `Includes travel ${formatPaise(app.travelCostPaise)}. ${app.equipmentNotes}` : app.equipmentNotes,
+        cancellationTerms: "To be agreed in this conversation.",
+        validUntil: app.validUntil >= today() ? app.validUntil : today(),
+      },
+      id: id("prop"),
+      now: ts,
+      today: today(),
+    });
+    thread.proposals = proposals;
+    systemMessage(thread, note, created.id);
+    db.conversations.unshift(thread);
+    app.conversationId = thread.id;
+    return thread;
+  }
+
   function ownArtistProfile(db: DemoDatabase, viewer: UserAccount): ArtistProfile {
     const profile = db.artistProfiles.find((p) => p.ownerUserId === viewer.id);
     if (!profile) throw new DomainError("not_found", "Create your artist profile first.");
     return profile;
   }
 
+  function toArtistGig(db: DemoDatabase, gig: EventGig, artist: ArtistProfile): ArtistGig {
+    const client = db.users.find((user) => user.id === gig.clientId);
+    const applications = db.applications.filter((application) => application.gigId === gig.id && application.artistProfileId === artist.id);
+    const dateBookable = !artist.unavailableDates.includes(gig.eventDate);
+    const match = scoreGigMatch({
+      category: gig.category,
+      city: gig.city,
+      eventType: gig.eventType,
+      budgetMinPaise: gig.budgetMinInr === null ? null : Math.round(gig.budgetMinInr * 100),
+      budgetMaxPaise: gig.budgetMaxInr === null ? null : Math.round(gig.budgetMaxInr * 100),
+    }, {
+      primaryCategory: artist.primaryCategory,
+      secondaryCategories: artist.secondaryCategories,
+      city: artist.city,
+      serviceCities: artist.travelCities,
+      eventSpecialtyChips: artist.eventSpecialtyChips,
+      typicalPriceBand: artist.typicalPriceBand,
+    }, dateBookable);
+    const { clientId: _clientId, clientType: _clientType, ...publicGig } = gig;
+    return {
+      ...publicGig,
+      clientDisplayName: client?.displayName.split(/\s+/)[0] ?? "Client",
+      clientGigCount: db.gigs.filter((item) => item.clientId === gig.clientId).length,
+      matchScore: match.score,
+      matchReasons: match.reasons,
+      saved: db.savedGigs.some((saved) => saved.artistUserId === artist.ownerUserId && saved.gigId === gig.id),
+      applied: applications.length > 0,
+      dateBookable,
+      ...(!dateBookable ? { dateConflictReason: "Date conflicts with your calendar" } : {}),
+    };
+  }
+
   let demoOnboarding: OnboardingProgress | null = null;
+  let demoAvailabilityRules: ArtistAvailabilityRules = {
+    weekly: Array.from({ length: 7 }, (_, day) => ({ day, available: day >= 1 && day <= 5 })),
+    leadTimeDays: 0,
+    maxBookingsPerDay: 1,
+  };
 
   function artistPublishGate(profile: ArtistProfile, viewer: UserAccount) {
     const accepted = demoOnboarding?.consents.termsAccepted
@@ -342,6 +463,56 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     const booking = db.bookings.find((b) => b.id === bookingId);
     if (!booking || !bookingRoleFor(booking, viewer.id)) throw new DomainError("not_found", "Booking not found.");
     return booking;
+  }
+
+  function moveBooking(db: DemoDatabase, booking: BookingRecord, viewer: UserAccount, to: BookingLifecycleStatus, reason?: string) {
+    const role = bookingRoleFor(booking, viewer.id)!;
+    assertTransition(booking, to, role, reason);
+    const ts = now();
+    booking.status = to;
+    booking.updatedAt = ts;
+    if (to === "cancelled") booking.cancellationReason = clean(reason ?? "", 600);
+    booking.timeline.push({ id: id("tl"), status: to, actorUserId: viewer.id, actorName: viewer.displayName, note: clean(reason ?? "", 600), createdAt: ts });
+    const thread = db.conversations.find((c) => c.id === booking.conversationId);
+    if (thread) systemMessage(thread, `${viewer.displayName} moved the booking to "${BOOKING_STATUS_LABELS[to]}".${reason ? ` Reason: ${clean(reason, 300)}` : ""}`);
+    const other = role === "client" ? booking.artistUserId : booking.clientUserId;
+    notify(db, other, "booking", `Booking ${BOOKING_STATUS_LABELS[to].toLowerCase()}`, booking.title, `/bookings/${booking.id}`);
+    if (to === "completed") notify(db, booking.clientUserId, "review", "How did it go?", `Leave a review for ${booking.artistName}`, `/bookings/${booking.id}`);
+    audit(db, viewer.id, `booking.${to}`, "booking", booking.id, reason ?? "");
+  }
+
+  function fileProblem(db: DemoDatabase, booking: BookingRecord, viewer: UserAccount, reason: string): { disputed: boolean } {
+    const details = clean(reason, 500);
+    if (details.length < 5) throw new DomainError("invalid_input", "Describe the problem in 5 to 500 characters.");
+    if (isOfferStage(booking.status)) throw new DomainError("invalid_transition", "Nothing is booked yet. Use the report option in your conversation.");
+    const open = db.reports.some((r) => r.reporterUserId === viewer.id && r.targetType === "booking" && r.targetId === booking.id && r.status === "open");
+    if (!open) {
+      db.reports.unshift({ id: id("report"), reporterUserId: viewer.id, targetType: "booking", targetId: booking.id, reason: "booking_problem", details, status: "open", createdAt: now() });
+      db.supportTickets.unshift({ id: id("ticket"), userId: viewer.id, issueType: "dispute", bookingReference: booking.id, name: viewer.displayName, email: viewer.email, message: details, status: "recorded_demo", createdAt: now() });
+    }
+    if (!canTransition(booking, "disputed", bookingRoleFor(booking, viewer.id)!)) return { disputed: booking.status === "disputed" };
+    moveBooking(db, booking, viewer, "disputed", details);
+    return { disputed: true };
+  }
+
+  function bookingItem(booking: BookingRecord, viewer: UserAccount): BookingListItem {
+    const viewerRole = bookingRoleFor(booking, viewer.id)!;
+    return {
+      id: booking.id,
+      isSample: booking.isSample,
+      title: booking.title,
+      status: booking.status,
+      paymentStatus: booking.paymentStatus,
+      viewerRole,
+      otherPartyName: viewerRole === "artist" ? booking.clientName : booking.artistName,
+      eventDate: booking.eventDate,
+      eventTime: "",
+      city: booking.city,
+      amountPaise: viewerRole === "client" ? booking.grossAmountPaise : booking.artistSharePaise,
+      // Demo mode runs no timers, so it promises no deadlines.
+      paymentDueAt: null,
+      completionDueAt: null,
+    };
   }
 
   function actorFor(thread: ConversationThread, viewer: UserAccount): ProposalActor {
@@ -402,6 +573,8 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       return {
         viewer: null,
         settings: null,
+        notificationPrefs: null,
+        unreadNotificationCount: 0,
         artists,
         myArtistProfile: null,
         myClientProfile: null,
@@ -418,9 +591,14 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
 
     const myGigIds = new Set(db.gigs.filter((g) => g.clientId === viewer.id).map((g) => g.id));
     const appliedGigIds = new Set(db.applications.filter((a) => a.artistUserId === viewer.id).map((a) => a.gigId));
+    const viewerSettings = db.settings.find((s) => s.userId === viewer.id) ?? defaultSettings(viewer.id);
     return {
       viewer,
-      settings: db.settings.find((s) => s.userId === viewer.id) ?? defaultSettings(viewer.id),
+      settings: {
+        ...viewerSettings,
+        notifications: { ...viewerSettings.notifications, eventReminders: viewerSettings.notifications.eventReminders ?? true },
+      },
+      notificationPrefs: { eventReminderEmail: viewerSettings.notifications.eventReminders ?? true },
       artists,
       myArtistProfile: ownedArtistView,
       myClientProfile: db.clientProfiles.find((c) => c.userId === viewer.id) ?? null,
@@ -433,6 +611,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         .filter((b) => b.clientUserId === viewer.id || b.artistUserId === viewer.id)
         .sort((a, b) => a.eventDate.localeCompare(b.eventDate)),
       notifications: db.notifications.filter((n) => n.userId === viewer.id).slice(0, 100),
+      unreadNotificationCount: db.notifications.filter((n) => n.userId === viewer.id && !n.read).length,
       savedArtistIds: db.savedArtists.filter((s) => s.userId === viewer.id).map((s) => s.artistProfileId),
       reviews: publishedReviews,
       supportTickets: db.supportTickets.filter((t) => t.userId === viewer.id),
@@ -604,7 +783,12 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           if (!patch.displayName.trim()) throw new DomainError("invalid_input", "Your name can't be empty.");
           viewer.displayName = clean(patch.displayName, 80);
         }
-        if (patch.phone !== undefined) viewer.phone = clean(patch.phone, 20);
+        if (patch.contactPhone !== undefined) {
+          if (patch.contactPhone && !/^\+?[0-9][0-9 ()-]{6,24}$/.test(patch.contactPhone)) {
+            throw new DomainError("invalid_input", "Enter a valid contact phone number.");
+          }
+          viewer.contactPhone = patch.contactPhone.trim();
+        }
         if (patch.city !== undefined) viewer.city = clean(patch.city, 60);
         if (patch.avatarUrl !== undefined) viewer.avatarUrl = patch.avatarUrl;
         audit(db, viewer.id, "account.updated", "user", viewer.id);
@@ -646,6 +830,19 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           if (typeof v === "boolean") notifications[key] = v;
         }
         const next = { ...current, ...safe, notifications, userId: viewer.id };
+        if (idx >= 0) db.settings[idx] = next;
+        else db.settings.push(next);
+      });
+    },
+
+    async updateNotificationPrefs(patch) {
+      mutate((db, viewer) => {
+        const idx = db.settings.findIndex((setting) => setting.userId === viewer.id);
+        const current = idx >= 0 ? db.settings[idx] : defaultSettings(viewer.id);
+        const next = {
+          ...current,
+          notifications: { ...current.notifications, eventReminders: patch.eventReminderEmail },
+        };
         if (idx >= 0) db.settings[idx] = next;
         else db.settings.push(next);
       });
@@ -1187,6 +1384,96 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
+    async getMyAvailability(from, to): Promise<ArtistAvailability> {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to manage availability.");
+      const profile = ownArtistProfile(db, viewer);
+      const span = calendarDayDistance(from, to);
+      if (span < 0 || span > 365) throw new DomainError("invalid_input", "Choose a date range of up to 366 days.");
+      const bookings = db.bookings.filter((booking) => (
+        booking.artistUserId === viewer.id
+        && booking.eventDate >= from
+        && booking.eventDate <= to
+        && ["awaiting_payment", "confirmed", "in_progress", "completion_pending"].includes(booking.status)
+      ));
+      const dates = Array.from({ length: span + 1 }, (_, index) => addCalendarDays(from, index)).map((date) => {
+        const result = isDateBookable({
+          date,
+          now: clock(),
+          rules: demoAvailabilityRules,
+          blockedDates: profile.unavailableDates.map((blockedDate) => ({ date: blockedDate, reason: "manual" as const })),
+          confirmedBookingsOnDate: bookings.filter((booking) => booking.eventDate === date).length,
+        });
+        return result.ok ? { date, available: true } : { date, available: false, reason: result.reason };
+      });
+      return {
+        rules: structuredClone(demoAvailabilityRules),
+        dates,
+        blockedDates: profile.unavailableDates.map((blockedDate) => ({ date: blockedDate, reason: "manual" as const })),
+        bookings: bookings.map((booking) => ({
+          id: booking.id,
+          date: booking.eventDate,
+          title: booking.title,
+          status: booking.status,
+        })),
+      };
+    },
+
+    async saveAvailabilityRules(rules) {
+      mutate(() => {
+        demoAvailabilityRules = structuredClone(rules);
+      });
+    },
+
+    async blockDates(dates, _reason) {
+      mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        const uniqueDates = [...new Set(dates)];
+        const booked = db.bookings.find((booking) => booking.artistUserId === viewer.id
+          && uniqueDates.includes(booking.eventDate)
+          && ["awaiting_payment", "confirmed", "in_progress", "completion_pending"].includes(booking.status));
+        if (booked) throw new DomainError("conflict", `A booking already holds ${booked.eventDate}; it can't be manually blocked.`);
+        profile.unavailableDates = [...new Set([...profile.unavailableDates, ...uniqueDates])].sort();
+        profile.updatedAt = now();
+      });
+    },
+
+    async unblockDates(dates) {
+      mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        profile.unavailableDates = profile.unavailableDates.filter((blockedDate) => !dates.includes(blockedDate));
+        profile.updatedAt = now();
+      });
+    },
+
+    async getPublicAvailability(slug, from, to): Promise<PublicAvailability> {
+      const db = load();
+      const profile = db.artistProfiles.find((artist) => artist.slug === slug && artist.published);
+      if (!profile) throw new DomainError("not_found", "This artist profile isn't available.");
+      const span = calendarDayDistance(from, to);
+      if (span < 0 || span > 365) throw new DomainError("invalid_input", "Choose a date range of up to 366 days.");
+      const bookings = db.bookings.filter((booking) => (
+        booking.artistUserId === profile.ownerUserId
+        && booking.eventDate >= from
+        && booking.eventDate <= to
+        && ["awaiting_payment", "confirmed", "in_progress", "completion_pending"].includes(booking.status)
+      ));
+      const blocked = profile.unavailableDates.map((blockedDate) => ({ date: blockedDate, reason: "manual" as const }));
+      return {
+        dates: Array.from({ length: span + 1 }, (_, index) => addCalendarDays(from, index)).map((date) => ({
+          date,
+          available: isDateBookable({
+            date,
+            now: clock(),
+            rules: demoAvailabilityRules,
+            blockedDates: blocked,
+            confirmedBookingsOnDate: bookings.filter((booking) => booking.eventDate === date).length,
+          }).ok,
+        })),
+      };
+    },
+
     /* Client ------------------------------------------------------- */
 
     async toggleSavedArtist(artistProfileId) {
@@ -1263,36 +1550,127 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
+    async listOpenGigs(filters: OpenGigFilters = {}): Promise<OpenGigPage> {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to discover gigs.");
+      const artist = ownArtistProfile(db, viewer);
+      const q = filters.q?.trim().toLowerCase() ?? "";
+      const categories = filters.category ? [filters.category] : [artist.primaryCategory, ...artist.secondaryCategories];
+      const sort = filters.sort ?? "best_match";
+      const eligible = db.gigs
+        .filter((gig) => gig.status === "open" && gig.applicationDeadline >= today() && gig.clientId !== viewer.id)
+        .filter((gig) => categories.includes(gig.category))
+        .filter((gig) => !q || gig.title.toLowerCase().includes(q))
+        .filter((gig) => !filters.city || gig.city.toLowerCase() === filters.city.toLowerCase())
+        .filter((gig) => !filters.from || gig.eventDate >= filters.from)
+        .filter((gig) => !filters.to || gig.eventDate <= filters.to)
+        .filter((gig) => filters.minimumBudgetPaise === undefined || gig.budgetMaxInr === null || gig.budgetMaxInr * 100 >= filters.minimumBudgetPaise)
+        .map((gig) => toArtistGig(db, gig, artist))
+        .filter((gig) => filters.includeApplied || !gig.applied)
+        .sort((a, b) => {
+          if (sort === "closing_soon") return a.applicationDeadline.localeCompare(b.applicationDeadline) || b.createdAt.localeCompare(a.createdAt);
+          if (sort === "highest_budget") return (b.budgetMaxInr ?? 0) - (a.budgetMaxInr ?? 0) || b.createdAt.localeCompare(a.createdAt);
+          if (sort === "newest") return b.createdAt.localeCompare(a.createdAt);
+          return b.matchScore - a.matchScore || b.createdAt.localeCompare(a.createdAt);
+        });
+      const cursorIndex = filters.cursor ? eligible.findIndex((gig) => gig.id === filters.cursor) : -1;
+      const start = filters.cursor ? cursorIndex + 1 : 0;
+      const items = eligible.slice(start, start + 20);
+      return {
+        items,
+        nextCursor: eligible.length > start + 20 ? items.at(-1)?.id ?? null : null,
+      };
+    },
+
+    async getGig(gigId) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view this gig.");
+      const artist = ownArtistProfile(db, viewer);
+      const gig = db.gigs.find((item) => item.id === gigId
+        && item.status === "open"
+        && item.applicationDeadline >= today()
+        && item.clientId !== viewer.id);
+      if (!gig) throw new DomainError("not_found", "This gig isn't available.");
+      return toArtistGig(db, gig, artist);
+    },
+
+    async saveOpenGig(gigId) {
+      return mutate((db, viewer) => {
+        const artist = ownArtistProfile(db, viewer);
+        const gig = db.gigs.find((item) => item.id === gigId
+          && item.status === "open"
+          && item.applicationDeadline >= today()
+          && item.clientId !== viewer.id);
+        if (!gig) throw new DomainError("not_found", "This gig isn't available.");
+        const existing = db.savedGigs.find((saved) => saved.artistUserId === viewer.id && saved.gigId === gigId);
+        if (existing) return { saved: true as const };
+        if (db.savedGigs.filter((saved) => saved.artistUserId === viewer.id).length >= 100) {
+          throw new DomainError("invalid_input", "You can save up to 100 gigs.");
+        }
+        db.savedGigs.push({ artistUserId: viewer.id, gigId });
+        return { saved: true as const };
+      });
+    },
+
+    async unsaveGig(gigId) {
+      mutate((db, viewer) => {
+        db.savedGigs = db.savedGigs.filter((saved) => !(saved.artistUserId === viewer.id && saved.gigId === gigId));
+      });
+      return { saved: false as const };
+    },
+
+    async listSavedGigs() {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view saved gigs.");
+      const artist = ownArtistProfile(db, viewer);
+      return db.savedGigs
+        .filter((saved) => saved.artistUserId === viewer.id)
+        .map((saved) => db.gigs.find((gig) => gig.id === saved.gigId))
+        .filter((gig): gig is EventGig => Boolean(gig && gig.status === "open" && gig.applicationDeadline >= today() && gig.clientId !== viewer.id))
+        .map((gig) => toArtistGig(db, gig, artist));
+    },
+
     /* Applications ------------------------------------------------- */
 
     async applyToGig(input) {
       return mutate((db, viewer) => {
         const profile = ownArtistProfile(db, viewer);
-        if (!profile.published) throw new DomainError("invalid_transition", "Finish your artist profile before applying to gigs.");
+        if (!profile.published) throw new DomainError("invalid_transition", "Publish your artist profile before applying to gigs.");
         const gig = db.gigs.find((g) => g.id === input.gigId);
         if (!gig) throw new DomainError("not_found", "Gig not found.");
         assertCanApply({ gig, artistProfileId: profile.id, artistUserId: viewer.id, existing: db.applications, today: today() });
-        if (!isValidPaise(input.quotedAmountPaise)) throw new DomainError("invalid_input", "Enter your quote.");
-        if (input.message.trim().length < 20) throw new DomainError("invalid_input", "Write a message of at least 20 characters.");
-        if (!input.availabilityConfirmed) throw new DomainError("invalid_input", "Confirm you're available on the event date.");
-        if (input.validUntil < today()) throw new DomainError("invalid_input", "The quote validity date can't be in the past.");
-        const portfolioIds = new Set(profile.portfolio.map((p) => p.id));
-        const app = {
-          ...input,
-          message: clean(input.message, 3000),
-          scopeSummary: clean(input.scopeSummary, 2000),
-          equipmentNotes: clean(input.equipmentNotes, 1000),
-          portfolioItemIds: input.portfolioItemIds.filter((p) => portfolioIds.has(p)),
-          travelCostPaise: Math.max(0, Math.round(input.travelCostPaise)),
+        assertApplicationDraft(input);
+        if (input.serviceId && !profile.packages.some((item) => item.id === input.serviceId)) {
+          throw new DomainError("invalid_input", "Choose one of your active services.");
+        }
+        if (profile.unavailableDates.includes(gig.eventDate)) throw new DomainError("conflict", "You've blocked the event date on your calendar.");
+        const sentToday = db.applications.filter((a) => a.artistProfileId === profile.id && istDateOnly(new Date(a.createdAt)) === istDateOnly(new Date(now())));
+        if (sentToday.length >= DAILY_APPLICATION_LIMIT) {
+          throw new DomainError("rate_limited", `You can send up to ${DAILY_APPLICATION_LIMIT} applications a day. Try again tomorrow.`);
+        }
+        const app: GigApplication = {
           id: id("app"),
+          gigId: gig.id,
           artistProfileId: profile.id,
           artistUserId: viewer.id,
-          status: "submitted" as const,
+          message: clean(input.coverNote, COVER_NOTE_MAX),
+          quotedAmountPaise: input.quotePaise,
+          scopeSummary: "",
+          portfolioItemIds: [],
+          availabilityConfirmed: true,
+          travelCostPaise: 0,
+          equipmentNotes: "",
+          validUntil: addCalendarDays(today(), OFFER_EXPIRY_HOURS / 24),
+          status: "submitted",
           conversationId: null,
           createdAt: now(),
           updatedAt: now(),
         };
         db.applications.unshift(app);
+        openApplicationThread(db, gig, app, `${profile.displayName} applied with a quote of ${formatPaise(app.quotedAmountPaise)}.`);
         notify(db, gig.clientId, "application", `New application from ${profile.displayName}`, `${gig.title} · quote ${formatPaise(app.quotedAmountPaise)}`, `/client/gigs/${gig.id}`);
         audit(db, viewer.id, "application.submitted", "application", app.id);
         return { ...app };
@@ -1303,12 +1681,54 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       mutate((db, viewer) => {
         const app = db.applications.find((a) => a.id === applicationId);
         if (!app || app.artistUserId !== viewer.id) throw new DomainError("not_found", "Application not found.");
+        const thread = db.conversations.find((c) => c.id === app.conversationId);
+        if (thread?.proposals.some((p) => p.status === "accepted")) {
+          throw new DomainError("already_accepted", "An offer has already been accepted, so this application can't be withdrawn.");
+        }
         assertApplicationTransition(app.status, "withdrawn", "artist");
         app.status = "withdrawn";
         app.updatedAt = now();
+        if (thread) {
+          thread.proposals = thread.proposals.map((p) => (p.status === "pending" ? { ...p, status: "withdrawn" as const, respondedAt: now() } : p));
+          systemMessage(thread, `${viewer.displayName} withdrew this application.`, null);
+        }
         const gig = db.gigs.find((g) => g.id === app.gigId);
         if (gig) notify(db, gig.clientId, "application", "An applicant withdrew", gig.title, `/client/gigs/${gig.id}`);
       });
+    },
+
+    async listMyApplications(filters = {}) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view your applications.");
+      const mine = db.applications
+        .filter((a) => a.artistUserId === viewer.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+      const counts = { submitted: 0, shortlisted: 0, in_negotiation: 0, accepted: 0, declined: 0, withdrawn: 0 };
+      for (const application of mine) counts[application.status] += 1;
+      const matching = mine.filter((a) => !filters.status || a.status === filters.status);
+      const start = filters.cursor ? matching.findIndex((a) => a.id === filters.cursor) + 1 : 0;
+      const page = matching.slice(start, start + 20);
+      return {
+        items: page.map((a) => {
+          const gig = db.gigs.find((g) => g.id === a.gigId);
+          const thread = db.conversations.find((c) => c.id === a.conversationId);
+          return {
+            id: a.id,
+            gigId: a.gigId,
+            gig: gig ? { title: gig.title, eventDate: gig.eventDate, city: gig.city, clientDisplayName: gig.clientDisplayName } : null,
+            coverNote: a.message,
+            quotePaise: a.quotedAmountPaise + a.travelCostPaise,
+            status: a.status,
+            conversationId: a.conversationId,
+            canWithdraw: ["submitted", "shortlisted", "in_negotiation"].includes(a.status),
+            createdAt: a.createdAt,
+            lastActivityAt: thread && thread.updatedAt > a.updatedAt ? thread.updatedAt : a.updatedAt,
+          };
+        }),
+        nextCursor: matching.length > start + 20 ? page.at(-1)?.id ?? null : null,
+        counts,
+      };
     },
 
     async setApplicationStatus(applicationId, status) {
@@ -1339,70 +1759,28 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         const isClient = gig.clientId === viewer.id;
         const isArtist = app.artistUserId === viewer.id;
         if (!isClient && !isArtist) throw new DomainError("not_found", "Application not found.");
-        if (app.conversationId) return app.conversationId;
+        if (app.conversationId) {
+          if (isClient && (app.status === "submitted" || app.status === "shortlisted")) {
+            assertApplicationTransition(app.status, "in_negotiation", "system");
+            app.status = "in_negotiation";
+            app.updatedAt = now();
+          }
+          return app.conversationId;
+        }
         if (!isClient) throw new DomainError("forbidden", "The client starts the conversation once they've reviewed your application.");
         if (["declined", "withdrawn"].includes(app.status)) throw new DomainError("invalid_transition", "This application is closed.");
-        const profile = db.artistProfiles.find((p) => p.id === app.artistProfileId);
-        const artistUser = db.users.find((u) => u.id === app.artistUserId);
-        if (!profile || !artistUser) throw new DomainError("not_found", "Artist not found.");
-        const ts = now();
-        const thread: ConversationThread = {
-          id: id("conv"),
-          isSample: false,
-          subject: gig.title,
-          clientUserId: viewer.id,
-          clientName: viewer.displayName,
-          artistUserId: artistUser.id,
-          artistProfileId: profile.id,
-          artistName: profile.displayName,
-          artistSlug: profile.slug,
-          category: gig.category,
-          city: gig.city,
-          gigId: gig.id,
-          applicationId: app.id,
-          inquiry: null,
-          bookingId: null,
-          messages: [],
-          proposals: [],
-          lastReadAt: { [viewer.id]: ts },
-          createdAt: ts,
-          updatedAt: ts,
-        };
-        // The artist's application message and quote open the thread; the quote becomes Proposal v1.
-        thread.messages.push({ id: id("msg"), conversationId: thread.id, senderUserId: artistUser.id, senderRole: "artist", senderName: profile.displayName, body: app.message, proposalId: null, createdAt: app.createdAt });
-        const { created, proposals } = createProposal({
-          thread,
-          actor: { userId: artistUser.id, role: "artist", name: profile.displayName },
-          draft: {
-            amountPaise: app.quotedAmountPaise + app.travelCostPaise,
-            eventDate: gig.eventDate,
-            duration: gig.durationSummary || "As per gig brief",
-            deliverables: app.scopeSummary || gig.deliverables,
-            inclusions: app.scopeSummary ? [app.scopeSummary] : [],
-            exclusions: [],
-            travelNotes: app.travelCostPaise ? `Includes travel ${formatPaise(app.travelCostPaise)}. ${app.equipmentNotes}` : app.equipmentNotes,
-            cancellationTerms: "To be agreed in this conversation.",
-            validUntil: app.validUntil >= today() ? app.validUntil : today(),
-          },
-          id: id("prop"),
-          now: ts,
-          today: today(),
-        });
-        thread.proposals = proposals;
-        systemMessage(thread, `${viewer.displayName} opened a conversation. The application quote is recorded as Proposal v1 (${formatPaise(created.amountPaise)}).`, created.id);
-        db.conversations.unshift(thread);
-        app.conversationId = thread.id;
+        const thread = openApplicationThread(db, gig, app, `${viewer.displayName} opened a conversation. The application quote is recorded as Proposal v1.`);
         assertApplicationTransition(app.status, "in_negotiation", "system");
         app.status = "in_negotiation";
-        app.updatedAt = ts;
-        notify(db, artistUser.id, "message", `${viewer.displayName} wants to discuss your application`, gig.title, `/messages/${thread.id}`);
+        app.updatedAt = now();
+        notify(db, app.artistUserId, "message", `${viewer.displayName} wants to discuss your application`, gig.title, `/messages/${thread.id}`);
         return thread.id;
       });
     },
 
     /* Conversations & proposals ----------------------------------- */
 
-    async startInquiry({ artistProfileId, inquiry, message }) {
+    async createInquiry({ artistProfileId, inquiry, message }) {
       return mutate((db, viewer) => {
         const profile = db.artistProfiles.find((p) => p.id === artistProfileId && p.published);
         if (!profile) throw new DomainError("not_found", "Artist not found.");
@@ -1412,10 +1790,37 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         if (isBlocked(db, artistUserId, viewer.id)) throw new DomainError("forbidden", "This artist isn't accepting messages from you.");
         if (!inquiry.eventTitle.trim()) throw new DomainError("invalid_input", "Add a short title for your event.");
         if (!inquiry.eventDate) throw new DomainError("invalid_input", "Add the event date.");
-        if (inquiry.eventDate < today()) throw new DomainError("invalid_input", "The event date can't be in the past.");
         if (message.trim().length < 10) throw new DomainError("invalid_input", "Write a short message to the artist.");
         ensureRole(viewer, "client");
         const ts = now();
+        const isStillOpen = (thread: ConversationThread) => {
+          if (thread.artistUserId !== artistUserId || thread.clientUserId !== viewer.id || !thread.inquiry) return false;
+          const expiry = Date.parse(thread.createdAt) + INQUIRY_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+          return (thread.inquiryStatus === undefined || thread.inquiryStatus === "open") && expiry > Date.parse(ts);
+        };
+        if (db.conversations.some(isStillOpen)) {
+          throw new DomainError("conflict", "You already have an open inquiry with this artist.");
+        }
+        const clientTodayCount = db.conversations.filter((thread) =>
+          thread.clientUserId === viewer.id
+          && thread.inquiry
+          && istDateOnly(new Date(thread.createdAt)) === istDateOnly(clock()),
+        ).length;
+        if (clientTodayCount >= DAILY_INQUIRY_LIMIT) {
+          throw new DomainError("rate_limited", "You can send up to 5 inquiries per day. Try again tomorrow.");
+        }
+        const dateStatus = isDateBookable({
+          date: inquiry.eventDate,
+          now: clock(),
+          rules: demoAvailabilityRules,
+          blockedDates: profile.unavailableDates.map((date) => ({ date, reason: "manual" as const })),
+          confirmedBookingsOnDate: db.bookings.filter((booking) =>
+            booking.artistUserId === artistUserId && booking.eventDate === inquiry.eventDate
+            && ["awaiting_payment", "confirmed", "in_progress", "completion_pending"].includes(booking.status),
+          ).length,
+        });
+        if (!dateStatus.ok) throw new DomainError("invalid_input", "The artist isn't available on that date. Choose another date.");
+        const masked = maskPreBookingMessage(message);
         const thread: ConversationThread = {
           id: id("conv"),
           isSample: false,
@@ -1431,8 +1836,9 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           gigId: null,
           applicationId: null,
           inquiry: { ...inquiry, requirements: clean(inquiry.requirements, 2000) },
+          inquiryStatus: "open",
           bookingId: null,
-          messages: [{ id: id("msg"), conversationId: "", senderUserId: viewer.id, senderRole: "client", senderName: viewer.displayName, body: clean(message), proposalId: null, createdAt: ts }],
+          messages: [{ id: id("msg"), conversationId: "", senderUserId: viewer.id, senderRole: "client", senderName: viewer.displayName, body: masked.body, proposalId: null, createdAt: ts }],
           proposals: [],
           lastReadAt: { [viewer.id]: ts },
           createdAt: ts,
@@ -1446,30 +1852,158 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
+    async listMyInquiries() {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      const currentTime = clock().valueOf();
+      return db.conversations.flatMap((thread): ArtistInquiry[] => {
+        if (thread.artistUserId !== viewer.id || !thread.inquiry
+          || (thread.inquiryStatus !== undefined && thread.inquiryStatus !== "open")) return [];
+        const expiryMs = Date.parse(thread.createdAt) + INQUIRY_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+        if (!Number.isFinite(expiryMs) || expiryMs <= currentTime) return [];
+        const firstClientMessage = thread.messages.find((item) => item.senderRole === "client");
+        return [{
+          id: thread.id,
+          conversationId: thread.id,
+          clientDisplayName: thread.clientName,
+          eventTitle: thread.inquiry.eventTitle,
+          eventType: thread.inquiry.eventType,
+          eventDate: thread.inquiry.eventDate,
+          eventTime: thread.inquiry.eventTime,
+          city: thread.inquiry.city,
+          venue: thread.inquiry.venue,
+          duration: thread.inquiry.duration,
+          requirements: thread.inquiry.requirements,
+          budgetPaise: thread.inquiry.estimatedBudgetInr === null ? null : Math.round(thread.inquiry.estimatedBudgetInr * 100),
+          message: firstClientMessage?.body ?? "",
+          createdAt: thread.createdAt,
+          expiresAt: new Date(expiryMs).toISOString(),
+        }];
+      });
+    },
+
+    async respondToInquiry(input: InquiryResponseInput): Promise<InquiryResponseResult> {
+      return mutate((db, viewer) => {
+        ensureRole(viewer, "artist");
+        const thread = db.conversations.find((item) =>
+          item.id === input.inquiryId && item.artistUserId === viewer.id && item.inquiry,
+        );
+        if (!thread) throw new DomainError("not_found", "Inquiry not found.");
+        if (thread.inquiryStatus !== undefined && thread.inquiryStatus !== "open") {
+          throw new DomainError("invalid_transition", "This inquiry is already closed.");
+        }
+        const expiryMs = Date.parse(thread.createdAt) + INQUIRY_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+        if (!Number.isFinite(expiryMs) || expiryMs <= clock().valueOf()) {
+          throw new DomainError("expired", "This inquiry has expired.");
+        }
+        const message = clean(input.message, 2000);
+        if (!message) throw new DomainError("invalid_input", "Add a message before replying.");
+        const masked = maskPreBookingMessage(message);
+        const firstReply = !thread.messages.some((item) => item.senderRole === "artist");
+        const profile = db.artistProfiles.find((item) => item.id === thread.artistProfileId);
+        const updateResponseStats = () => {
+          if (!firstReply || !profile) return;
+          const elapsedMinutes = Math.max(0, (clock().valueOf() - Date.parse(thread.createdAt)) / 60_000);
+          const stats = recordReplySample(profile.responseStats?.recentReplyMinutes ?? [], elapsedMinutes);
+          profile.responseStats = {
+            medianReplyMinutes: stats.medianReplyMinutes,
+            recentReplyMinutes: stats.samples,
+          };
+        };
+        const addReply = (body: string) => {
+          const ts = now();
+          thread.messages.push({
+            id: id("msg"),
+            conversationId: thread.id,
+            senderUserId: viewer.id,
+            senderRole: "artist",
+            senderName: viewer.displayName,
+            body,
+            proposalId: null,
+            createdAt: ts,
+          });
+          thread.updatedAt = ts;
+        };
+
+        if (input.kind === "send_offer") {
+          const proposal = createProposal({
+            thread,
+            actor: actorFor(thread, viewer),
+            draft: {
+              amountPaise: input.amountPaise,
+              eventDate: thread.inquiry!.eventDate,
+              duration: clean(thread.inquiry!.duration || "To be confirmed", 120),
+              deliverables: clean(thread.inquiry!.requirements, 1000),
+              inclusions: [],
+              exclusions: [],
+              travelNotes: "",
+              cancellationTerms: "",
+              validUntil: addCalendarDays(today(), 3),
+            },
+            id: id("prop"),
+            now: now(),
+            today: today(),
+          });
+          thread.proposals = proposal.proposals;
+          thread.inquiryStatus = "offer_sent";
+          systemMessage(thread, `Proposal v${proposal.created.version} sent for ${formatPaise(proposal.created.amountPaise)}.`, proposal.created.id);
+          if (masked.body) addReply(masked.body);
+        } else if (input.kind === "ask_question") {
+          addReply(masked.body);
+        } else {
+          if (!Object.hasOwn(INQUIRY_DECLINE_REASONS, input.declineReason)) {
+            throw new DomainError("invalid_input", "Choose a reason for declining this inquiry.");
+          }
+          thread.inquiryStatus = "declined";
+          systemMessage(thread, `Inquiry declined: ${INQUIRY_DECLINE_REASONS[input.declineReason]}.`);
+          if (masked.body) addReply(masked.body);
+        }
+        updateResponseStats();
+        notify(
+          db,
+          thread.clientUserId,
+          input.kind === "decline" ? "system" : input.kind === "send_offer" ? "proposal" : "message",
+          input.kind === "decline" ? `${viewer.displayName} declined your inquiry`
+            : input.kind === "send_offer" ? `${viewer.displayName} sent you an offer`
+              : `${viewer.displayName} replied to your inquiry`,
+          thread.subject,
+          `/messages/${thread.id}`,
+        );
+        return { kind: input.kind, conversationId: thread.id };
+      });
+    },
+
     async sendMessage(conversationId, body, attachments = []) {
-      mutate((db, viewer) => {
+      return mutate((db, viewer) => {
         const thread = findConversation(db, conversationId, viewer);
-        const text = clean(body, 4000);
+        const text = clean(body, 1000);
         if (!text && attachments.length === 0) throw new DomainError("invalid_input", "Write a message or attach an image first.");
         if (attachments.length > 3) throw new DomainError("invalid_input", "Attach no more than 3 images per message.");
         const other = otherParticipant(thread, viewer.id);
-        if (isBlocked(db, other, viewer.id)) throw new DomainError("forbidden", "You can't send messages in this conversation.");
+        if (isBlocked(db, other, viewer.id) || isBlocked(db, viewer.id, other)) {
+          throw new DomainError("forbidden", "You can't send messages in this conversation.");
+        }
         const role = participantRole(thread, viewer.id)!;
         const ts = now();
-        thread.messages.push({
+        const masked = text ? maskMessage(text, { contactsUnlocked: thread.contactsUnlocked === true }) : null;
+        const result: ChatMessage = {
           id: id("msg"),
           conversationId,
           senderUserId: viewer.id,
           senderRole: role,
           senderName: viewer.displayName,
-          body: text,
+          body: masked?.masked ?? "[Image]",
+          flags: { masked: Boolean(masked?.flags.length), reason: masked?.flags ?? [] },
+          kind: "user",
           ...(attachments.length ? { attachments } : {}),
           proposalId: null,
           createdAt: ts,
-        });
+        };
+        thread.messages.push(result);
         thread.updatedAt = ts;
         thread.lastReadAt = { ...thread.lastReadAt, [viewer.id]: ts };
-        const preview = text || "[Image]";
+        const preview = result.body;
         // Collapse repeated unread message notifications for the same thread.
         const existing = db.notifications.find((n) => n.userId === other && n.path === `/messages/${conversationId}` && n.kind === "message" && !n.read);
         if (existing) {
@@ -1478,6 +2012,58 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         } else {
           notify(db, other, "message", `New message from ${viewer.displayName}`, preview.slice(0, 120), `/messages/${conversationId}`);
         }
+        return result;
+      });
+    },
+
+    async listConversations() {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      return db.conversations
+        .filter((thread) => participantRole(thread, viewer.id))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .map((thread): ChatConversationListItem => {
+          const otherId = otherParticipant(thread, viewer.id);
+          const other = db.users.find((user) => user.id === otherId);
+          const last = thread.messages.at(-1);
+          return {
+            id: thread.id,
+            context: { type: thread.bookingId ? "booking" : thread.inquiry ? "inquiry" : "gig", refId: thread.bookingId ?? thread.gigId ?? thread.id },
+            subject: thread.subject,
+            lastMessagePreview: last?.body ?? "",
+            lastMessageAt: last?.createdAt ?? null,
+            unreadCount: thread.messages.filter((message) =>
+              message.senderUserId !== viewer.id
+              && (!thread.lastReadAt[viewer.id] || message.createdAt > thread.lastReadAt[viewer.id]),
+            ).length,
+            otherParticipant: { id: otherId, name: other?.displayName ?? "Cultgig user", avatarUrl: other?.avatarUrl ?? "" },
+            contactsUnlocked: thread.contactsUnlocked === true,
+            ...(thread.contactsUnlocked && other?.contactPhone ? { otherContactPhone: other.contactPhone } : {}),
+          };
+        });
+    },
+
+    async getMessages(conversationId, afterCursor, limit = 50) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      const thread = findConversation(db, conversationId, viewer);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new DomainError("invalid_input", "Choose between 1 and 50 messages.");
+      const messages = [...thread.messages].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      const cursorIndex = afterCursor ? messages.findIndex((message) => message.id === afterCursor) : -1;
+      const page = afterCursor
+        ? cursorIndex >= 0 ? messages.slice(cursorIndex + 1, cursorIndex + 1 + limit) : []
+        : messages.slice(-limit);
+      return { items: page, nextCursor: page.at(-1)?.id ?? afterCursor ?? null } satisfies ChatMessagePage;
+    },
+
+    async blockConversation(conversationId) {
+      mutate((db, viewer) => {
+        const thread = findConversation(db, conversationId, viewer);
+        const other = otherParticipant(thread, viewer.id);
+        const settings = db.settings.find((entry) => entry.userId === viewer.id);
+        if (settings && !settings.blockedUserIds.includes(other)) settings.blockedUserIds.push(other);
       });
     },
 
@@ -1611,25 +2197,100 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
 
     /* Bookings ----------------------------------------------------- */
 
+    async listMyBookings(filters = {}) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view your bookings.");
+      const mine = db.bookings.filter((b) => {
+        const role = bookingRoleFor(b, viewer.id);
+        return role !== null && (!filters.role || filters.role === role);
+      });
+      const counts: Partial<Record<BookingLifecycleStatus, number>> = {};
+      for (const booking of mine) counts[booking.status] = (counts[booking.status] ?? 0) + 1;
+      const statuses = filters.status === undefined ? [] : [filters.status].flat();
+      const newestFirst = !filters.month && statuses.length > 0 && statuses.every((status) => status === "completed" || status === "cancelled");
+      const matching = mine
+        .filter((b) => (!statuses.length || statuses.includes(b.status)) && (!filters.month || b.eventDate.startsWith(filters.month)))
+        .sort((a, b) => (a.eventDate.localeCompare(b.eventDate) || a.id.localeCompare(b.id)) * (newestFirst ? -1 : 1));
+      const start = filters.cursor ? matching.findIndex((b) => b.id === filters.cursor) + 1 : 0;
+      const page = matching.slice(start, start + 20);
+      return {
+        items: page.map((b) => bookingItem(b, viewer)),
+        nextCursor: matching.length > start + 20 ? page.at(-1)?.id ?? null : null,
+        counts,
+      };
+    },
+
+    async getBooking(bookingId) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view this booking.");
+      const booking = findBooking(db, bookingId, viewer);
+      const role = bookingRoleFor(booking, viewer.id)!;
+      const thread = db.conversations.find((c) => c.id === booking.conversationId);
+      const other = db.users.find((u) => u.id === (role === "artist" ? booking.clientUserId : booking.artistUserId));
+      const item = bookingItem(booking, viewer);
+      return {
+        ...item,
+        conversationId: thread?.id ?? null,
+        artistSlug: booking.artistSlug,
+        money: {
+          agreedPaise: booking.grossAmountPaise,
+          feePaise: role === "client" ? booking.platformFeePaise : booking.grossAmountPaise - booking.artistSharePaise,
+          netPaise: item.amountPaise,
+        },
+        offerVersion: booking.acceptedProposalVersion,
+        duration: booking.duration,
+        deliverables: booking.deliverables,
+        inclusions: booking.inclusions,
+        exclusions: booking.exclusions,
+        cancellationTerms: booking.cancellationTerms,
+        cancellationReason: booking.cancellationReason,
+        timeline: booking.timeline,
+        contact: canRevealContacts(booking.status, thread?.contactsUnlocked === true) && other
+          ? { email: other.email, phone: other.contactPhone || null }
+          : null,
+        problemReported: db.reports.some((r) => r.reporterUserId === viewer.id && r.targetType === "booking" && r.targetId === booking.id && r.status === "open"),
+        actions: bookingActions(
+          { status: booking.status, eventDate: booking.eventDate, eventStartsAt: null },
+          role,
+          clock(),
+          { enforceEventTiming: false },
+        ),
+      };
+    },
+
+    async markEventStarted(bookingId) {
+      mutate((db, viewer) => {
+        const booking = findBooking(db, bookingId, viewer);
+        if (bookingRoleFor(booking, viewer.id) !== "artist") throw new DomainError("forbidden", "Only the artist can mark the event started.");
+        if (booking.status !== "in_progress") moveBooking(db, booking, viewer, "in_progress");
+      });
+    },
+
+    async markEventCompleted(bookingId) {
+      mutate((db, viewer) => {
+        const booking = findBooking(db, bookingId, viewer);
+        if (bookingRoleFor(booking, viewer.id) !== "artist") throw new DomainError("forbidden", "Only the artist can mark the event completed.");
+        if (booking.status === "completion_pending") return;
+        if (booking.status === "confirmed") moveBooking(db, booking, viewer, "in_progress");
+        moveBooking(db, booking, viewer, "completion_pending");
+      });
+    },
+
+    async reportProblem(bookingId, reason) {
+      return mutate((db, viewer) => fileProblem(db, findBooking(db, bookingId, viewer), viewer, reason));
+    },
+
     async transitionBooking(bookingId, to, reason) {
       mutate((db, viewer) => {
         const booking = findBooking(db, bookingId, viewer);
-        const role = bookingRoleFor(booking, viewer.id)!;
-        assertTransition(booking, to, role, reason);
-        const ts = now();
-        booking.status = to;
-        booking.updatedAt = ts;
-        if (to === "cancelled") booking.cancellationReason = clean(reason ?? "", 600);
-        booking.timeline.push({ id: id("tl"), status: to, actorUserId: viewer.id, actorName: viewer.displayName, note: clean(reason ?? "", 600), createdAt: ts });
-        const thread = db.conversations.find((c) => c.id === booking.conversationId);
-        if (thread) systemMessage(thread, `${viewer.displayName} moved the booking to "${BOOKING_STATUS_LABELS[to]}".${reason ? ` Reason: ${clean(reason, 300)}` : ""}`);
-        const other = role === "client" ? booking.artistUserId : booking.clientUserId;
-        notify(db, other, "booking", `Booking ${BOOKING_STATUS_LABELS[to].toLowerCase()}`, booking.title, `/bookings/${booking.id}`);
-        if (to === "completed") notify(db, booking.clientUserId, "review", "How did it go?", `Leave a review for ${booking.artistName}`, `/bookings/${booking.id}`);
         if (to === "disputed") {
-          db.supportTickets.unshift({ id: id("ticket"), userId: viewer.id, issueType: "dispute", bookingReference: booking.id, name: viewer.displayName, email: viewer.email, message: clean(reason ?? "", 2000), status: "recorded_demo", createdAt: ts });
+          assertTransition(booking, to, bookingRoleFor(booking, viewer.id)!, reason);
+          fileProblem(db, booking, viewer, reason ?? "");
+          return;
         }
-        audit(db, viewer.id, `booking.${to}`, "booking", booking.id, reason ?? "");
+        moveBooking(db, booking, viewer, to, reason);
       });
     },
 
@@ -1645,7 +2306,10 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         booking.updatedAt = ts;
         booking.timeline.push({ id: id("tl"), status: "confirmed", actorUserId: viewer.id, actorName: viewer.displayName, note: "Confirmed in demo mode. No payment was collected.", createdAt: ts });
         const thread = db.conversations.find((c) => c.id === booking.conversationId);
-        if (thread) systemMessage(thread, `${viewer.displayName} confirmed the booking in demo mode. No payment was collected.`);
+        if (thread) {
+          thread.contactsUnlocked = true;
+          systemMessage(thread, `${viewer.displayName} confirmed the booking in demo mode. No payment was collected. Contact details are now unlocked.`);
+        }
         notify(db, booking.artistUserId, "booking", "Booking confirmed (demo, unpaid)", booking.title, `/bookings/${booking.id}`);
         audit(db, viewer.id, "booking.confirmed_demo", "booking", booking.id);
       });
@@ -1667,12 +2331,28 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
+    async markAllRead() {
+      mutate((db, viewer) => {
+        db.notifications.forEach((notification) => {
+          if (notification.userId === viewer.id) notification.read = true;
+        });
+      });
+    },
+
     async markAllNotificationsRead() {
       mutate((db, viewer) => {
         db.notifications.forEach((n) => {
           if (n.userId === viewer.id) n.read = true;
         });
       });
+    },
+
+    async listNotifications() {
+      return this.snapshot().then((snapshot) => snapshot.notifications);
+    },
+
+    async getEmailQuota() {
+      return { day: istDateOnly(new Date(now())), count: 0, limit: 90 };
     },
 
     /* Trust & safety ---------------------------------------------- */

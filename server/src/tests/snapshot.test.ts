@@ -57,7 +57,7 @@ describe("marketplace snapshot visibility", () => {
       description: "A public event",
       city: "Mumbai",
       venueType: "indoor",
-      eventDate: new Date("2027-01-01T00:00:00.000Z"),
+      eventDate: "2027-01-01",
       startTime: "09:00",
       durationHours: 2,
       budgetMinPaise: 10_000,
@@ -72,7 +72,7 @@ describe("marketplace snapshot visibility", () => {
       description: "A draft event",
       city: "Mumbai",
       venueType: "indoor",
-      eventDate: new Date("2027-01-02T00:00:00.000Z"),
+      eventDate: "2027-01-02",
       startTime: "10:00",
       durationHours: 2,
       budgetMinPaise: 10_000,
@@ -117,7 +117,8 @@ describe("marketplace snapshot visibility", () => {
       BookingModel.create({
         clientId: clientUser._id,
         artistId: artistBUser._id,
-        eventDate: new Date("2027-01-01T00:00:00.000Z"),
+        eventDate: "2027-01-01",
+        eventTime: "14:30",
         eventStartsAt: new Date("2027-01-01T09:00:00.000Z"),
         city: "Mumbai",
         agreedPaise: 20_000,
@@ -133,7 +134,8 @@ describe("marketplace snapshot visibility", () => {
       BookingModel.create({
         clientId: clientUser._id,
         artistId: artistAUser._id,
-        eventDate: new Date("2027-01-02T00:00:00.000Z"),
+        eventDate: "2027-01-02",
+        eventTime: "14:30",
         eventStartsAt: new Date("2027-01-02T09:00:00.000Z"),
         city: "Mumbai",
         agreedPaise: 20_000,
@@ -191,6 +193,8 @@ describe("marketplace snapshot visibility", () => {
     expect(snapshot.conversations[0]?.messages.map((message) => message.body)).toEqual(["Artist A message"]);
     expect(snapshot.bookings.map((booking) => booking.artistUserId)).toEqual(["artist-a"]);
     expect(snapshot.notifications.map((notification) => notification.title)).toEqual(["For A"]);
+    expect(snapshot.unreadNotificationCount).toBe(1);
+    expect(snapshot.notificationPrefs).toEqual({ eventReminderEmail: true });
     expect(snapshot.artists.find((artist) => artist.displayName === "Artist A")?.portfolio[0]).toMatchObject({
       publicId: "cultgig/test/artist-a/video",
       posterUrl: "https://res.cloudinary.com/test/video/upload/so_0,f_jpg,w_640/cultgig/test/artist-a/video.jpg",
@@ -217,6 +221,7 @@ describe("marketplace snapshot visibility", () => {
     expect(snapshot.conversations).toEqual([]);
     expect(snapshot.bookings).toEqual([]);
     expect(snapshot.notifications).toEqual([]);
+    expect(snapshot.unreadNotificationCount).toBe(0);
     expect(snapshot.artists.find((artist) => artist.displayName === "Artist A")?.portfolio[0]).toMatchObject({
       posterUrl: "https://res.cloudinary.com/test/video/upload/so_0,f_jpg,w_640/cultgig/test/artist-a/video.jpg",
       durationSec: 20,
@@ -242,7 +247,7 @@ describe("marketplace snapshot visibility", () => {
       description: "A public event",
       city: "Mumbai",
       venueType: "indoor",
-      eventDate: new Date("2027-01-01T00:00:00.000Z"),
+      eventDate: "2027-01-01",
       startTime: "09:00",
       durationHours: 2,
       budgetMinPaise: 10_000,

@@ -41,6 +41,7 @@ export interface UserAccount {
   email: string;
   displayName: string;
   phone: string;
+  contactPhone?: string;
   city: string;
   avatarUrl: string;
   emailVerified: boolean;
@@ -60,6 +61,7 @@ export interface NotificationPreferences {
   proposals: boolean;
   bookings: boolean;
   marketing: boolean;
+  eventReminders: boolean;
 }
 
 export interface UserSettings {
@@ -133,6 +135,8 @@ export interface ArtistProfile {
   eventSpecialtyChips?: string[];
   /** Present only on the owner's snapshot; never included in public profile projections. */
   typicalPriceBand?: string;
+  replySpeed?: "within_1_hour" | "same_day" | "next_day";
+  responseStats?: { medianReplyMinutes: number | null; recentReplyMinutes: number[] };
   city: string;
   state?: string;
   socials?: { instagram: string; youtube: string; website: string };
@@ -296,6 +300,8 @@ export interface ChatMessage {
   senderRole: MarketplaceRole | "system";
   senderName: string;
   body: string;
+  flags?: { masked: boolean; reason: string[] };
+  kind?: "user" | "system";
   attachments?: { publicId: string; url: string; kind: "image" }[];
   proposalId: string | null;
   createdAt: string;
@@ -316,9 +322,13 @@ export interface ConversationThread {
   gigId: string | null;
   applicationId: string | null;
   inquiry: InquiryDetails | null;
+  inquiryStatus?: "open" | "declined" | "expired" | "offer_sent";
+  contactsUnlocked?: boolean;
+  otherContactPhone?: string;
   bookingId: string | null;
   messages: ChatMessage[];
   proposals: ProposalVersion[];
+  unreadCountByUser?: Record<string, number>;
   /** Last time each participant opened the thread (userId → ISO). */
   lastReadAt: Record<string, string>;
   createdAt: string;

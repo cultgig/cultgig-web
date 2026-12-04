@@ -12,6 +12,7 @@ import {
 } from "../../../../src/domain/mediaLimits";
 import { mediaUrl } from "../../../../src/domain/mediaUrl";
 import { env } from "../../config/env";
+import { logger } from "../../lib/logger";
 import { DomainError } from "../../lib/errors";
 import {
   ArtistProfileModel,
@@ -351,20 +352,27 @@ export async function cleanupMediaAssets(
   adapter?: MediaCloudinaryAdapter,
   now = new Date(),
 ): Promise<number> {
-  const cloudinaryAdapter = adapter ?? configuredCloudinary();
   const expiry = new Date(now.getTime() - 24 * 60 * 60 * 1_000);
-  const cursor = MediaAssetModel.find({
+  const assets = await MediaAssetModel.find({
     $or: [{ status: "orphan" }, { status: "pending", createdAt: { $lt: expiry } }],
-  }).cursor();
+  }).sort({ _id: 1 }).limit(200).exec();
+  if (!assets.length) return 0;
+  // Resolved only when there is work, so an unconfigured Cloudinary isn't an error on every run.
+  const cloudinaryAdapter = adapter ?? configuredCloudinary();
   let removed = 0;
-  for await (const asset of cursor) {
-    if (asset.status !== "deleted") {
+  let failed = 0;
+  for (const asset of assets) {
+    try {
       await cloudinaryAdapter.destroy(asset.publicId, asset.resourceType as "image" | "video");
       asset.status = "deleted";
       await asset.save();
       removed += 1;
+    } catch (error) {
+      failed += 1;
+      logger.error({ assetId: String(asset._id), error: error instanceof Error ? error.message : "Unknown error" }, "Media cleanup item failed.");
     }
   }
+  if (failed && !removed) throw new Error(`Media cleanup failed for ${failed} asset(s).`);
   return removed;
 }
 

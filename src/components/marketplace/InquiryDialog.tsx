@@ -56,7 +56,7 @@ export function InquiryDialog({ artist, trigger, mode = "contact" }: { artist: A
     if (Object.keys(found).length) return;
     setSubmitting(true);
     const { message, ...inquiry } = form;
-    const conversationId = await run((b) => b.market.startInquiry({ artistProfileId: artist.id, inquiry, message }), { success: `Inquiry sent to ${artist.displayName}` });
+    const conversationId = await run((b) => b.market.createInquiry({ artistProfileId: artist.id, inquiry, message }), { success: `Inquiry sent to ${artist.displayName}` });
     setSubmitting(false);
     if (conversationId) {
       setOpen(false);

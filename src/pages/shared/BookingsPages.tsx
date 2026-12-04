@@ -194,6 +194,7 @@ export function BookingDetailPage({ bookingId }: { bookingId: string }) {
   const other = role === "client" ? booking.artistName : booking.clientName;
   const transitions = allowedTransitions(booking, role);
   const existingReview = reviews.find((r) => r.bookingId === booking.id);
+  const isOfferStage = booking.status === "proposal_received" || booking.status === "negotiating";
   const canReview = role === "client" && booking.status === "completed" && !existingReview;
 
   return (
@@ -224,7 +225,10 @@ export function BookingDetailPage({ bookingId }: { bookingId: string }) {
 
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <div className="space-y-6">
-          <SectionCard title="Agreed terms" description={`From Proposal v${booking.acceptedProposalVersion}, accepted ${formatDate(booking.createdAt)}.`}>
+          <SectionCard
+            title={isOfferStage ? "Offered terms" : "Agreed terms"}
+            description={isOfferStage ? "Nothing is agreed yet. Open the conversation to see the current offer." : `From Proposal v${booking.acceptedProposalVersion}, accepted ${formatDate(booking.createdAt)}.`}
+          >
             <DefinitionList
               items={[
                 { label: "Event date", value: formatDate(booking.eventDate) },

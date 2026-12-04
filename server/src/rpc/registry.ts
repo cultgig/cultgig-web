@@ -1,14 +1,45 @@
 import { Types } from "mongoose";
 import { z } from "zod";
-import { mediaUrl, cloudinaryVideoPosterUrl } from "../../../src/domain/mediaUrl";
-import { env } from "../config/env";
+import { ONBOARDING_CATEGORIES } from "../../../src/domain/onboardingQuestions";
+import { INQUIRY_DECLINE_REASON_KEYS } from "../../../src/domain/inquiries";
 import { DomainError } from "../lib/errors";
+import { applyToGig, listMyApplications, withdrawApplication } from "../modules/applications/actions";
+import { createInquiry, listMyInquiries, respondToInquiry } from "../modules/inquiries/actions";
+import { markEventCompleted, markEventStarted, reportProblem, transitionBooking } from "../modules/bookings/actions";
+import { getBooking, listMyBookings } from "../modules/bookings/queries";
+import {
+  acceptOffer,
+  declineOffer,
+  sendOffer,
+  withdrawOffer,
+} from "../modules/proposals/actions";
+import {
+  blockConversation,
+  getMessages,
+  listConversations,
+  markRead,
+  sendMessage,
+} from "../modules/chat/actions";
 import { acceptTerms, addRole, deleteAccount, me, setActiveRole } from "../modules/auth/actions";
 import {
   completeOnboarding,
   getOnboarding,
   saveOnboardingStep,
 } from "../modules/onboarding/actions";
+import {
+  blockDates,
+  getMyAvailability,
+  getPublicAvailability,
+  saveAvailabilityRules,
+  unblockDates,
+} from "../modules/availability/actions";
+import {
+  getGig,
+  listOpenGigs,
+  listSavedGigs,
+  saveGig as saveGigForArtist,
+  unsaveGig,
+} from "../modules/gigs/actions";
 import {
   addPortfolioItem,
   addPortfolioItemInput,
@@ -48,6 +79,13 @@ import {
 } from "../modules/artistProfile/actions";
 import { getSnapshot } from "../modules/snapshot";
 import {
+  getDailyEmailQuota,
+  listNotifications,
+  markAllRead,
+  markNotificationRead,
+  updateNotificationPrefs,
+} from "../modules/notifications";
+import {
   ApplicationModel,
   ArtistProfileModel,
   BookingModel,
@@ -55,8 +93,6 @@ import {
   ConversationModel,
   GigModel,
   MediaAssetModel,
-  MessageModel,
-  NotificationModel,
   PayoutModel,
   ServiceModel,
 } from "../models/Marketplace";
@@ -103,16 +139,79 @@ const text = (max: number) => z.string().trim().max(max);
 const requiredText = (max: number) => z.string().trim().min(1).max(max);
 const objectId = z.string().trim().regex(/^[a-f\d]{24}$/i, "Expected a valid resource id.");
 const actionObject = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
+const bookingStatus = z.enum(["inquiry", "proposal_received", "negotiating", "offer_accepted", "awaiting_payment", "confirmed", "in_progress", "completion_pending", "completed", "cancelled", "disputed"]);
 const emptyInput = actionObject({});
 const roleInput = actionObject({ role: z.enum(["artist", "client"]) });
 const acceptTermsInput = actionObject({
   termsVersion: requiredText(40),
   privacyVersion: requiredText(40),
 });
+const createInquiryInput = actionObject({
+  artistProfileId: objectId,
+  inquiry: actionObject({
+    eventTitle: requiredText(120),
+    eventType: requiredText(80),
+    eventDate: z.string().date(),
+    eventTime: z.string().trim().max(5).regex(/^(?:|(?:[01]\d|2[0-3]):[0-5]\d)$/).default(""),
+    city: requiredText(80),
+    venue: text(160).default(""),
+    duration: text(80).default(""),
+    requirements: text(1_000).default(""),
+    estimatedBudgetInr: z.number().int().min(0).max(10_000_000).nullable().default(null),
+  }),
+  message: requiredText(2_000),
+});
+const respondToInquiryInput = z.discriminatedUnion("kind", [
+  actionObject({
+    inquiryId: objectId,
+    kind: z.literal("send_offer"),
+    amountPaise: z.number().int().min(10_000).max(1_000_000_000),
+    message: requiredText(2_000),
+  }),
+  actionObject({
+    inquiryId: objectId,
+    kind: z.literal("ask_question"),
+    message: requiredText(2_000),
+  }),
+  actionObject({
+    inquiryId: objectId,
+    kind: z.literal("decline"),
+    declineReason: z.enum(INQUIRY_DECLINE_REASON_KEYS),
+    message: requiredText(2_000),
+  }),
+]);
 const saveOnboardingStepInput = actionObject({
   step: z.number().int().min(2).max(8),
   data: z.unknown(),
 });
+const availabilityRangeInput = actionObject({
+  from: z.string().date(),
+  to: z.string().date(),
+}).refine((value) => value.from <= value.to && (
+  Date.parse(`${value.to}T00:00:00.000Z`) - Date.parse(`${value.from}T00:00:00.000Z`)
+) / 86_400_000 <= 365, "Choose a valid date range of up to 366 days.");
+const publicAvailabilityInput = actionObject({
+  slug: z.string().trim().min(1).max(40),
+  from: z.string().date(),
+  to: z.string().date(),
+}).refine((value) => value.from <= value.to && (
+  Date.parse(`${value.to}T00:00:00.000Z`) - Date.parse(`${value.from}T00:00:00.000Z`)
+) / 86_400_000 <= 365, "Choose a valid date range of up to 366 days.");
+const availabilityRulesInput = actionObject({
+  weekly: z.array(actionObject({
+    day: z.number().int().min(0).max(6),
+    available: z.boolean(),
+  })).length(7).refine((weekly) => new Set(weekly.map((item) => item.day)).size === 7, "Include each weekday exactly once."),
+  leadTimeDays: z.number().int().min(0).max(365),
+  maxBookingsPerDay: z.number().int().min(1).max(20),
+});
+const blockDatesInput = actionObject({
+  dates: z.array(z.string().date()).min(1).max(62),
+  reason: text(200).optional(),
+}).refine((input) => new Set(input.dates).size === input.dates.length, "Dates must be unique.");
+const unblockDatesInput = actionObject({
+  dates: z.array(z.string().date()).min(1).max(62),
+}).refine((input) => new Set(input.dates).size === input.dates.length, "Dates must be unique.");
 
 const noExtraRecord = z.record(z.string().trim().min(1).max(80), z.unknown()).refine(
   (value) => Object.keys(value).length <= 50 && JSON.stringify(value).length <= 50_000,
@@ -121,31 +220,36 @@ const noExtraRecord = z.record(z.string().trim().min(1).max(80), z.unknown()).re
 
 const accountPatchInput = actionObject({
   displayName: text(120).optional(),
-  phone: text(32).optional(),
   city: text(80).optional(),
   avatarUrl: text(2_048).optional(),
+  contactPhone: text(32).refine((value) => !value || /^\+?[0-9][0-9 ()-]{6,24}$/.test(value), "Enter a valid contact phone number.").optional(),
 }).refine((value) => Object.keys(value).length > 0, "Provide at least one account field.");
 
 const sendMessageInput = actionObject({
   conversationId: objectId,
-  body: text(2_000),
-  attachments: z.array(actionObject({ publicId: requiredText(256) })).max(3).default([]),
+  body: text(1_000),
+  attachmentIds: z.array(requiredText(256)).max(3).default([]),
 }).refine(
-  (input) => input.body.length > 0 || input.attachments.length > 0,
+  (input) => input.body.length > 0 || input.attachmentIds.length > 0,
   "Write a message or attach an image.",
 ).refine(
-  (input) => new Set(input.attachments.map((attachment) => attachment.publicId)).size === input.attachments.length,
+  (input) => new Set(input.attachmentIds).size === input.attachmentIds.length,
   "An image can only be attached once per message.",
 );
+const getMessagesInput = actionObject({
+  conversationId: objectId,
+  afterCursor: objectId.optional(),
+  limit: z.number().int().min(1).max(50).default(50),
+});
 
 const gigDraftInput = actionObject({
   title: text(160),
   category: text(80),
   eventType: text(80),
   description: text(4_000),
-  eventDate: text(40),
-  startTime: text(20),
-  endTime: text(20),
+  eventDate: z.string().date(),
+  startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+  endTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
   city: text(80),
   venueArea: text(120),
   workingMode: z.enum(["on_site", "remote"]),
@@ -164,21 +268,24 @@ const gigDraftInput = actionObject({
   experiencePreference: text(120),
   locationPreference: text(120),
 });
+const saveGigInput = z.union([
+  actionObject({ gigId: objectId }),
+  actionObject({
+    input: gigDraftInput,
+    options: actionObject({ gigId: objectId.optional(), publish: z.boolean() }),
+  }),
+]);
 
 const applicationInput = actionObject({
   gigId: objectId,
-  message: text(2_000),
-  quotedAmountPaise: z.number().int().min(0).max(1_000_000_000),
-  scopeSummary: text(1_000),
-  portfolioItemIds: z.array(objectId).max(50),
-  availabilityConfirmed: z.boolean(),
-  travelCostPaise: z.number().int().min(0).max(1_000_000_000),
-  equipmentNotes: text(1_000),
-  validUntil: z.string().datetime(),
+  coverNote: text(2_000),
+  quotePaise: z.number(),
+  serviceId: objectId.optional(),
 });
+const applicationStatus = z.enum(["submitted", "shortlisted", "in_negotiation", "accepted", "declined", "withdrawn"]);
 
 const proposalDraftInput = actionObject({
-  amountPaise: z.number().int().min(0).max(1_000_000_000),
+  amountPaise: z.number().int().min(100).max(1_000_000_000),
   eventDate: text(40),
   duration: text(160),
   deliverables: text(2_000),
@@ -187,6 +294,18 @@ const proposalDraftInput = actionObject({
   travelNotes: text(1_000),
   cancellationTerms: text(2_000),
   validUntil: text(40),
+  message: z.string().max(2_000).optional(),
+  validityHours: z.union([z.literal(24), z.literal(48), z.literal(72)]).optional(),
+});
+const sendOfferInput = actionObject({
+  conversationId: objectId,
+  amountPaise: z.number().int().min(100).max(1_000_000_000),
+  message: z.string().max(2_000),
+  validityHours: z.union([z.literal(24), z.literal(48), z.literal(72)]),
+});
+const offerResponseInput = actionObject({
+  offerId: objectId,
+  version: z.number().int().positive(),
 });
 
 function requireUser(context: RpcContext): AuthenticatedUser {
@@ -251,12 +370,6 @@ async function assertOwnsConversation(conversationId: string, user: Authenticate
   assertOwns({ ownerUserIds: conversation.participants }, user);
   return conversation;
   return conversation;
-}
-
-async function assertOwnsNotification(notificationId: string, user: AuthenticatedUser) {
-  const notification = await NotificationModel.findById(notificationId).lean().exec();
-  if (!notification) notFound();
-  assertOwns({ ownerUserId: notification.userId }, user);
 }
 
 async function assertOwnsPayout(payoutId: string, user: AuthenticatedUser) {
@@ -400,47 +513,54 @@ const actions = [
   }),
   defineAction({
     name: "listOpenGigs",
-    roles: ["public"],
+    roles: ["artist"],
     input: actionObject({
-      limit: z.number().int().min(1).max(50).default(50),
-      cursor: actionObject({ createdAt: z.string().datetime(), id: objectId }).optional(),
-    }),
-    async handler(_context, input) {
-      const now = new Date();
-      const cursorClause = input.cursor
-        ? {
-          $or: [
-            { createdAt: { $lt: new Date(input.cursor.createdAt) } },
-            { createdAt: new Date(input.cursor.createdAt), _id: { $lt: new Types.ObjectId(input.cursor.id) } },
-          ],
-        }
-        : {};
-      const gigs = await GigModel.find({
-        status: "open",
-        expiresAt: { $gt: now },
-        ...cursorClause,
-      }).select("clientId title category secondaryCategories description city venueType eventDate startTime durationHours budgetMinPaise budgetMaxPaise expiresAt createdAt")
-        .sort({ createdAt: -1, _id: -1 }).limit(input.limit).lean().exec();
-      const activeClients = new Set((await UserModel.find({
-        _id: { $in: gigs.map((gig) => gig.clientId) },
-        status: "active",
-      }).select("_id").lean().exec()).map((user) => String(user._id)));
-      return gigs.filter((gig) => activeClients.has(String(gig.clientId))).map((gig) => ({
-        id: String(gig._id),
-        title: gig.title,
-        category: gig.category,
-        secondaryCategories: gig.secondaryCategories,
-        description: gig.description,
-        city: gig.city,
-        venueType: gig.venueType,
-        eventDate: gig.eventDate,
-        startTime: gig.startTime,
-        durationHours: gig.durationHours,
-        budgetMinPaise: gig.budgetMinPaise,
-        budgetMaxPaise: gig.budgetMaxPaise,
-        expiresAt: gig.expiresAt,
-        createdAt: gig.createdAt,
-      }));
+      q: text(120).optional(),
+      category: z.enum(ONBOARDING_CATEGORIES).optional(),
+      city: text(80).optional(),
+      from: z.string().date().optional(),
+      to: z.string().date().optional(),
+      minimumBudgetPaise: z.number().int().min(0).max(1_000_000_000).optional(),
+      sort: z.enum(["best_match", "newest", "closing_soon", "highest_budget"]).optional(),
+      includeApplied: z.boolean().default(false),
+      cursor: z.string().max(512).optional(),
+    }).refine((input) => !input.from || !input.to || input.from <= input.to, "The start date must be on or before the end date."),
+    async handler(context, input) {
+      return listOpenGigs(requireUser(context), input);
+    },
+  }),
+  defineAction({
+    name: "getGig",
+    roles: ["artist"],
+    input: actionObject({ gigId: objectId }),
+    async handler(context, input) {
+      return getGig(requireUser(context), input.gigId);
+    },
+  }),
+  defineAction({
+    name: "saveOpenGig",
+    roles: ["artist"],
+    input: actionObject({ gigId: objectId }),
+    async handler(context, input) {
+      return saveGigForArtist(requireUser(context), input.gigId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "unsaveGig",
+    roles: ["artist"],
+    input: actionObject({ gigId: objectId }),
+    async handler(context, input) {
+      return unsaveGig(requireUser(context), input.gigId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "listSavedGigs",
+    roles: ["artist"],
+    input: emptyInput,
+    async handler(context) {
+      return listSavedGigs(requireUser(context));
     },
   }),
   defineAction({
@@ -476,16 +596,52 @@ const actions = [
     },
   }),
   defineAction({
+    name: "listMyBookings",
+    roles: ["artist", "client"],
+    input: actionObject({
+      status: z.union([bookingStatus, z.array(bookingStatus).min(1).max(11)]).optional(),
+      role: z.enum(["artist", "client"]).optional(),
+      month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+      cursor: z.string().max(60).optional(),
+    }),
+    async handler(context, input) {
+      return listMyBookings(requireUser(context), input);
+    },
+  }),
+  defineAction({
     name: "getBooking",
     roles: ["artist", "client"],
-    input: actionObject({ bookingId: objectId }),
+    input: actionObject({ id: objectId }),
     async handler(context, input) {
-      const user = requireUser(context);
-      await assertOwnsBooking(input.bookingId, user);
-      return BookingModel.findById(input.bookingId)
-        .select("artistId clientId gigId applicationId inquiryId serviceId status eventDate eventStartsAt city agreedPaise paymentStatus version createdAt updatedAt")
-        .lean().exec();
+      return getBooking(requireUser(context), input.id);
     },
+  }),
+  defineAction({
+    name: "markEventStarted",
+    roles: ["artist"],
+    input: actionObject({ id: objectId }),
+    async handler(context, input) {
+      return markEventStarted(requireUser(context), input.id);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "markEventCompleted",
+    roles: ["artist"],
+    input: actionObject({ id: objectId }),
+    async handler(context, input) {
+      return markEventCompleted(requireUser(context), input.id);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "reportProblem",
+    roles: ["artist", "client"],
+    input: actionObject({ id: objectId, reason: requiredText(500) }),
+    async handler(context, input) {
+      return reportProblem(requireUser(context), input.id, input.reason);
+    },
+    write: true,
   }),
   defineAction({
     name: "getPayout",
@@ -508,25 +664,28 @@ const actions = [
     roles: ["artist", "client"],
     input: actionObject({ conversationId: objectId }),
     async handler(context, input) {
-      const conversation = await assertOwnsConversation(input.conversationId, requireUser(context));
-      const messages = await MessageModel.find({ conversationId: conversation._id })
-        .select("senderId body flags attachments createdAt")
-        .sort({ createdAt: -1 }).limit(200).lean().exec();
-      return messages.reverse().map((message) => ({
-        id: String(message._id),
-        senderId: String(message.senderId),
-        body: message.body,
-        flags: message.flags,
-        attachments: message.attachments,
-        createdAt: message.createdAt,
-      }));
+      return (await getMessages(requireUser(context), { conversationId: input.conversationId })).items;
     },
   }),
   defineAction({
     name: "updateAccount",
     roles: [],
     input: accountPatchInput,
-    handler: unavailable,
+    async handler(context, input) {
+      const user = requireUser(context);
+      const update: Record<string, string> = {};
+      if (input.displayName !== undefined) update.name = input.displayName;
+      if (input.city !== undefined) update.city = input.city;
+      if (input.avatarUrl !== undefined) update.avatarUrl = input.avatarUrl;
+      if (input.contactPhone !== undefined) update.contactPhone = input.contactPhone;
+      const updated = await UserModel.findOneAndUpdate(
+        { _id: new Types.ObjectId(user.id), status: "active" },
+        { $set: update },
+        { returnDocument: "after", runValidators: true },
+      ).select("_id").lean().exec();
+      if (!updated) throw new DomainError("not_found", "Account not found.");
+      return { updated: true };
+    },
     write: true,
   }),
   defineAction({
@@ -540,6 +699,7 @@ const actions = [
           proposals: z.boolean().optional(),
           bookings: z.boolean().optional(),
           marketing: z.boolean().optional(),
+          eventReminders: z.boolean().optional(),
         }).optional(),
         profileVisibility: z.enum(["public", "hidden"]).optional(),
         showCityOnProfile: z.boolean().optional(),
@@ -746,6 +906,49 @@ const actions = [
     write: true,
   }),
   defineAction({
+    name: "getMyAvailability",
+    roles: ["artist"],
+    input: availabilityRangeInput,
+    handler(context, input) {
+      return getMyAvailability(requireUser(context), input);
+    },
+  }),
+  defineAction({
+    name: "saveAvailabilityRules",
+    roles: ["artist"],
+    input: availabilityRulesInput,
+    handler(context, input) {
+      return saveAvailabilityRules(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "blockDates",
+    roles: ["artist"],
+    input: blockDatesInput,
+    handler(context, input) {
+      return blockDates(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "unblockDates",
+    roles: ["artist"],
+    input: unblockDatesInput,
+    handler(context, input) {
+      return unblockDates(requireUser(context), input.dates);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "getPublicAvailability",
+    roles: ["public"],
+    input: publicAvailabilityInput,
+    handler(_context, input) {
+      return getPublicAvailability(input.slug, input);
+    },
+  }),
+  defineAction({
     name: "setUnavailableDates",
     roles: ["artist"],
     input: actionObject({ dates: z.array(z.string().date()).max(366) }),
@@ -764,13 +967,12 @@ const actions = [
   }),
   defineAction({
     name: "saveGig",
-    roles: ["client"],
-    input: actionObject({
-      input: gigDraftInput,
-      options: actionObject({ gigId: objectId.optional(), publish: z.boolean() }),
-    }),
+    roles: ["artist", "client"],
+    input: saveGigInput,
     async handler(context, input) {
-      if (input.options.gigId) await assertOwnsGig(input.options.gigId, requireUser(context));
+      const user = requireUser(context);
+      if ("gigId" in input) return saveGigForArtist(user, input.gigId);
+      if (input.options.gigId) await assertOwnsGig(input.options.gigId, user);
       return unavailable();
     },
     write: true,
@@ -789,9 +991,8 @@ const actions = [
     name: "applyToGig",
     roles: ["artist"],
     input: applicationInput,
-    async handler(context) {
-      await ownedProfile(requireUser(context));
-      return unavailable();
+    handler(context, input) {
+      return applyToGig(requireUser(context), input);
     },
     write: true,
   }),
@@ -799,16 +1000,18 @@ const actions = [
     name: "withdrawApplication",
     roles: ["artist"],
     input: actionObject({ applicationId: objectId }),
-    async handler(context, input) {
-      const user = requireUser(context);
-      const application = await ApplicationModel.findById(input.applicationId).lean().exec();
-      if (!application) notFound();
-      const profile = await ArtistProfileModel.findById(application.artistId).lean().exec();
-      if (!profile) notFound();
-      assertOwns({ ownerUserId: profile.userId }, user);
-      return unavailable();
+    handler(context, input) {
+      return withdrawApplication(requireUser(context), input.applicationId);
     },
     write: true,
+  }),
+  defineAction({
+    name: "listMyApplications",
+    roles: ["artist"],
+    input: actionObject({ status: applicationStatus.optional(), cursor: z.string().max(200).optional() }),
+    handler(context, input) {
+      return listMyApplications(requireUser(context), input);
+    },
   }),
   defineAction({
     name: "setApplicationStatus",
@@ -836,61 +1039,53 @@ const actions = [
     write: true,
   }),
   defineAction({
-    name: "startInquiry",
+    name: "createInquiry",
     roles: ["client"],
-    input: actionObject({
-      artistProfileId: objectId,
-      inquiry: noExtraRecord,
-      message: requiredText(2_000),
-    }),
-    handler: unavailable,
+    input: createInquiryInput,
+    async handler(context, input) {
+      return createInquiry(requireUser(context), input);
+    },
     write: true,
+  }),
+  defineAction({
+    name: "listMyInquiries",
+    roles: ["artist"],
+    input: emptyInput,
+    async handler(context) {
+      return listMyInquiries(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "respondToInquiry",
+    roles: ["artist"],
+    input: respondToInquiryInput,
+    async handler(context, input) {
+      return respondToInquiry(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "listConversations",
+    roles: ["artist", "client"],
+    input: emptyInput,
+    async handler(context) {
+      return listConversations(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "getMessages",
+    roles: ["artist", "client"],
+    input: getMessagesInput,
+    async handler(context, input) {
+      return getMessages(requireUser(context), input);
+    },
   }),
   defineAction({
     name: "sendMessage",
     roles: ["artist", "client"],
     input: sendMessageInput,
     async handler(context, input) {
-      const user = requireUser(context);
-      const conversation = await assertOwnsConversation(input.conversationId, user);
-      const mediaAssets = input.attachments.length
-        ? await MediaAssetModel.find({
-          ownerId: new Types.ObjectId(user.id),
-          purpose: "chatImage",
-          contextId: input.conversationId,
-          publicId: { $in: input.attachments.map((attachment) => attachment.publicId) },
-          status: "linked",
-        }).lean().exec()
-        : [];
-      if (mediaAssets.length !== input.attachments.length || mediaAssets.some((asset) => !asset.url)) {
-        throw new DomainError("forbidden", "Choose confirmed chat images from this conversation.");
-      }
-      const attachments = mediaAssets.map((asset) => ({
-        publicId: asset.publicId,
-        url: env.CLOUDINARY_CLOUD_NAME
-          ? mediaUrl(asset.publicId, { kind: "image", w: 640 }, env.CLOUDINARY_CLOUD_NAME)
-          : asset.url!,
-        kind: "image" as const,
-      }));
-      const textBody = input.body.trim();
-      const message = await MessageModel.create({
-        conversationId: conversation._id,
-        senderId: new Types.ObjectId(user.id),
-        body: textBody,
-        attachments,
-      });
-      const recipientId = conversation.participants.find((participant: Types.ObjectId) => String(participant) !== user.id);
-      const preview = textBody || "[Image]";
-      if (recipientId) {
-        await ConversationModel.updateOne(
-          { _id: conversation._id },
-          {
-            $set: { lastMessageAt: message.createdAt, lastMessagePreview: preview.slice(0, 240) },
-            $inc: { [`unread.${String(recipientId)}`]: 1 },
-          },
-        ).exec();
-      }
-      return { messageId: message._id.toString() };
+      return sendMessage(requireUser(context), input);
     },
     write: true,
   }),
@@ -899,8 +1094,55 @@ const actions = [
     roles: ["artist", "client"],
     input: actionObject({ conversationId: objectId }),
     async handler(context, input) {
-      await assertOwnsConversation(input.conversationId, requireUser(context));
-      return unavailable();
+      return markRead(requireUser(context), input.conversationId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "blockConversation",
+    roles: ["artist", "client"],
+    input: actionObject({ conversationId: objectId }),
+    async handler(context, input) {
+      return blockConversation(requireUser(context), input.conversationId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "sendOffer",
+    roles: ["artist", "client"],
+    input: sendOfferInput,
+    async handler(context, input) {
+      return sendOffer(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "acceptOffer",
+    roles: ["artist", "client"],
+    input: offerResponseInput,
+    async handler(context, input) {
+      return acceptOffer(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "declineOffer",
+    roles: ["artist", "client"],
+    input: actionObject({
+      ...offerResponseInput.shape,
+      reason: z.string().max(300).optional(),
+    }),
+    async handler(context, input) {
+      return declineOffer(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "withdrawOffer",
+    roles: ["artist", "client"],
+    input: actionObject({ offerId: objectId }),
+    async handler(context, input) {
+      return withdrawOffer(requireUser(context), input.offerId);
     },
     write: true,
   }),
@@ -910,7 +1152,12 @@ const actions = [
     input: actionObject({ conversationId: objectId, draft: proposalDraftInput }),
     async handler(context, input) {
       await assertOwnsConversation(input.conversationId, requireUser(context));
-      return unavailable();
+      return sendOffer(requireUser(context), {
+        conversationId: input.conversationId,
+        amountPaise: input.draft.amountPaise,
+        message: input.draft.message ?? input.draft.deliverables,
+        validityHours: input.draft.validityHours ?? 72,
+      });
     },
     write: true,
   }),
@@ -925,7 +1172,11 @@ const actions = [
     }),
     async handler(context, input) {
       await assertOwnsConversation(input.conversationId, requireUser(context));
-      return unavailable();
+      if (input.response === "accept") {
+        return acceptOffer(requireUser(context), { offerId: input.proposalId, version: input.expectedVersion });
+      }
+      await declineOffer(requireUser(context), { offerId: input.proposalId, version: input.expectedVersion });
+      return null;
     },
     write: true,
   }),
@@ -935,7 +1186,7 @@ const actions = [
     input: actionObject({ conversationId: objectId, proposalId: objectId }),
     async handler(context, input) {
       await assertOwnsConversation(input.conversationId, requireUser(context));
-      return unavailable();
+      return withdrawOffer(requireUser(context), input.proposalId);
     },
     write: true,
   }),
@@ -944,12 +1195,13 @@ const actions = [
     roles: ["artist", "client"],
     input: actionObject({
       bookingId: objectId,
-      to: z.enum(["inquiry", "proposal_received", "negotiating", "offer_accepted", "awaiting_payment", "confirmed", "in_progress", "completion_pending", "completed", "cancelled", "disputed"]),
+      to: bookingStatus,
       reason: text(500).optional(),
     }),
     async handler(context, input) {
-      await assertOwnsBooking(input.bookingId, requireUser(context));
-      return unavailable();
+      const user = requireUser(context);
+      await assertOwnsBooking(input.bookingId, user);
+      return transitionBooking(user, input.bookingId, input.to, input.reason);
     },
     write: true,
   }),
@@ -964,12 +1216,28 @@ const actions = [
     write: true,
   }),
   defineAction({
+    name: "listNotifications",
+    roles: [],
+    input: actionObject({ unreadOnly: z.boolean().optional(), limit: z.number().int().min(1).max(100).optional() }),
+    async handler(context, input) {
+      return listNotifications(requireUser(context), input);
+    },
+  }),
+  defineAction({
     name: "markNotificationRead",
     roles: [],
     input: actionObject({ notificationId: objectId }),
     async handler(context, input) {
-      await assertOwnsNotification(input.notificationId, requireUser(context));
-      return unavailable();
+      return markNotificationRead(requireUser(context), input.notificationId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "markAllRead",
+    roles: [],
+    input: emptyInput,
+    async handler(context) {
+      return markAllRead(requireUser(context));
     },
     write: true,
   }),
@@ -977,7 +1245,28 @@ const actions = [
     name: "markAllNotificationsRead",
     roles: [],
     input: emptyInput,
-    handler: unavailable,
+    async handler(context) {
+      return markAllRead(requireUser(context));
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "updateNotificationPrefs",
+    roles: [],
+    input: actionObject({ patch: actionObject({ eventReminderEmail: z.boolean() }) }),
+    async handler(context, input) {
+      return updateNotificationPrefs(requireUser(context), input.patch);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "getEmailQuota",
+    roles: ["admin"],
+    input: emptyInput,
+    async handler(context) {
+      requireUser(context);
+      return getDailyEmailQuota();
+    },
     write: true,
   }),
   defineAction({

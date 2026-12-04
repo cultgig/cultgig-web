@@ -1,5 +1,6 @@
 import { isActiveBooking } from "../domain/bookings";
 import { canPublish } from "../domain/canPublish";
+import { scoreGigMatch } from "../domain/gigs";
 import type {
   ArtistProfile,
   ConversationThread,
@@ -13,6 +14,8 @@ import type {
 /** Pure derivations over snapshot data. Keep components free of business calculations. */
 
 export function unreadCount(thread: ConversationThread, viewerId: string): number {
+  const storedCount = thread.unreadCountByUser?.[viewerId];
+  if (typeof storedCount === "number") return storedCount;
   const lastRead = thread.lastReadAt[viewerId] ?? "";
   return thread.messages.filter((m) => m.senderUserId !== viewerId && m.createdAt > lastRead).length;
 }
@@ -89,15 +92,20 @@ export function gigMatchesArtist(gig: EventGig, artist: ArtistProfile | null): b
 }
 
 export function gigMatchScore(gig: EventGig, artist: ArtistProfile | null): number {
-  if (!artist) return 0;
-  const categoryScore = gigMatchesArtist(gig, artist) ? 2 : 0;
-  const eventType = gig.eventType.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const hasEventSpecialtyOverlap = (artist.eventSpecialtyChips ?? []).some((specialty) => {
-    const normalizedSpecialty = specialty.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-    return normalizedSpecialty.length > 0
-      && (eventType.includes(normalizedSpecialty) || normalizedSpecialty.includes(eventType));
-  });
-  return categoryScore + (hasEventSpecialtyOverlap ? 1 : 0);
+  return scoreGigMatch({
+    category: gig.category,
+    city: gig.city,
+    eventType: gig.eventType,
+    budgetMinPaise: gig.budgetMinInr === null ? null : Math.round(gig.budgetMinInr * 100),
+    budgetMaxPaise: gig.budgetMaxInr === null ? null : Math.round(gig.budgetMaxInr * 100),
+  }, artist ? {
+    primaryCategory: artist.primaryCategory,
+    secondaryCategories: artist.secondaryCategories,
+    city: artist.city,
+    serviceCities: artist.travelCities,
+    eventSpecialtyChips: artist.eventSpecialtyChips,
+    typicalPriceBand: artist.typicalPriceBand,
+  } : null).score;
 }
 
 export function initials(name: string): string {

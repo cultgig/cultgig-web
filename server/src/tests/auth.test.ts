@@ -112,7 +112,8 @@ describe("Clerk authentication and account actions", () => {
     await BookingModel.create({
       artistId: user._id,
       clientId: user._id,
-      eventDate: new Date("2027-01-01T00:00:00.000Z"),
+      eventDate: "2027-01-01",
+      eventTime: "14:30",
       eventStartsAt: new Date("2027-01-01T09:00:00.000Z"),
       city: "Mumbai",
       agreedPaise: 10_000,

@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   CalendarCheck,
   ChatCircleText,
-  ClockCounterClockwise,
   DotsThreeVertical,
   Flag,
   HandCoins,
@@ -27,18 +26,19 @@ import { UserAvatar } from "@/components/shared/primitives";
 import { EmptyState, NotFoundState } from "@/components/shared/states";
 import { categoryLabel } from "@/data/categories";
 import { formatPaise } from "@/domain/money";
-import { currentPendingProposal, isProposalExpired, latestProposal, negotiationStage, participantRole } from "@/domain/proposals";
+import { currentPendingProposal, isProposalExpired, latestProposal, MAX_PROPOSAL_ROUNDS, negotiationStage, participantRole } from "@/domain/proposals";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { usePolling } from "@/hooks/usePolling";
 import { Link, useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import { unreadCount } from "@/state/selectors";
-import type { ConversationThread, ProposalVersion } from "@/types/marketplace";
+import type { ChatMessage, ConversationThread, ProposalVersion } from "@/types/marketplace";
 import { formatDate, formatRelative, formatTime24, todayDateOnly } from "@/utils/format";
 
 const stageLabel = { inquiry: "Inquiry", proposal_received: "Proposal received", negotiating: "Negotiating", offer_accepted: "Offer accepted" } as const;
 const stageTone = { inquiry: "neutral", proposal_received: "info", negotiating: "info", offer_accepted: "success" } as const;
+type DisplayMessage = ChatMessage & { deliveryStatus?: "sending" | "sent" | "failed" };
 
 function ConversationList({ threads, activeId, viewerId }: { threads: ConversationThread[]; activeId?: string; viewerId: string }) {
   const [q, setQ] = useState("");
@@ -117,13 +117,20 @@ function ConversationList({ threads, activeId, viewerId }: { threads: Conversati
 }
 
 function ThreadView({ thread }: { thread: ConversationThread }) {
-  const { viewer, run, bookings } = useMarketplace();
+  const { viewer, run, bookings, backend } = useMarketplace();
   const { navigate } = useRouter();
   const [body, setBody] = useState("");
+  const [messages, setMessages] = useState<DisplayMessage[]>(thread.messages);
+  const [lastActivity, setLastActivity] = useState(Date.now());
+  const [focused, setFocused] = useState(() => document.hasFocus());
+  const [idle, setIdle] = useState(false);
+  const cursorRef = useRef<string | null>(null);
   const [attachments, setAttachments] = useState<{ publicId: string; url: string; kind: "image" }[]>([]);
   const [composer, setComposer] = useState<{ open: boolean; basis: ProposalVersion | null }>({ open: false, basis: null });
-  const [showHistory, setShowHistory] = useState(false);
+  const [proposalDateAvailable, setProposalDateAvailable] = useState<{ date: string; available: boolean } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const messageListRef = useRef<HTMLDivElement>(null);
+  const shouldAutoScrollRef = useRef(true);
   const viewerId = viewer!.id;
   const role = participantRole(thread, viewerId)!;
   const otherName = role === "client" ? thread.artistName : thread.clientName;
@@ -131,31 +138,131 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
   const pending = currentPendingProposal(thread);
   const latest = latestProposal(thread);
   const stage = negotiationStage(thread);
-  const booking = thread.bookingId ? bookings.find((b) => b.id === thread.bookingId) : undefined;
+  const linkedBooking = thread.bookingId ? bookings.find((b) => b.id === thread.bookingId) : undefined;
+  const booking = linkedBooking && ["offer_accepted", "awaiting_payment", "confirmed", "in_progress", "completion_pending", "completed", "cancelled", "disputed"].includes(linkedBooking.status)
+    ? linkedBooking
+    : undefined;
   const sorted = [...thread.proposals].sort((a, b) => b.version - a.version);
   const history = sorted.filter((p) => p.id !== pending?.id);
   const today = todayDateOnly();
+  const roundsExhausted = thread.proposals.length >= MAX_PROPOSAL_ROUNDS;
+  const dateUnavailable = Boolean(
+    pending
+    && proposalDateAvailable?.date === pending.eventDate
+    && !proposalDateAvailable.available,
+  );
+
+  const updateActivity = () => setLastActivity(Date.now());
+  const pollMessages = useCallback(async () => {
+    const page = await backend.market.getMessages(thread.id, cursorRef.current ?? undefined, 50);
+    if (page.items.length) {
+      cursorRef.current = page.nextCursor;
+      setMessages((current) => {
+        const known = new Set(current.map((message) => message.id));
+        return [...current, ...page.items.filter((message) => !known.has(message.id))];
+      });
+    }
+  }, [backend, thread.id]);
+  usePolling(pollMessages, idle ? 15_000 : 5_000, { enabled: focused });
 
   useEffect(() => {
-    void run((b) => b.market.markConversationRead(thread.id), { silent: true });
-  }, [thread.id, thread.messages.length, run]);
+    void pollMessages().catch((error: unknown) => {
+      console.error("Failed to load conversation messages", error);
+    });
+  }, [pollMessages]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
-  }, [thread.id, thread.messages.length]);
+    if (!pending || pending.status !== "pending") {
+      setProposalDateAvailable(null);
+      return;
+    }
+    let active = true;
+    setProposalDateAvailable(null);
+    void backend.market.getPublicAvailability(thread.artistSlug, pending.eventDate, pending.eventDate)
+      .then((result) => {
+        if (active) setProposalDateAvailable(result.dates[0] ?? { date: pending.eventDate, available: false });
+      })
+      .catch((error: unknown) => {
+        console.error("Failed to check offer date availability", error);
+      });
+    return () => { active = false; };
+  }, [backend, pending?.eventDate, pending?.id, thread.artistSlug]);
+
+  useEffect(() => {
+    setIdle(false);
+    const timer = window.setTimeout(() => setIdle(true), Math.max(0, 120_000 - (Date.now() - lastActivity)));
+    return () => window.clearTimeout(timer);
+  }, [lastActivity]);
+
+  useEffect(() => {
+    const onFocus = () => setFocused(true);
+    const onBlur = () => setFocused(false);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void backend.market.markConversationRead(thread.id).catch((error: unknown) => {
+        console.error("Failed to mark conversation as read", error);
+      });
+    }, 5_000);
+    return () => window.clearTimeout(timer);
+  }, [backend, thread.id, messages.length]);
+
+  useEffect(() => {
+    if (shouldAutoScrollRef.current) endRef.current?.scrollIntoView({ block: "end" });
+  }, [messages.length]);
+
+  const sendText = async (text: string, pendingAttachments: typeof attachments, retryId?: string) => {
+    const trimmed = text.trim();
+    if (!trimmed && pendingAttachments.length === 0) return;
+    const optimisticId = retryId ?? `sending-${Date.now()}`;
+    const optimistic: DisplayMessage = {
+      id: optimisticId,
+      conversationId: thread.id,
+      senderUserId: viewerId,
+      senderRole: role,
+      senderName: viewer!.displayName,
+      body: trimmed || "[Image]",
+      ...(pendingAttachments.length ? { attachments: pendingAttachments } : {}),
+      proposalId: null,
+      createdAt: new Date().toISOString(),
+      deliveryStatus: "sending",
+    };
+    if (retryId) {
+      setMessages((current) => current.map((message) => message.id === retryId ? optimistic : message));
+    } else {
+      setMessages((current) => [...current, optimistic]);
+    }
+    updateActivity();
+    const sent = await run((b) => b.market.sendMessage(thread.id, trimmed, pendingAttachments));
+    if (sent) {
+      const sentMessage: DisplayMessage = { ...sent, deliveryStatus: "sent" };
+      setMessages((current) => [
+        ...current.filter((message) => message.id !== optimisticId && message.id !== sent.id),
+        sentMessage,
+      ].sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
+      cursorRef.current = sent.id;
+    } else {
+      setMessages((current) => current.map((message) =>
+        message.id === optimisticId ? { ...message, deliveryStatus: "failed" } : message,
+      ));
+    }
+  };
 
   const send = async (e: FormEvent) => {
     e.preventDefault();
-    const text = body.trim();
-    if (!text && attachments.length === 0) return;
+    const text = body;
     const pendingAttachments = attachments;
+    if (!text.trim() && pendingAttachments.length === 0) return;
     setBody("");
     setAttachments([]);
-    const ok = await run((b) => b.market.sendMessage(thread.id, text, pendingAttachments).then(() => true));
-    if (!ok) {
-      setBody(text);
-      setAttachments(pendingAttachments);
-    }
+    await sendText(text, pendingAttachments);
   };
 
   const respond = async (p: ProposalVersion, response: "accept" | "reject") => {
@@ -166,7 +273,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
   };
 
   const pendingIsMine = pending?.proposedByUserId === viewerId;
-  const pendingExpired = pending ? isProposalExpired(pending, today) : false;
+  const pendingExpired = pending ? isProposalExpired(pending, today, new Date()) : false;
   const previousOf = (p: ProposalVersion) => thread.proposals.find((x) => x.version === p.version - 1) ?? null;
 
   return (
@@ -220,7 +327,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => void run((b) => b.market.blockUser(otherUserId), { success: `${otherName} is blocked. They can't message you.` })}>
+              <DropdownMenuItem onSelect={() => void run((b) => b.market.blockConversation(thread.id), { success: `${otherName} is blocked in this conversation.` })}>
                 <Prohibit aria-hidden /> Block {otherName}
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -229,7 +336,33 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
         </div>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto px-3 py-4 sm:px-5">
+      {!thread.contactsUnlocked ? (
+        <div className="flex items-start gap-2 border-b border-line bg-surface-low px-4 py-3 type-body-sm text-ink-secondary">
+          <Info size={18} className="mt-0.5 shrink-0" aria-hidden />
+          <p>
+            Contact details stay hidden until the booking is confirmed.{" "}
+            <details className="inline">
+              <summary className="inline cursor-pointer text-brand underline underline-offset-2">Why?</summary>
+              <span className="mt-2 block max-w-xl">Keeping contact details in Cultgig protects both sides and helps us support your booking. You can still share event details and attachments here.</span>
+            </details>
+          </p>
+        </div>
+      ) : thread.otherContactPhone ? (
+        <p className="border-b border-line bg-surface-low px-4 py-2 type-body-sm text-ink-secondary">
+          Booking confirmed · Contact phone: <a className="text-brand underline" href={`tel:${thread.otherContactPhone}`}>{thread.otherContactPhone}</a>
+        </p>
+      ) : null}
+
+      <div
+        ref={messageListRef}
+        onScroll={() => {
+          const element = messageListRef.current;
+          if (element) shouldAutoScrollRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 120;
+        }}
+        onPointerDown={updateActivity}
+        onKeyDown={updateActivity}
+        className="flex-1 space-y-4 overflow-y-auto px-3 py-4 sm:px-5"
+      >
         {/* Inquiry summary */}
         {thread.inquiry && (
           <details className="rounded-xl border border-line bg-surface-low p-3" open={thread.proposals.length === 0}>
@@ -254,28 +387,39 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
             <ProposalCard
               proposal={pending}
               viewerId={viewerId}
+              artistUserId={thread.artistUserId}
               previous={previousOf(pending)}
               actions={
                 pendingIsMine ? (
                   <>
                     <p className="mr-auto self-center type-body-sm text-ink-secondary">Waiting for {otherName} to respond.</p>
-                    <ConfirmDialog
-                      trigger={<Button variant="outline" size="sm">Withdraw</Button>}
-                      title={`Withdraw Proposal v${pending.version}?`}
-                      description="It stays in the history as withdrawn. You can send a new version afterwards."
-                      confirmLabel="Withdraw offer"
-                      onConfirm={() => run((b) => b.market.withdrawProposal(thread.id, pending.id), { success: "Offer withdrawn" })}
-                    />
+                    {!roundsExhausted && (
+                      <ConfirmDialog
+                        trigger={<Button variant="outline" size="sm">Withdraw</Button>}
+                        title={`Withdraw Proposal v${pending.version}?`}
+                        description="It stays in the history as withdrawn. You can send a new version afterwards."
+                        confirmLabel="Withdraw offer"
+                        onConfirm={() => run((b) => b.market.withdrawProposal(thread.id, pending.id), { success: "Offer withdrawn" })}
+                      />
+                    )}
                   </>
                 ) : pendingExpired ? (
                   <>
-                    <p className="mr-auto self-center type-body-sm text-status-warning">This offer expired on {formatDate(pending.validUntil)}. Send a counter-offer or ask for a renewed one.</p>
-                    <Button size="sm" onClick={() => setComposer({ open: true, basis: pending })}>Counter-offer</Button>
+                    <p className="mr-auto self-center type-body-sm text-status-warning">
+                      This offer expired on {formatDate(pending.validUntil)}.
+                      {roundsExhausted ? " The final offer can't be renewed." : " Ask for a renewed offer."}
+                    </p>
+                    {!roundsExhausted && <Button size="sm" onClick={() => setComposer({ open: true, basis: pending })}>Counter-offer</Button>}
                   </>
                 ) : (
                   <>
+                    {dateUnavailable && (
+                      <p role="alert" className="mr-auto self-center type-body-sm text-status-error">
+                        This date is no longer available. Ask for another date before accepting.
+                      </p>
+                    )}
                     <ConfirmDialog
-                      trigger={<Button size="sm">Accept v{pending.version}</Button>}
+                      trigger={<Button size="sm" disabled={dateUnavailable}>Accept v{pending.version}</Button>}
                       title={`Accept Proposal v${pending.version} for ${formatPaise(pending.amountPaise)}?`}
                       description={
                         <>
@@ -286,9 +430,11 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
                       confirmLabel={`Accept v${pending.version}`}
                       onConfirm={() => respond(pending, "accept")}
                     />
-                    <Button size="sm" variant="outline" onClick={() => setComposer({ open: true, basis: pending })}>
-                      Counter-offer
-                    </Button>
+                    {!roundsExhausted && (
+                      <Button size="sm" variant="outline" onClick={() => setComposer({ open: true, basis: pending })}>
+                        Counter-offer
+                      </Button>
+                    )}
                     <ConfirmDialog
                       trigger={<Button size="sm" variant="ghost">Decline</Button>}
                       title={`Decline Proposal v${pending.version}?`}
@@ -318,51 +464,71 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
 
         {/* History */}
         {history.length > 0 && (
-          <section aria-label="Offer history">
-            <button type="button" onClick={() => setShowHistory((s) => !s)} aria-expanded={showHistory} className="inline-flex items-center gap-1.5 type-label text-ink-secondary hover:text-ink">
-              <ClockCounterClockwise aria-hidden /> {showHistory ? "Hide" : "Show"} offer history ({history.length} {history.length === 1 ? "version" : "versions"})
-            </button>
-            {showHistory && (
-              <ol className="mt-2 space-y-2">
-                {history.map((p) => (
-                  <li key={p.id}>
-                    <ProposalCard proposal={p} viewerId={viewerId} previous={previousOf(p)} compact={p.status !== "accepted"} />
-                  </li>
-                ))}
-              </ol>
-            )}
+          <section aria-label="Offer timeline">
+            <p className="type-label-sm text-ink-secondary">Offer timeline</p>
+            <ol className="mt-2 space-y-2">
+              {history.map((p) => (
+                <li key={p.id}>
+                  <ProposalCard proposal={p} viewerId={viewerId} artistUserId={thread.artistUserId} previous={previousOf(p)} />
+                </li>
+              ))}
+            </ol>
           </section>
         )}
 
         {/* Messages */}
         <ol className="space-y-3" aria-label="Messages" aria-live="polite">
-          {thread.messages.map((m) => {
+          {messages.map((m, index) => {
+            const previousMessage = messages[index - 1];
+            const dateSeparator = !previousMessage || formatDate(previousMessage.createdAt) !== formatDate(m.createdAt);
             if (m.senderRole === "system") {
               return (
-                <li key={m.id} className="flex justify-center">
-                  <p className="max-w-md rounded-full bg-surface-low px-3 py-1 text-center type-caption text-ink-secondary">
-                    <HandCoins size={12} className="mr-1 inline" aria-hidden />
-                    {m.body}, {formatRelative(m.createdAt)}
-                  </p>
+                <li key={m.id}>
+                  {dateSeparator && <p className="mb-2 text-center type-metadata text-ink-secondary">{formatDate(m.createdAt)}</p>}
+                  <div className="flex justify-center">
+                    <p className="max-w-md rounded-full bg-surface-low px-3 py-1 text-center type-caption text-ink-secondary">
+                      <HandCoins size={12} className="mr-1 inline" aria-hidden />
+                      {m.body}, {formatRelative(m.createdAt)}
+                    </p>
+                  </div>
                 </li>
               );
             }
             const mine = m.senderUserId === viewerId;
             return (
-              <li key={m.id} className={cn("flex", mine ? "justify-end" : "justify-start")}>
-                <div className={cn("max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:max-w-[70%]", mine ? "rounded-br-md border border-line-subtle bg-brand-subtle text-ink" : "rounded-bl-md border border-line bg-surface text-ink")}>
-                  {!mine && <p className="type-label-sm text-ink-secondary">{m.senderName}</p>}
-                  <p className="whitespace-pre-wrap break-words type-body">{m.body}</p>
-                  {m.attachments?.map((attachment) => (
-                    <img
-                      key={attachment.publicId}
-                      src={attachment.url}
-                      alt="Image attachment"
-                      loading="lazy"
-                      className="mt-2 max-h-72 max-w-full rounded-lg object-contain"
-                    />
-                  ))}
-                  <p className={cn("mt-1 type-metadata", "text-ink-secondary")}>{formatRelative(m.createdAt)}</p>
+              <li key={m.id}>
+                {dateSeparator && <p className="mb-2 text-center type-metadata text-ink-secondary">{formatDate(m.createdAt)}</p>}
+                <div className={cn("flex", mine ? "justify-end" : "justify-start")}>
+                  <div className={cn("max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:max-w-[70%]", mine ? "rounded-br-md border border-line-subtle bg-brand-subtle text-ink" : "rounded-bl-md border border-line bg-surface text-ink")}>
+                    {!mine && <p className="type-label-sm text-ink-secondary">{m.senderName}</p>}
+                    <p className="whitespace-pre-wrap break-words type-body">{m.body}</p>
+                    {m.attachments?.map((attachment) => (
+                      <img
+                        key={attachment.publicId}
+                        src={attachment.url}
+                        alt="Image attachment"
+                        loading="lazy"
+                        className="mt-2 max-h-72 max-w-full rounded-lg object-contain"
+                      />
+                    ))}
+                    <div className="mt-1 flex items-center justify-end gap-2 type-metadata text-ink-secondary">
+                      <span>{formatRelative(m.createdAt)}</span>
+                      {m.deliveryStatus === "sending" && <span>Sending…</span>}
+                      {m.deliveryStatus === "sent" && <span>Sent</span>}
+                      {m.deliveryStatus === "failed" && (
+                        <>
+                          <span className="text-status-error">Failed</span>
+                          <button
+                            type="button"
+                            className="text-brand underline underline-offset-2"
+                            onClick={() => void sendText(m.body === "[Image]" ? "" : m.body, m.attachments ?? [], m.id)}
+                          >
+                            Retry
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
                 </div>
               </li>
             );
@@ -404,7 +570,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
             ])}
           />
         </div>
-        {!booking && !pending && (
+        {!booking && !pending && !roundsExhausted && (
           <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-surface-low p-2.5">
             <p className="flex-1 type-body-sm text-ink-secondary">
               {latest ? "No offer is open. Either of you can send a new one." : role === "artist" ? "Ready to quote? Send a formal offer with your price and terms." : "You can also propose terms yourself."}
@@ -414,6 +580,11 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
             </Button>
           </div>
         )}
+        {!booking && !pending && roundsExhausted && (
+          <p className="mb-2 rounded-lg bg-surface-low p-2.5 type-body-sm text-ink-secondary">
+            The five-offer limit has been reached. This negotiation can no longer be changed.
+          </p>
+        )}
         <form onSubmit={send} className="flex items-end gap-2">
           <label htmlFor="msg-body" className="sr-only">
             Message {otherName}
@@ -421,8 +592,12 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
           <Textarea
             id="msg-body"
             rows={1}
+            maxLength={1_000}
             value={body}
-            onChange={(e) => setBody(e.target.value)}
+            onChange={(e) => {
+              setBody(e.target.value);
+              updateActivity();
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
@@ -436,7 +611,10 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
             <PaperPlaneRight weight="fill" aria-hidden />
           </Button>
         </form>
-        <p className="mt-2 hidden gap-4 type-metadata text-ink-secondary sm:flex"><span><kbd className="rounded border border-line bg-surface-low px-1 font-sans">Enter</kbd> sends</span><span><kbd className="rounded border border-line bg-surface-low px-1 font-sans">Shift</kbd> + <kbd className="rounded border border-line bg-surface-low px-1 font-sans">Enter</kbd> adds a line</span><span>Keep payments on Cultgig</span></p>
+        <p className="mt-2 flex justify-between gap-4 type-metadata text-ink-secondary">
+          <span className="hidden sm:inline"><kbd className="rounded border border-line bg-surface-low px-1 font-sans">Enter</kbd> sends · <kbd className="rounded border border-line bg-surface-low px-1 font-sans">Shift</kbd> + <kbd className="rounded border border-line bg-surface-low px-1 font-sans">Enter</kbd> adds a line</span>
+          <span aria-live="polite">{body.length}/1,000 characters · Keep payments on Cultgig</span>
+        </p>
       </div>
 
       <ProposalComposer

@@ -1,103 +1,257 @@
-import { useMemo, useState } from "react";
-import { MagnifyingGlass } from "@phosphor-icons/react";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Heart, MagnifyingGlass, X } from "@phosphor-icons/react";
 import { GigCard } from "@/components/marketplace/GigCard";
 import { ApplicationStatusBadge } from "@/components/shared/StatusBadge";
 import { PageHeader } from "@/components/shared/primitives";
 import { EmptyState } from "@/components/shared/states";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { categoryLabel, creativeCategories, indianCities } from "@/data/categories";
+import type { ArtistGig, GigSort, OpenGigFilters, OpenGigPage } from "@/services/backend/types";
 import { usePageMeta } from "@/hooks/usePageMeta";
-import { useRouter } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
-import { gigMatchScore, gigMatchesArtist } from "@/state/selectors";
-import { todayDateOnly } from "@/utils/format";
 
-type Sort = "relevance" | "deadline" | "event_date" | "budget";
 const ANY = "any";
+const EMPTY_PAGE: OpenGigPage = { items: [], nextCursor: null };
 
 export default function ArtistGigsPage() {
   usePageMeta("Discover gigs");
-  const { gigs, applications, viewer, myArtistProfile } = useMarketplace();
-  const { query } = useRouter();
+  const { applications, viewer, backend, run, pendingWrites } = useMarketplace();
   const [q, setQ] = useState("");
+  const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
   const [city, setCity] = useState("");
-  const [mode, setMode] = useState("");
-  const [minBudget, setMinBudget] = useState("");
-  const [sort, setSort] = useState<Sort>("relevance");
-  const [matchOnly, setMatchOnly] = useState(query.get("match") === "1");
-  const today = todayDateOnly();
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [minimumBudget, setMinimumBudget] = useState("");
+  const [sort, setSort] = useState<GigSort>("best_match");
+  const [includeApplied, setIncludeApplied] = useState(false);
+  const [savedOnly, setSavedOnly] = useState(false);
+  const [page, setPage] = useState<OpenGigPage>(EMPTY_PAGE);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadId, setReloadId] = useState(0);
+  const activeFilterKey = useRef("");
 
-  const appByGig = useMemo(() => new Map(applications.filter((a) => a.artistUserId === viewer?.id).map((a) => [a.gigId, a])), [applications, viewer]);
-  const open = gigs.filter((g) => g.status === "open" && g.clientId !== viewer?.id && g.applicationDeadline >= today);
-  const results = open
-    .filter((g) => !q || `${g.title} ${g.description} ${g.eventType} ${g.city} ${categoryLabel(g.category)}`.toLowerCase().includes(q.toLowerCase()))
-    .filter((g) => !category || g.category === category)
-    .filter((g) => !city || g.city === city)
-    .filter((g) => !mode || g.workingMode === mode)
-    .filter((g) => !minBudget || g.budgetMode === "open_to_quotes" || (g.budgetMaxInr ?? 0) >= Number(minBudget))
-    .filter((g) => !matchOnly || gigMatchesArtist(g, myArtistProfile))
-    .sort((a, b) => {
-      if (sort === "deadline") return a.applicationDeadline.localeCompare(b.applicationDeadline);
-      if (sort === "event_date") return a.eventDate.localeCompare(b.eventDate);
-      if (sort === "budget") return (b.budgetMaxInr ?? 0) - (a.budgetMaxInr ?? 0);
-      const score = (g: typeof a) => gigMatchScore(g, myArtistProfile) + (myArtistProfile && g.city === myArtistProfile.city ? 1 : 0);
-      return score(b) - score(a) || a.applicationDeadline.localeCompare(b.applicationDeadline);
-    });
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSearch(q.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [q]);
+
+  const filters = useMemo<OpenGigFilters>(() => ({
+    ...(search ? { q: search } : {}),
+    ...(category ? { category: category as OpenGigFilters["category"] } : {}),
+    ...(city ? { city } : {}),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+    ...(minimumBudget ? { minimumBudgetPaise: Math.round(Number(minimumBudget) * 100) } : {}),
+    sort,
+    includeApplied,
+  }), [search, category, city, from, to, minimumBudget, sort, includeApplied]);
+  const filterKey = JSON.stringify(filters);
+
+  useEffect(() => {
+    let active = true;
+    activeFilterKey.current = filterKey;
+    setLoading(true);
+    setError(null);
+    setPage(EMPTY_PAGE);
+    const load = async () => {
+      try {
+        if (savedOnly) {
+          const saved = await backend.market.listSavedGigs();
+          if (!active) return;
+          const items = saved.filter((gig) => (
+            (!filters.q || `${gig.title} ${gig.description}`.toLowerCase().includes(filters.q.toLowerCase()))
+            && (!filters.category || gig.category === filters.category)
+            && (!filters.city || gig.city === filters.city)
+            && (!filters.from || gig.eventDate >= filters.from)
+            && (!filters.to || gig.eventDate <= filters.to)
+            && (filters.minimumBudgetPaise === undefined || (gig.budgetMaxInr ?? 0) * 100 >= filters.minimumBudgetPaise)
+            && (filters.includeApplied || !gig.applied)
+          ));
+          setPage({ items, nextCursor: null });
+          return;
+        }
+        const result = await backend.market.listOpenGigs(filters);
+        if (!active) return;
+        setPage(result);
+      } catch {
+        if (active) setError("We couldn't load gigs. Check your connection and try again.");
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    void load();
+    return () => { active = false; };
+  }, [backend, filters, filterKey, savedOnly, reloadId]);
+
+  const appByGig = useMemo(
+    () => new Map(applications.filter((application) => application.artistUserId === viewer?.id).map((application) => [application.gigId, application])),
+    [applications, viewer],
+  );
+  const shown = page.items;
 
   const clear = () => {
     setQ("");
     setCategory("");
     setCity("");
-    setMode("");
-    setMinBudget("");
-    setMatchOnly(false);
+    setFrom("");
+    setTo("");
+    setMinimumBudget("");
+    setIncludeApplied(false);
+    setSavedOnly(false);
   };
 
-  const sel = (id: string, label: string, value: string, onChange: (v: string) => void, options: { value: string; label: string }[]) => (
+  const loadMore = async () => {
+    if (!page.nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setError(null);
+    const requestedFilterKey = filterKey;
+    try {
+      const next = await backend.market.listOpenGigs({ ...filters, cursor: page.nextCursor });
+      if (activeFilterKey.current === requestedFilterKey) {
+        setPage((current) => ({ ...next, items: [...current.items, ...next.items] }));
+      }
+    } catch {
+      if (activeFilterKey.current === requestedFilterKey) setError("We couldn't load more gigs. Please try again.");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const toggleSaved = async (gig: ArtistGig) => {
+    const result = await run(async (client) => {
+      if (gig.saved) await client.market.unsaveGig(gig.id);
+      else await client.market.saveOpenGig(gig.id);
+      return true;
+    }, { silent: false });
+    if (!result) return;
+    setPage((current) => ({
+      ...current,
+      items: current.items.flatMap((item) => {
+        if (item.id !== gig.id) return [item];
+        if (savedOnly && gig.saved) return [];
+        return [{ ...item, saved: !gig.saved }];
+      }),
+    }));
+  };
+
+  const sel = (id: string, label: string, value: string, onChange: (value: string) => void, options: { value: string; label: string }[]) => (
     <div className="space-y-1">
       <Label htmlFor={id} className="type-caption text-ink-secondary">{label}</Label>
-      <Select value={value || ANY} onValueChange={(v) => onChange(v === ANY ? "" : v)}>
-        <SelectTrigger id={id} className="h-9"><SelectValue /></SelectTrigger>
-        <SelectContent>{options.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
+      <Select value={value || ANY} onValueChange={(next) => onChange(next === ANY ? "" : next)}>
+        <SelectTrigger id={id} className="h-10"><SelectValue /></SelectTrigger>
+        <SelectContent>{options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
       </Select>
     </div>
   );
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Discover gigs" description="Open briefs from clients. Apply with a quote, your scope and relevant work." />
-      <div className="space-y-3 rounded-xl border border-line bg-surface p-4">
+      <PageHeader title="Discover gigs" description="Find open briefs that fit your work, location and availability." />
+      <div className="space-y-4 rounded-xl border border-line bg-surface p-4">
         <div className="relative">
           <MagnifyingGlass size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-secondary" aria-hidden />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search gigs by title, event type or city" aria-label="Search gigs" className="pl-9" />
+          <Input value={q} onChange={(event) => setQ(event.target.value)} placeholder="Search gig titles" aria-label="Search gigs" className="pl-9" />
         </div>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-          {sel("g-cat", "Category", category, setCategory, [{ value: ANY, label: "All" }, ...creativeCategories.map((c) => ({ value: c.slug, label: c.shortLabel }))])}
-          {sel("g-city", "City", city, setCity, [{ value: ANY, label: "Any city" }, ...indianCities.map((c) => ({ value: c, label: c }))])}
-          {sel("g-mode", "Format", mode, setMode, [{ value: ANY, label: "Any" }, { value: "on_site", label: "On-site" }, { value: "remote", label: "Remote" }])}
-          {sel("g-budget", "Budget at least", minBudget, setMinBudget, [{ value: ANY, label: "Any" }, ...[10000, 20000, 35000, 50000].map((n) => ({ value: String(n), label: `₹${n.toLocaleString("en-IN")}` }))])}
-          {sel("g-sort", "Sort", sort, (v) => setSort((v || "relevance") as Sort), [{ value: "relevance", label: "Relevance" }, { value: "deadline", label: "Closing soon" }, { value: "event_date", label: "Event date" }, { value: "budget", label: "Highest budget" }])}
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {sel("g-cat", "Category", category, setCategory, [{ value: ANY, label: "My categories" }, ...creativeCategories.map((item) => ({ value: item.slug, label: item.shortLabel }))])}
+          {sel("g-city", "City", city, setCity, [{ value: ANY, label: "Any city" }, ...indianCities.map((item) => ({ value: item, label: item }))])}
+          {sel("g-budget", "Minimum budget", minimumBudget, setMinimumBudget, [{ value: ANY, label: "Any budget" }, ...[10000, 20000, 35000, 50000].map((amount) => ({ value: String(amount), label: `₹${amount.toLocaleString("en-IN")}` }))])}
+          {sel("g-sort", "Sort", sort, (value) => setSort(value as GigSort), [
+            { value: "best_match", label: "Best match" },
+            { value: "newest", label: "Newest" },
+            { value: "closing_soon", label: "Closing soon" },
+            { value: "highest_budget", label: "Highest budget" },
+          ])}
+          <div className="space-y-1">
+            <Label htmlFor="g-from" className="type-caption text-ink-secondary">Event date from</Label>
+            <Input id="g-from" type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="h-10" />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="g-to" className="type-caption text-ink-secondary">Event date to</Label>
+            <Input id="g-to" type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)} className="h-10" />
+          </div>
         </div>
-        <label className="flex items-center gap-2 type-body-sm text-ink">
-          <Switch checked={matchOnly} onCheckedChange={setMatchOnly} /> Only gigs in my categories
-        </label>
+        {(search || category || city || from || to || minimumBudget || savedOnly) && (
+          <div className="flex flex-wrap gap-2" aria-label="Active filters">
+            {search && <button className="rounded-full border border-line px-3 py-1.5 type-caption text-ink" onClick={() => setQ("")}>Search: {search} <X size={12} className="inline" aria-hidden /></button>}
+            {category && <button className="rounded-full border border-line px-3 py-1.5 type-caption text-ink" onClick={() => setCategory("")}>{categoryLabel(category)} <X size={12} className="inline" aria-hidden /></button>}
+            {city && <button className="rounded-full border border-line px-3 py-1.5 type-caption text-ink" onClick={() => setCity("")}>{city} <X size={12} className="inline" aria-hidden /></button>}
+            {(from || to) && <button className="rounded-full border border-line px-3 py-1.5 type-caption text-ink" onClick={() => { setFrom(""); setTo(""); }}>Dates <X size={12} className="inline" aria-hidden /></button>}
+            {minimumBudget && <button className="rounded-full border border-line px-3 py-1.5 type-caption text-ink" onClick={() => setMinimumBudget("")}>From ₹{Number(minimumBudget).toLocaleString("en-IN")} <X size={12} className="inline" aria-hidden /></button>}
+            {savedOnly && <button className="rounded-full border border-line px-3 py-1.5 type-caption text-ink" onClick={() => setSavedOnly(false)}>Saved <X size={12} className="inline" aria-hidden /></button>}
+          </div>
+        )}
+        <div className="flex flex-wrap gap-x-6 gap-y-3">
+          <label className="flex min-h-11 items-center gap-2 type-body-sm text-ink">
+            <Switch checked={includeApplied} onCheckedChange={setIncludeApplied} /> Include gigs I applied to
+          </label>
+          <label className="flex min-h-11 items-center gap-2 type-body-sm text-ink">
+            <Switch checked={savedOnly} onCheckedChange={setSavedOnly} /> Saved gigs only
+          </label>
+        </div>
       </div>
-      <p className="type-body-sm text-ink-secondary" aria-live="polite">{results.length} open {results.length === 1 ? "gig" : "gigs"}</p>
-      {results.length ? (
-        <div className="grid gap-4 xl:grid-cols-2">
-          {results.map((g) => {
-            const app = appByGig.get(g.id);
-            return <GigCard key={g.id} gig={g} to={`/artist/gigs/${g.id}`} footer={app ? <span className="flex items-center gap-2 type-body-sm text-ink-secondary">You applied <ApplicationStatusBadge status={app.status} /></span> : undefined} />;
-          })}
+
+      {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-status-error-border bg-status-error-soft p-4 type-body-sm text-ink">
+        <span>{error}</span>
+        <Button variant="outline" onClick={() => setReloadId((value) => value + 1)}>Retry</Button>
+      </div>}
+      <p className="type-body-sm text-ink-secondary" aria-live="polite">
+        {loading ? "Loading gigs…" : `${shown.length} ${shown.length === 1 ? "gig" : "gigs"} shown`}
+      </p>
+
+      {loading ? (
+        <div className="grid gap-4 xl:grid-cols-2" aria-label="Loading gigs">
+          {Array.from({ length: 4 }, (_, index) => <div key={index} className="h-56 animate-pulse rounded-xl bg-surface-low" />)}
         </div>
-      ) : open.length ? (
-        <EmptyState title="No gigs match these filters" description="Try a broader search or clear the filters." action={{ label: "Clear filters", onClick: clear }} />
+      ) : shown.length ? (
+        <>
+          <div className="grid gap-4 xl:grid-cols-2">
+            {shown.map((gig) => {
+              const application = appByGig.get(gig.id);
+              return (
+                <GigCard
+                  key={gig.id}
+                  gig={gig}
+                  to={`/artist/gigs/${gig.id}`}
+                  footer={
+                    <div className="space-y-3">
+                      {gig.matchReasons.length > 0 && <div className="flex flex-wrap gap-2" aria-label="Why this matches">
+                        {gig.matchReasons.map((reason) => <span key={reason} className="rounded-full bg-surface-low px-2.5 py-1 type-caption text-ink-secondary">{reason}</span>)}
+                      </div>}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        {application
+                          ? <span className="flex items-center gap-2 type-body-sm text-ink-secondary">You applied <ApplicationStatusBadge status={application.status} /></span>
+                          : <span className="type-caption text-ink-secondary">{categoryLabel(gig.category)}</span>}
+                        <Button variant="outline" size="sm" disabled={pendingWrites > 0} aria-pressed={gig.saved} onClick={() => void toggleSaved(gig)}>
+                          <Heart weight={gig.saved ? "fill" : "regular"} aria-hidden />
+                          {gig.saved ? "Saved" : "Save gig"}
+                        </Button>
+                      </div>
+                    </div>
+                  }
+                />
+              );
+            })}
+          </div>
+          {page.nextCursor && !savedOnly && <div className="flex justify-center">
+            <Button variant="outline" onClick={() => void loadMore()} disabled={loadingMore}>
+              {loadingMore ? "Loading…" : "Load more"}
+            </Button>
+          </div>}
+        </>
       ) : (
-        <EmptyState title="No open gigs right now" description="New briefs are posted regularly. Make sure your profile is complete so clients can also find and contact you directly." action={{ label: "Improve my profile", to: "/artist/profile" }} />
+        <EmptyState
+          title="No gigs match yet — widen your city or categories"
+          description="Try removing a filter to see more open opportunities."
+          action={{ label: "Reset filters", onClick: clear }}
+        />
       )}
     </div>
   );

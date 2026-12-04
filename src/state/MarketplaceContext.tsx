@@ -7,6 +7,8 @@ import { identifyPostHogUser, resetPostHogUser } from "../lib/posthog";
 const EMPTY_SNAPSHOT: MarketplaceSnapshot = {
   viewer: null,
   settings: null,
+  notificationPrefs: null,
+  unreadNotificationCount: 0,
   artists: [],
   myArtistProfile: null,
   myClientProfile: null,

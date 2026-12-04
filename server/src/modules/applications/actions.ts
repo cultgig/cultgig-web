@@ -1,0 +1,351 @@
+import { startSession, Types, type ClientSession } from "mongoose";
+import {
+  assertApplicationDraft,
+  DAILY_APPLICATION_LIMIT,
+  DUPLICATE_APPLICATION_MESSAGE,
+} from "../../../../src/domain/applications";
+import { istDateOnly } from "../../../../src/domain/availability";
+import { computeBookingFees } from "../../../../src/domain/fees";
+import { assertApplicationTransition, assertCanApply } from "../../../../src/domain/gigs";
+import { formatPaise } from "../../../../src/domain/money";
+import { OFFER_EXPIRY_HOURS } from "../../../../src/domain/timers";
+import type { ApplicationPage } from "../../../../src/services/backend/types";
+import type { ApplicationStatus, GigApplication } from "../../../../src/types/marketplace";
+import { DomainError } from "../../lib/errors";
+import type { AuthenticatedUser } from "../../middleware/auth";
+import {
+  ApplicationModel,
+  ApplicationQuotaModel,
+  ArtistProfileModel,
+  BookingModel,
+  ConversationModel,
+  GigModel,
+  MessageModel,
+  OfferModel,
+  ServiceModel,
+} from "../../models/Marketplace";
+import { UserModel } from "../../models/User";
+import { assertOwns } from "../../rpc/ownership";
+import { availabilityData } from "../availability/actions";
+import { notify } from "../notifications";
+
+const PAGE_SIZE = 20;
+const STATUSES: readonly ApplicationStatus[] = ["submitted", "shortlisted", "in_negotiation", "accepted", "declined", "withdrawn"];
+const OPEN_STATUSES: readonly ApplicationStatus[] = ["submitted", "shortlisted", "in_negotiation"];
+
+const DATE_PROBLEMS = {
+  past: "The event date has already passed.",
+  lead_time: "The event date is sooner than the notice period on your calendar.",
+  weekday_off: "You've marked that weekday as unavailable.",
+  blocked: "You've blocked the event date on your calendar.",
+  fully_booked: "You're already fully booked on the event date.",
+} as const;
+
+export interface ApplyInput {
+  gigId: string;
+  coverNote: string;
+  quotePaise: number;
+  serviceId?: string;
+}
+
+async function inTransaction<T>(work: (session: ClientSession) => Promise<T>): Promise<T> {
+  const session = await startSession();
+  try {
+    return await session.withTransaction(() => work(session));
+  } finally {
+    await session.endSession();
+  }
+}
+
+async function ownProfile(user: AuthenticatedUser) {
+  const profile = await ArtistProfileModel.findOne({ userId: new Types.ObjectId(user.id) })
+    .select("_id userId displayName status").lean().exec();
+  if (!profile) throw new DomainError("not_found", "Your artist profile could not be found.");
+  return profile;
+}
+
+/** Records a message in the thread and marks it unread for the other person. */
+async function postSystemMessage(
+  conversationId: Types.ObjectId,
+  recipientId: Types.ObjectId,
+  body: string,
+  session: ClientSession,
+) {
+  const [message] = await MessageModel.create([{ conversationId, kind: "system", system: true, body }], { session });
+  await ConversationModel.updateOne(
+    { _id: conversationId },
+    {
+      $set: { lastMessageAt: message!.createdAt, lastMessagePreview: body.slice(0, 240) },
+      $inc: { [`unread.${String(recipientId)}`]: 1 },
+    },
+    { session },
+  ).exec();
+}
+
+export async function applyToGig(user: AuthenticatedUser, input: ApplyInput, now = new Date()): Promise<GigApplication> {
+  const artistUserId = new Types.ObjectId(user.id);
+  const profile = await ownProfile(user);
+  if (profile.status !== "published") {
+    throw new DomainError("invalid_transition", "Publish your artist profile before applying to gigs.");
+  }
+
+  const gig = await GigModel.findById(input.gigId)
+    .select("_id clientId title city eventDate startTime status expiresAt").lean().exec();
+  const client = gig
+    ? await UserModel.findOne({ _id: gig.clientId, status: "active" }).select("_id").lean().exec()
+    : null;
+  if (!gig || !client || gig.status === "draft") throw new DomainError("not_found", "This gig isn't available.");
+
+  const existing = await ApplicationModel.exists({ gigId: gig._id, artistId: profile._id });
+  assertCanApply({
+    gig: {
+      id: String(gig._id),
+      clientId: String(gig.clientId),
+      status: gig.status,
+      applicationDeadline: gig.expiresAt.toISOString(),
+    },
+    artistProfileId: String(profile._id),
+    artistUserId: user.id,
+    existing: existing ? [{ gigId: String(gig._id), artistProfileId: String(profile._id) }] : [],
+    today: now.toISOString(),
+  });
+
+  const coverNote = input.coverNote.trim();
+  assertApplicationDraft({ coverNote, quotePaise: input.quotePaise });
+
+  const serviceId = input.serviceId ? new Types.ObjectId(input.serviceId) : undefined;
+  if (serviceId && !(await ServiceModel.exists({ _id: serviceId, artistId: profile._id, isActive: true }))) {
+    throw new DomainError("invalid_input", "Choose one of your active services.");
+  }
+
+  const { dates } = await availabilityData(profile._id, artistUserId, { from: gig.eventDate, to: gig.eventDate });
+  const date = dates[0]!;
+  if (!date.available) throw new DomainError("conflict", DATE_PROBLEMS[date.reason!]);
+
+  const fees = computeBookingFees(input.quotePaise);
+  const quota = { artistId: profile._id, day: istDateOnly(now) };
+  // Created outside the transaction: two first-time upserts inside one would abort instead of retrying.
+  await ApplicationQuotaModel.updateOne(quota, { $setOnInsert: { ...quota, count: 0 } }, { upsert: true })
+    .exec()
+    .catch((error: unknown) => { if ((error as { code?: number }).code !== 11000) throw error; });
+
+  try {
+    return await inTransaction(async (session) => {
+      const counted = await ApplicationQuotaModel.updateOne(
+        { ...quota, count: { $lt: DAILY_APPLICATION_LIMIT } },
+        { $inc: { count: 1 } },
+        { session },
+      ).exec();
+      if (!counted.modifiedCount) {
+        throw new DomainError("rate_limited", `You can send up to ${DAILY_APPLICATION_LIMIT} applications a day. Try again tomorrow.`);
+      }
+
+      const [application] = await ApplicationModel.create([{
+        gigId: gig._id,
+        artistId: profile._id,
+        coverNote,
+        quotePaise: input.quotePaise,
+        serviceId,
+        status: "submitted",
+      }], { session });
+
+      const [booking] = await BookingModel.create([{
+        artistId: artistUserId,
+        clientId: gig.clientId,
+        gigId: gig._id,
+        applicationId: application!._id,
+        serviceId,
+        status: "proposal_received",
+        eventDate: gig.eventDate,
+        eventTime: gig.startTime,
+        // Derived again from the date and time by the model's validate hook.
+        eventStartsAt: now,
+        city: gig.city,
+        agreedPaise: input.quotePaise,
+        feeSnapshot: fees,
+      }], { session });
+
+      const expiresAt = new Date(now.valueOf() + OFFER_EXPIRY_HOURS * 3_600_000);
+      await OfferModel.create([{
+        bookingId: booking!._id,
+        version: 1,
+        fromRole: "artist",
+        amountPaise: input.quotePaise,
+        message: coverNote,
+        status: "pending",
+        expiresAt,
+      }], { session });
+
+      const [conversation] = await ConversationModel.create([{
+        participants: [artistUserId, gig.clientId],
+        context: { type: "booking", refId: booking!._id },
+      }], { session });
+
+      await postSystemMessage(
+        conversation!._id,
+        gig.clientId,
+        `${profile.displayName} applied to "${gig.title}" with a quote of ${formatPaise(input.quotePaise)}`,
+        session,
+      );
+
+      await notify({
+        userId: String(gig.clientId),
+        type: "application",
+        title: `New application from ${profile.displayName}`.slice(0, 160),
+        body: `${gig.title} · quote ${formatPaise(input.quotePaise)}`.slice(0, 1_000),
+        link: `/client/gigs/${String(gig._id)}`,
+        dedupeKey: `application:${String(application!._id)}:submitted`,
+        session,
+      });
+
+      return {
+        id: String(application!._id),
+        gigId: String(gig._id),
+        artistProfileId: String(profile._id),
+        artistUserId: user.clerkUserId,
+        message: coverNote,
+        quotedAmountPaise: input.quotePaise,
+        scopeSummary: "",
+        portfolioItemIds: [],
+        availabilityConfirmed: true,
+        travelCostPaise: 0,
+        equipmentNotes: "",
+        validUntil: expiresAt.toISOString(),
+        status: "submitted" as const,
+        conversationId: String(conversation!._id),
+        createdAt: application!.createdAt.toISOString(),
+        updatedAt: application!.updatedAt.toISOString(),
+      };
+    });
+  } catch (error) {
+    const duplicate = error as { code?: number; keyPattern?: Record<string, unknown> };
+    if (duplicate.code === 11000 && duplicate.keyPattern?.gigId) {
+      throw new DomainError("duplicate", DUPLICATE_APPLICATION_MESSAGE);
+    }
+    throw error;
+  }
+}
+
+export async function withdrawApplication(user: AuthenticatedUser, applicationId: string) {
+  const found = await ApplicationModel.findById(applicationId).select("_id artistId gigId").lean().exec();
+  if (!found) throw new DomainError("not_found", "The requested resource could not be found.");
+  const profile = await ArtistProfileModel.findById(found.artistId).select("userId displayName").lean().exec();
+  if (!profile) throw new DomainError("not_found", "The requested resource could not be found.");
+  assertOwns({ ownerUserId: profile.userId }, user);
+  const gig = await GigModel.findById(found.gigId).select("clientId title").lean().exec();
+
+  await inTransaction(async (session) => {
+    const application = await ApplicationModel.findById(found._id).select("status").session(session).lean().exec();
+    if (!application) throw new DomainError("not_found", "The requested resource could not be found.");
+    const booking = await BookingModel.findOne({ applicationId: found._id }).select("_id").session(session).lean().exec();
+    if (booking && await OfferModel.exists({ bookingId: booking._id, status: "accepted" }).session(session)) {
+      throw new DomainError("already_accepted", "An offer has already been accepted, so this application can't be withdrawn.");
+    }
+    assertApplicationTransition(application.status, "withdrawn", "artist");
+
+    await ApplicationModel.updateOne({ _id: found._id }, { $set: { status: "withdrawn" } }, { session }).exec();
+
+    const conversation = booking
+      ? await ConversationModel.findOne({ "context.refId": booking._id, participants: profile.userId })
+        .select("_id").session(session).lean().exec()
+      : null;
+    if (booking) {
+      await OfferModel.updateMany({ bookingId: booking._id, status: "pending" }, { $set: { status: "withdrawn" } }, { session }).exec();
+    }
+    if (!gig) return;
+    if (conversation) {
+      await postSystemMessage(conversation._id, gig.clientId, `${profile.displayName} withdrew this application`, session);
+    }
+    await notify({
+      userId: String(gig.clientId),
+      type: "application",
+      title: `${profile.displayName} withdrew their application`.slice(0, 160),
+      body: gig.title,
+      link: `/client/gigs/${String(found.gigId)}`,
+      dedupeKey: `application:${String(found._id)}:withdrawn`,
+      session,
+    });
+  });
+  return { withdrawn: true as const };
+}
+
+function decodeCursor(cursor: string): { createdAt: Date; id: Types.ObjectId } {
+  const [createdAt, id] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
+  const date = new Date(createdAt ?? "");
+  if (!id || !Types.ObjectId.isValid(id) || Number.isNaN(date.valueOf())) {
+    throw new DomainError("invalid_input", "This list has changed. Refresh and try again.");
+  }
+  return { createdAt: date, id: new Types.ObjectId(id) };
+}
+
+export async function listMyApplications(
+  user: AuthenticatedUser,
+  input: { status?: ApplicationStatus; cursor?: string } = {},
+): Promise<ApplicationPage> {
+  const profile = await ownProfile(user);
+  const cursor = input.cursor ? decodeCursor(input.cursor) : null;
+  const [rows, grouped] = await Promise.all([
+    ApplicationModel.find({
+      artistId: profile._id,
+      ...(input.status ? { status: input.status } : {}),
+      ...(cursor ? { $or: [{ createdAt: { $lt: cursor.createdAt } }, { createdAt: cursor.createdAt, _id: { $lt: cursor.id } }] } : {}),
+    }).sort({ createdAt: -1, _id: -1 }).limit(PAGE_SIZE + 1).lean().exec(),
+    ApplicationModel.aggregate<{ _id: ApplicationStatus; count: number }>([
+      { $match: { artistId: profile._id } },
+      { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]),
+  ]);
+  const page = rows.slice(0, PAGE_SIZE);
+
+  const [gigs, bookings] = await Promise.all([
+    GigModel.find({ _id: { $in: page.map((row) => row.gigId) } })
+      .select("_id clientId title eventDate city status").lean().exec(),
+    BookingModel.find({ applicationId: { $in: page.map((row) => row._id) } })
+      .select("_id applicationId").lean().exec(),
+  ]);
+  const [clients, conversations] = await Promise.all([
+    UserModel.find({ _id: { $in: gigs.map((gig) => gig.clientId) } }).select("_id name").lean().exec(),
+    ConversationModel.find({ participants: new Types.ObjectId(user.id), "context.refId": { $in: bookings.map((b) => b._id) } })
+      .select("_id context lastMessageAt").lean().exec(),
+  ]);
+  const gigById = new Map(gigs.map((gig) => [String(gig._id), gig]));
+  const clientNames = new Map(clients.map((client) => [String(client._id), client.name]));
+  const conversationByBooking = new Map(conversations.map((c) => [String(c.context.refId), c]));
+  const conversationByApplication = new Map(
+    bookings.map((b) => [String(b.applicationId), conversationByBooking.get(String(b._id))]),
+  );
+
+  const counts = Object.fromEntries(STATUSES.map((status) => [status, 0])) as ApplicationPage["counts"];
+  for (const group of grouped) counts[group._id] = group.count;
+
+  const last = page.at(-1);
+  return {
+    items: page.map((row) => {
+      const gig = gigById.get(String(row.gigId));
+      const conversation = conversationByApplication.get(String(row._id));
+      const lastActivity = Math.max(row.updatedAt.valueOf(), conversation?.lastMessageAt?.valueOf() ?? 0);
+      const status = row.status as ApplicationStatus;
+      return {
+        id: String(row._id),
+        gigId: String(row.gigId),
+        gig: gig ? {
+          title: gig.title,
+          eventDate: gig.eventDate,
+          city: gig.city,
+          clientDisplayName: clientNames.get(String(gig.clientId))?.split(/\s+/)[0] || "Client",
+        } : null,
+        coverNote: row.coverNote,
+        quotePaise: row.quotePaise,
+        status,
+        conversationId: conversation ? String(conversation._id) : null,
+        canWithdraw: OPEN_STATUSES.includes(status),
+        createdAt: row.createdAt.toISOString(),
+        lastActivityAt: new Date(lastActivity).toISOString(),
+      };
+    }),
+    nextCursor: rows.length > PAGE_SIZE && last
+      ? Buffer.from(`${last.createdAt.toISOString()}|${String(last._id)}`).toString("base64url")
+      : null,
+    counts,
+  };
+}

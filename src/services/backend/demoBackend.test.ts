@@ -253,9 +253,9 @@ describe("gigs and applications", () => {
     await b.auth.signInAsDemoUser!("demo-client-zoe");
     const gig = await b.market.saveGig(gigInput(), { publish: true });
     await b.auth.signInAsDemoUser!("demo-artist-rhea");
-    const input = { gigId: gig.id, message: "I'd love to play your launch with my full band.", quotedAmountPaise: 4_000_000, scopeSummary: "Two sets", portfolioItemIds: ["pf-rhea-1", "not-mine"], availabilityConfirmed: true, travelCostPaise: 0, equipmentNotes: "", validUntil: day(9) };
+    const input = { gigId: gig.id, coverNote: "I'd love to play your launch with my full band.", quotePaise: 4_000_000 };
     const app = await b.market.applyToGig(input);
-    expect(app.portfolioItemIds).toEqual(["pf-rhea-1"]);
+    expect(app.conversationId).toBeTruthy();
     await expect(b.market.applyToGig(input)).rejects.toMatchObject({ code: "duplicate" });
     // Artist can't shortlist themselves.
     await expect(b.market.setApplicationStatus(app.id, "shortlisted")).rejects.toMatchObject({ code: "not_found" });
@@ -269,11 +269,31 @@ describe("gigs and applications", () => {
     expect(snap.applications.find((a) => a.id === app.id)?.status).toBe("in_negotiation");
   });
 
+  it("opens a thread on apply, lists the application and closes the offer on withdrawal", async () => {
+    const b = makeBackend();
+    await b.auth.signInAsDemoUser!("demo-client-zoe");
+    const gig = await b.market.saveGig(gigInput(), { publish: true });
+    await b.auth.signInAsDemoUser!("demo-artist-rhea");
+    const coverNote = "I played a similar launch last month with my full band.";
+    await expect(b.market.applyToGig({ gigId: gig.id, coverNote: `${coverNote} Call 9876543210`, quotePaise: 4_000_000 }))
+      .rejects.toMatchObject({ code: "invalid_input" });
+    const app = await b.market.applyToGig({ gigId: gig.id, coverNote, quotePaise: 4_000_000 });
+
+    const listed = await b.market.listMyApplications({ status: "submitted" });
+    expect(listed.items.find((item) => item.id === app.id)).toMatchObject({ canWithdraw: true, conversationId: app.conversationId });
+
+    await b.market.withdrawApplication(app.id);
+    const thread = (await b.market.snapshot()).conversations.find((c) => c.id === app.conversationId)!;
+    expect(thread.proposals.map((p) => p.status)).toEqual(["withdrawn"]);
+    expect((await b.market.listMyApplications()).counts.withdrawn).toBe(1);
+    await expect(b.market.applyToGig({ gigId: gig.id, coverNote, quotePaise: 4_000_000 })).rejects.toMatchObject({ code: "duplicate" });
+  });
+
   it("stops applications to closed gigs and to your own gig", async () => {
     const b = makeBackend();
     await b.auth.signInAsDemoUser!("demo-artist-meera"); // Meera has both roles.
     const own = await b.market.saveGig(gigInput({ category: "makeup-and-beauty" }), { publish: true });
-    const input = { gigId: own.id, message: "Applying to my own gig should not be possible.", quotedAmountPaise: 100_00, scopeSummary: "", portfolioItemIds: [], availabilityConfirmed: true, travelCostPaise: 0, equipmentNotes: "", validUntil: day(5) };
+    const input = { gigId: own.id, coverNote: "Applying to my own gig should not be possible.", quotePaise: 100_00 };
     await expect(b.market.applyToGig(input)).rejects.toMatchObject({ code: "forbidden" });
     await b.auth.signInAsDemoUser!("demo-client-zoe");
     await b.market.setGigStatus("gig-terrace-acoustic", "closed");
@@ -291,7 +311,7 @@ describe("direct hiring", () => {
 
   it("starts an inquiry and negotiates to a booking", async () => {
     const inquiry = { eventTitle: "Sangeet hosting", eventType: "Sangeet", eventDate: day(30), eventTime: "19:00", city: "Jaipur", venue: "Home", duration: "3 hours", requirements: "Bilingual", estimatedBudgetInr: 20000 };
-    const conversationId = await b.market.startInquiry({ artistProfileId: "artist-rohan", inquiry, message: "Would you be available to host our sangeet?" });
+    const conversationId = await b.market.createInquiry({ artistProfileId: "artist-rohan", inquiry, message: "Would you be available to host our sangeet?" });
     await b.auth.signInAsDemoUser!("demo-artist-rohan");
     await b.market.sendProposal(conversationId, draft(25000));
     await b.auth.signInAsDemoUser!("demo-client-aarav");
@@ -308,6 +328,6 @@ describe("direct hiring", () => {
 
   it("validates inquiries", async () => {
     const bad = { eventTitle: "", eventType: "", eventDate: day(-2), eventTime: "", city: "", venue: "", duration: "", requirements: "", estimatedBudgetInr: null };
-    await expect(b.market.startInquiry({ artistProfileId: "artist-rohan", inquiry: bad, message: "hello there!" })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(b.market.createInquiry({ artistProfileId: "artist-rohan", inquiry: bad, message: "hello there!" })).rejects.toMatchObject({ code: "invalid_input" });
   });
 });

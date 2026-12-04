@@ -1,4 +1,5 @@
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
+import type { BookingActionFlags } from "../../domain/bookings";
 import type { GigDraftInput } from "../../domain/gigs";
 import type { MediaPurpose } from "../../domain/mediaLimits";
 import type {
@@ -6,6 +7,8 @@ import type {
   ArtistProfile,
   BookingLifecycleStatus,
   BookingRecord,
+  BookingTimelineEvent,
+  ChatMessage,
   ClientProfile,
   ConversationThread,
   EventGig,
@@ -15,6 +18,7 @@ import type {
   MarketplaceNotification,
   MarketplaceRole,
   OnboardingState,
+  PaymentStatus,
   PortfolioItem,
   PortfolioMediaType,
   CategorySlug,
@@ -35,6 +39,8 @@ import type {
 export interface MarketplaceSnapshot {
   viewer: UserAccount | null;
   settings: UserSettings | null;
+  notificationPrefs: { eventReminderEmail: boolean } | null;
+  unreadNotificationCount: number;
   /** Published public artist profiles (plus the viewer's own profile even if unpublished). */
   artists: ArtistProfile[];
   myArtistProfile: ArtistProfile | null;
@@ -49,6 +55,23 @@ export interface MarketplaceSnapshot {
   savedArtistIds: string[];
   reviews: Review[];
   supportTickets: SupportTicket[];
+}
+
+export interface ChatConversationListItem {
+  id: string;
+  context: { type: "gig" | "inquiry" | "booking"; refId: string };
+  subject: string;
+  lastMessagePreview: string;
+  lastMessageAt: string | null;
+  unreadCount: number;
+  otherParticipant: { id: string; name: string; avatarUrl: string };
+  contactsUnlocked: boolean;
+  otherContactPhone?: string;
+}
+
+export interface ChatMessagePage {
+  items: ChatMessage[];
+  nextCursor: string | null;
 }
 
 /** The signed-in account's roles and onboarding progress, as the server records them. */
@@ -208,6 +231,8 @@ export type PublicArtistProfile = Omit<
   | "isSample"
   | "published"
   | "typicalPriceBand"
+  | "replySpeed"
+  | "responseStats"
   | "publishGate"
   | "tattooHygieneConfirmedAt"
   | "slugChangedAt"
@@ -278,6 +303,29 @@ export interface ServiceInput {
   travelFeePaise: number;
 }
 
+export interface ArtistAvailabilityRules {
+  weekly: { day: number; available: boolean }[];
+  leadTimeDays: number;
+  maxBookingsPerDay: number;
+}
+
+export interface ArtistAvailabilityDate {
+  date: string;
+  available: boolean;
+  reason?: "past" | "lead_time" | "weekday_off" | "blocked" | "fully_booked";
+}
+
+export interface ArtistAvailability {
+  rules: ArtistAvailabilityRules;
+  dates: ArtistAvailabilityDate[];
+  blockedDates: { date: string; reason: "manual" | "booking" | "hold"; note?: string }[];
+  bookings: { id: string; date: string; title: string; status: BookingLifecycleStatus }[];
+}
+
+export interface PublicAvailability {
+  dates: { date: string; available: boolean }[];
+}
+
 export interface MediaApi {
   upload(
     file: File,
@@ -289,14 +337,141 @@ export interface MediaApi {
 
 export interface ApplicationInput {
   gigId: string;
+  coverNote: string;
+  quotePaise: number;
+  serviceId?: string;
+}
+
+export interface MyApplication {
+  id: string;
+  gigId: string;
+  /** Null when the client has removed the gig. */
+  gig: { title: string; eventDate: string; city: string; clientDisplayName: string } | null;
+  coverNote: string;
+  quotePaise: number;
+  status: ApplicationStatus;
+  conversationId: string | null;
+  canWithdraw: boolean;
+  createdAt: string;
+  lastActivityAt: string;
+}
+
+export interface ApplicationPage {
+  items: MyApplication[];
+  nextCursor: string | null;
+  /** Totals per status across all pages. */
+  counts: Record<ApplicationStatus, number>;
+}
+
+export interface ArtistInquiry {
+  id: string;
+  conversationId: string;
+  clientDisplayName: string;
+  eventTitle: string;
+  eventType: string;
+  eventDate: string;
+  eventTime: string;
+  city: string;
+  venue: string;
+  duration: string;
+  requirements: string;
+  budgetPaise: number | null;
   message: string;
-  quotedAmountPaise: number;
-  scopeSummary: string;
-  portfolioItemIds: string[];
-  availabilityConfirmed: boolean;
-  travelCostPaise: number;
-  equipmentNotes: string;
-  validUntil: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export type InquiryResponseInput =
+  | { inquiryId: string; kind: "send_offer"; amountPaise: number; message: string; validityHours?: 24 | 48 | 72 }
+  | { inquiryId: string; kind: "ask_question"; message: string }
+  | { inquiryId: string; kind: "decline"; message: string; declineReason: import("../../domain/inquiries").InquiryDeclineReason };
+
+export interface InquiryResponseResult {
+  kind: InquiryResponseInput["kind"];
+  conversationId: string;
+  bookingId?: string;
+}
+
+export interface BookingListFilters {
+  status?: BookingLifecycleStatus | BookingLifecycleStatus[];
+  /** Limit to bookings where the viewer is the artist, or the client. */
+  role?: MarketplaceRole;
+  /** `YYYY-MM`, for the calendar view. */
+  month?: string;
+  cursor?: string;
+}
+
+export interface BookingListItem {
+  id: string;
+  isSample: boolean;
+  title: string;
+  status: BookingLifecycleStatus;
+  paymentStatus: PaymentStatus;
+  viewerRole: MarketplaceRole;
+  otherPartyName: string;
+  eventDate: string;
+  /** `HH:mm` in IST; empty when unknown. */
+  eventTime: string;
+  city: string;
+  /** What the viewer pays (client) or receives (artist). */
+  amountPaise: number;
+  paymentDueAt: string | null;
+  completionDueAt: string | null;
+}
+
+export interface BookingPage {
+  items: BookingListItem[];
+  nextCursor: string | null;
+  /** Totals per status for the chosen role, across all pages. */
+  counts: Partial<Record<BookingLifecycleStatus, number>>;
+}
+
+export interface BookingDetails extends BookingListItem {
+  conversationId: string | null;
+  artistSlug: string;
+  money: { agreedPaise: number; feePaise: number; netPaise: number };
+  offerVersion: number | null;
+  duration: string;
+  deliverables: string;
+  inclusions: string[];
+  exclusions: string[];
+  cancellationTerms: string;
+  cancellationReason: string | null;
+  timeline: BookingTimelineEvent[];
+  /** The other participant's details. Null until the booking is confirmed and contacts are unlocked. */
+  contact: { email: string; phone: string | null } | null;
+  /** The viewer has an open problem report on this booking. */
+  problemReported: boolean;
+  actions: BookingActionFlags;
+}
+
+export type GigSort = "best_match" | "newest" | "closing_soon" | "highest_budget";
+
+export interface OpenGigFilters {
+  q?: string;
+  category?: CategorySlug;
+  city?: string;
+  from?: string;
+  to?: string;
+  minimumBudgetPaise?: number;
+  sort?: GigSort;
+  includeApplied?: boolean;
+  cursor?: string;
+}
+
+export interface ArtistGig extends Omit<EventGig, "clientId" | "clientType"> {
+  clientGigCount: number;
+  matchScore: number;
+  matchReasons: string[];
+  saved: boolean;
+  applied: boolean;
+  dateBookable: boolean;
+  dateConflictReason?: string;
+}
+
+export interface OpenGigPage {
+  items: ArtistGig[];
+  nextCursor: string | null;
 }
 
 export interface MarketplaceApi {
@@ -305,7 +480,7 @@ export interface MarketplaceApi {
 
   // Account & roles
   me(): Promise<SessionProfile>;
-  updateAccount(patch: Partial<Pick<UserAccount, "displayName" | "phone" | "city" | "avatarUrl">>): Promise<void>;
+  updateAccount(patch: Partial<Pick<UserAccount, "displayName" | "contactPhone" | "city" | "avatarUrl">>): Promise<void>;
   setActiveRole(role: MarketplaceRole): Promise<void>;
   addRole(role: MarketplaceRole): Promise<void>;
   updateSettings(patch: Partial<Omit<UserSettings, "userId">>): Promise<void>;
@@ -338,6 +513,11 @@ export interface MarketplaceApi {
   reorderPortfolio(orderedIds: string[]): Promise<void>;
   setCoverItem(itemId: string): Promise<void>;
   setUnavailableDates(dates: string[]): Promise<void>;
+  getMyAvailability(from: string, to: string): Promise<ArtistAvailability>;
+  saveAvailabilityRules(rules: ArtistAvailabilityRules): Promise<void>;
+  blockDates(dates: string[], reason?: string): Promise<void>;
+  unblockDates(dates: string[]): Promise<void>;
+  getPublicAvailability(slug: string, from: string, to: string): Promise<PublicAvailability>;
 
   // Client
   toggleSavedArtist(artistProfileId: string): Promise<boolean>;
@@ -345,34 +525,55 @@ export interface MarketplaceApi {
   // Gigs
   saveGig(input: GigDraftInput, options: { gigId?: string; publish: boolean }): Promise<EventGig>;
   setGigStatus(gigId: string, status: GigStatus): Promise<void>;
+  listOpenGigs(filters?: OpenGigFilters): Promise<OpenGigPage>;
+  getGig(gigId: string): Promise<ArtistGig>;
+  saveOpenGig(gigId: string): Promise<{ saved: true }>;
+  unsaveGig(gigId: string): Promise<{ saved: false }>;
+  listSavedGigs(): Promise<ArtistGig[]>;
 
   // Applications
   applyToGig(input: ApplicationInput): Promise<GigApplication>;
   withdrawApplication(applicationId: string): Promise<void>;
+  listMyApplications(filters?: { status?: ApplicationStatus; cursor?: string }): Promise<ApplicationPage>;
   setApplicationStatus(applicationId: string, status: Extract<ApplicationStatus, "shortlisted" | "declined">): Promise<void>;
   openApplicationConversation(applicationId: string): Promise<string>;
 
   // Conversations & proposals
-  startInquiry(params: { artistProfileId: string; inquiry: InquiryDetails; message: string }): Promise<string>;
+  listConversations(): Promise<ChatConversationListItem[]>;
+  getMessages(conversationId: string, afterCursor?: string, limit?: number): Promise<ChatMessagePage>;
+  listMyInquiries(): Promise<ArtistInquiry[]>;
+  respondToInquiry(input: InquiryResponseInput): Promise<InquiryResponseResult>;
+  createInquiry(params: { artistProfileId: string; inquiry: InquiryDetails; message: string }): Promise<string>;
   sendMessage(
     conversationId: string,
     body: string,
     attachments?: { publicId: string; url: string; kind: "image" }[],
-  ): Promise<void>;
+  ): Promise<ChatMessage>;
   markConversationRead(conversationId: string): Promise<void>;
+  blockConversation(conversationId: string): Promise<void>;
   sendProposal(conversationId: string, draft: ProposalDraft): Promise<void>;
   respondToProposal(conversationId: string, proposalId: string, expectedVersion: number, response: ProposalResponse): Promise<string | null>;
   withdrawProposal(conversationId: string, proposalId: string): Promise<void>;
 
   // Bookings & payments
+  listMyBookings(filters?: BookingListFilters): Promise<BookingPage>;
+  getBooking(bookingId: string): Promise<BookingDetails>;
+  markEventStarted(bookingId: string): Promise<void>;
+  markEventCompleted(bookingId: string): Promise<void>;
+  /** Records a report for support; also opens a dispute when work is under way. */
+  reportProblem(bookingId: string, reason: string): Promise<{ disputed: boolean }>;
   transitionBooking(bookingId: string, to: BookingLifecycleStatus, reason?: string): Promise<void>;
   /** Demo mode only: confirm without collecting money. Production confirmation comes from a verified payment webhook. */
   confirmBookingWithoutPayment(bookingId: string): Promise<void>;
   createPaymentOrder(bookingId: string): Promise<{ orderId: string; amountPaise: number }>;
 
   // Notifications
+  updateNotificationPrefs(patch: { eventReminderEmail: boolean }): Promise<void>;
+  listNotifications(): Promise<MarketplaceNotification[]>;
   markNotificationRead(notificationId: string): Promise<void>;
+  markAllRead(): Promise<void>;
   markAllNotificationsRead(): Promise<void>;
+  getEmailQuota(): Promise<{ day: string; count: number; limit: number }>;
 
   // Trust & safety
   submitReview(bookingId: string, ratings: ReviewRatings, text: string): Promise<void>;

@@ -1,25 +1,38 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { Router } from "express";
+import rateLimit from "express-rate-limit";
 import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
-import { cleanupMediaAssets } from "../modules/media/actions";
+import { runDueJobs } from "../modules/jobs";
 import { mediaAdapterForRequest } from "./media";
 
-export const jobsRouter = Router();
+/** Compare digests so the comparison is constant-time whatever length was sent. */
+function isCronSecret(supplied: string): boolean {
+  if (!env.CRON_SECRET) return false;
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return timingSafeEqual(digest(supplied), digest(env.CRON_SECRET));
+}
 
-jobsRouter.post("/run", async (request, response, next) => {
-  const expected = env.CRON_SECRET;
-  const supplied = request.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-  const expectedBuffer = Buffer.from(expected ?? "");
-  const suppliedBuffer = Buffer.from(supplied);
-  if (!expected || expectedBuffer.length !== suppliedBuffer.length || !timingSafeEqual(expectedBuffer, suppliedBuffer)) {
-    next(new DomainError("unauthenticated", "A valid cron credential is required."));
-    return;
-  }
-  try {
-    const removed = await cleanupMediaAssets(mediaAdapterForRequest(request));
-    response.json({ ok: true, data: { mediaAssetsRemoved: removed } });
-  } catch (error) {
-    next(error);
-  }
-});
+export function createJobsRouter(run: typeof runDueJobs = runDueJobs): Router {
+  const router = Router();
+  router.use(rateLimit({
+    windowMs: 60_000,
+    limit: 10,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    handler: (_request, _response, next) => next(new DomainError("rate_limited", "Too many job requests.")),
+  }));
+  router.post("/run", async (request, response, next) => {
+    if (!isCronSecret(request.get("x-cron-secret") ?? "")) {
+      next(new DomainError("unauthenticated", "A valid cron credential is required."));
+      return;
+    }
+    try {
+      const summary = await run(new Date(), { media: mediaAdapterForRequest(request) });
+      response.json({ ok: true, data: summary ?? { skipped: true } });
+    } catch (error) {
+      next(error);
+    }
+  });
+  return router;
+}

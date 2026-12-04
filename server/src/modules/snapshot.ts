@@ -1,8 +1,9 @@
 import { Types } from "mongoose";
-import type { CategorySlug, MarketplaceRole, PortfolioKind, ProposalStatus } from "../../../src/types/marketplace";
+import type { CategorySlug, ConversationThread, MarketplaceRole, PortfolioKind, ProposalStatus } from "../../../src/types/marketplace";
 import type { MarketplaceSnapshot } from "../../../src/services/backend/types";
 import { DomainError } from "../lib/errors";
 import { canPublish } from "../../../src/domain/canPublish";
+import { istDateOnly } from "../../../src/domain/availability";
 import { ApplicationModel, ArtistProfileModel, BlockedDateModel, BookingModel, ConversationModel, GigModel, InquiryModel, MessageModel, NotificationModel, OfferModel, PortfolioItemModel, ReviewModel, ServiceModel } from "../models/Marketplace";
 import { UserModel } from "../models/User";
 import {
@@ -17,6 +18,9 @@ const asDoc = (value: unknown): Doc => (value && typeof value === "object" ? val
 const idOf = (value: unknown): string => value == null ? "" : String(value);
 const stringOf = (value: unknown, fallback = ""): string => typeof value === "string" ? value : fallback;
 const numberOf = (value: unknown, fallback = 0): number => typeof value === "number" && Number.isFinite(value) ? value : fallback;
+const mapNumber = (value: unknown, key: string): number => value instanceof Map
+  ? numberOf(value.get(key))
+  : numberOf(asDoc(value)[key]);
 const arrayOf = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const dateOf = (value: unknown): Date | null => {
   const date = value instanceof Date ? value : typeof value === "string" ? new Date(value) : null;
@@ -29,7 +33,7 @@ const objectId = (value: string): Types.ObjectId | null => Types.ObjectId.isVali
 const categoryOf = (value: unknown): CategorySlug => stringOf(value, "other-creative-professionals") as CategorySlug;
 const proposalStatusOf = (value: unknown): ProposalStatus => {
   if (value === "declined") return "rejected";
-  if (value === "accepted" || value === "superseded" || value === "expired") return value;
+  if (value === "accepted" || value === "superseded" || value === "expired" || value === "withdrawn") return value;
   return "pending";
 };
 
@@ -47,6 +51,7 @@ function mapViewer(user: Doc): MarketplaceSnapshot["viewer"] {
     email: stringOf(user.email),
     displayName: stringOf(user.name),
     phone: "",
+    contactPhone: stringOf(user.contactPhone) || undefined,
     city: "",
     avatarUrl: stringOf(user.avatarUrl),
     emailVerified: false,
@@ -148,6 +153,18 @@ function mapArtist(
     ...(isOwner && typeof typicalPriceBand === "string" && (ONBOARDING_QUESTION_OPTIONS.typicalPriceBand as readonly string[]).includes(typicalPriceBand)
       ? { typicalPriceBand }
       : {}),
+    ...(isOwner && ["within_1_hour", "same_day", "next_day"].includes(String(quickAnswers.replySpeed))
+      ? { replySpeed: quickAnswers.replySpeed as "within_1_hour" | "same_day" | "next_day" }
+      : {}),
+    ...(isOwner ? {
+      responseStats: {
+        medianReplyMinutes: typeof asDoc(profile.responseStats).medianReplyMinutes === "number"
+          ? asDoc(profile.responseStats).medianReplyMinutes as number
+          : null,
+        recentReplyMinutes: arrayOf(asDoc(profile.responseStats).recentReplyMinutes)
+          .filter((minutes): minutes is number => typeof minutes === "number"),
+      },
+    } : {}),
     city: stringOf(profile.city),
     travelCities: arrayOf(profile.serviceCities).filter((city): city is string => typeof city === "string"),
     travelRadiusKm: numberOf(profile.travelRadiusKm),
@@ -216,7 +233,7 @@ function mapGig(gig: Doc, client: Doc): MarketplaceSnapshot["gigs"][number] {
   };
 }
 
-function mapApplication(application: Doc, user: Doc): MarketplaceSnapshot["applications"][number] {
+function mapApplication(application: Doc, user: Doc, conversationId: string | null): MarketplaceSnapshot["applications"][number] {
   const createdAt = dateOf(application.createdAt);
   const validUntil = createdAt ? new Date(createdAt.valueOf() + 72 * 60 * 60 * 1000).toISOString() : "";
   return {
@@ -228,12 +245,13 @@ function mapApplication(application: Doc, user: Doc): MarketplaceSnapshot["appli
     quotedAmountPaise: numberOf(application.quotePaise),
     scopeSummary: "",
     portfolioItemIds: [],
-    availabilityConfirmed: false,
+    // The API only accepts an application when the date is bookable on the artist's calendar.
+    availabilityConfirmed: true,
     travelCostPaise: 0,
     equipmentNotes: "",
     validUntil,
     status: stringOf(application.status, "submitted") as MarketplaceSnapshot["applications"][number]["status"],
-    conversationId: null,
+    conversationId,
     createdAt: iso(application.createdAt),
     updatedAt: iso(application.updatedAt),
   };
@@ -241,8 +259,21 @@ function mapApplication(application: Doc, user: Doc): MarketplaceSnapshot["appli
 
 function mapNotification(notification: Doc, user: Doc): MarketplaceSnapshot["notifications"][number] {
   const rawType = stringOf(notification.type).toLowerCase();
-  const knownKinds = ["message", "application", "shortlist", "proposal", "counter_offer", "offer_accepted", "offer_rejected", "booking", "payment", "reminder", "review"] as const;
-  const kind = knownKinds.find((candidate) => rawType.includes(candidate)) ?? "system";
+  const kind = rawType === "application_shortlisted"
+    ? "shortlist"
+    : rawType === "gig_matches_digest" || rawType === "application"
+    ? "application"
+    : rawType === "offer_received" ? "proposal"
+      : rawType === "offer_countered" ? "counter_offer"
+        : rawType === "offer_accepted" ? "offer_accepted"
+          : rawType === "offer_rejected" ? "offer_rejected"
+            : ["booking_confirmed", "completion_requested", "booking"].includes(rawType) ? "booking"
+              : ["payout_paid", "payout_released", "payment"].includes(rawType) ? "payment"
+                : ["event_reminder", "offer_expiring", "reminder"].includes(rawType) ? "reminder"
+                  : ["review_received", "review"].includes(rawType) ? "review"
+                    : rawType === "shortlist" ? "shortlist"
+                      : rawType === "message" ? "message"
+                        : "system";
   return {
     id: idOf(notification._id),
     userId: stringOf(user.clerkUserId),
@@ -364,9 +395,9 @@ export async function buildSnapshot(
   const viewer = asDoc(viewerDocument);
   const viewerId = viewerDocument ? objectId(idOf(viewer._id)) : null;
   const now = new Date();
-  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const todayIst = istDateOnly(now);
 
-  const [publicProfiles, ownedProfiles, publicGigs, ownedGigs, conversations, bookings, notifications, reviews] = await Promise.all([
+  const [publicProfiles, ownedProfiles, publicGigs, ownedGigs, conversations, bookings, notifications, reviews, unreadNotificationCount] = await Promise.all([
     ArtistProfileModel.find({ status: "published" }).sort({ publishedAt: -1, createdAt: -1 }).limit(200).lean().exec(),
     viewerId && options.role !== "client" && options.role !== "public"
       ? ArtistProfileModel.find({ userId: viewerId }).limit(1).lean().exec()
@@ -395,6 +426,9 @@ export async function buildSnapshot(
     ReviewModel.find(viewerId && options.role !== "public"
       ? { $or: [{ status: "visible" }, { clientId: viewerId }] }
       : { status: "visible" }).sort({ createdAt: -1 }).limit(500).lean().exec(),
+    viewerId && options.role !== "public"
+      ? NotificationModel.countDocuments({ userId: viewerId, readAt: null }).exec()
+      : Promise.resolve(0),
   ]);
   const profileDocs = [...publicProfiles, ...ownedProfiles]
     .map(asDoc)
@@ -438,6 +472,23 @@ export async function buildSnapshot(
   const contextGigDocs = contextGigs.map(asDoc);
   const contextInquiryDocs = contextInquiries.map(asDoc);
   const contextBookingDocs = contextBookings.map(asDoc);
+  const linkedInquiryIds = contextBookingDocs
+    .map((booking) => objectId(idOf(booking.inquiryId)))
+    .filter((id): id is Types.ObjectId => id !== null);
+  if (linkedInquiryIds.length) {
+    const linkedInquiries = await InquiryModel.find({ _id: { $in: linkedInquiryIds } }).lean().exec();
+    contextInquiryDocs.push(...linkedInquiries.map(asDoc));
+  }
+  // Booking threads take their subject, city and category from the booking's gig.
+  const bookingGigIds = [...bookingDocs, ...contextBookingDocs]
+    .map((booking) => objectId(idOf(booking.gigId))).filter((id): id is Types.ObjectId => id !== null);
+  if (bookingGigIds.length) {
+    contextGigDocs.push(...(await GigModel.find({ _id: { $in: bookingGigIds } }).lean().exec()).map(asDoc));
+  }
+  const conversationIdByContext = new Map(conversationDocs.map((conversation) => [idOf(asDoc(conversation.context).refId), idOf(conversation._id)]));
+  const conversationIdByApplication = new Map(contextBookingDocs
+    .filter((booking) => booking.applicationId)
+    .map((booking) => [idOf(booking.applicationId), conversationIdByContext.get(idOf(booking._id)) ?? null]));
   const conversationParticipantIds = conversationDocs.flatMap((conversation) => arrayOf(conversation.participants).map(idOf));
   const applicationProfileIds = applicationDocs.map((application) => idOf(application.artistId));
   const contextualArtistUserIds = [
@@ -482,7 +533,7 @@ export async function buildSnapshot(
   const [services, portfolio, blockedDates] = await Promise.all([
     profileIdsForListings.length ? ServiceModel.find({ artistId: { $in: profileIdsForListings }, isActive: true }).sort({ artistId: 1, createdAt: 1 }).limit(10_000).lean().exec() : Promise.resolve([]),
     profileIdsForListings.length ? PortfolioItemModel.find({ artistId: { $in: profileIdsForListings }, status: "active" }).sort({ artistId: 1, order: 1 }).limit(20_000).lean().exec() : Promise.resolve([]),
-    profileIdsForListings.length ? BlockedDateModel.find({ artistId: { $in: profileIdsForListings }, date: { $gte: todayUtc } }).sort({ artistId: 1, date: 1 }).limit(20_000).lean().exec() : Promise.resolve([]),
+    profileIdsForListings.length ? BlockedDateModel.find({ artistId: { $in: profileIdsForListings }, date: { $gte: todayIst } }).sort({ artistId: 1, date: 1 }).limit(20_000).lean().exec() : Promise.resolve([]),
   ]);
   const servicesByArtist = new Map<string, Doc[]>();
   const portfolioByArtist = new Map<string, Doc[]>();
@@ -525,7 +576,7 @@ export async function buildSnapshot(
     })
     .map((application) => {
       const profile = profilesById.get(idOf(application.artistId)) ?? {};
-      return mapApplication(application, usersById.get(idOf(profile.userId)) ?? {});
+      return mapApplication(application, usersById.get(idOf(profile.userId)) ?? {}, conversationIdByApplication.get(idOf(application._id)) ?? null);
     });
 
   const messagesByConversation = new Map<string, Doc[]>();
@@ -533,16 +584,15 @@ export async function buildSnapshot(
   const conversationObjectIds = conversationDocs
     .map((conversation) => objectId(idOf(conversation._id)))
     .filter((id): id is Types.ObjectId => id !== null);
-  const groupedMessages: Array<{ _id: Types.ObjectId; messages: unknown[] }> = conversationObjectIds.length
+  const groupedMessages: Array<{ _id: Types.ObjectId; message: unknown }> = conversationObjectIds.length
     ? await MessageModel.aggregate([
       { $match: { conversationId: { $in: conversationObjectIds } } },
       { $sort: { conversationId: 1, createdAt: -1, _id: -1 } },
-      { $group: { _id: "$conversationId", messages: { $push: "$$ROOT" } } },
-      { $project: { messages: { $slice: ["$messages", 200] } } },
+      { $group: { _id: "$conversationId", message: { $first: "$$ROOT" } } },
     ]).exec()
     : [];
   for (const group of groupedMessages) {
-    messagesByConversation.set(idOf(group._id), group.messages.map(asDoc).reverse());
+    messagesByConversation.set(idOf(group._id), [asDoc(group.message)]);
   }
   const offerBookingIds = [...new Set(bookingContextIds.map(String))].map(objectId).filter((id): id is Types.ObjectId => id !== null);
   const offers = offerBookingIds.length ? await OfferModel.find({ bookingId: { $in: offerBookingIds } }).sort({ bookingId: 1, version: 1 }).limit(10_000).lean().exec() : [];
@@ -560,9 +610,10 @@ export async function buildSnapshot(
     const conversationId = idOf(conversation._id);
     const context = asDoc(conversation.context);
     const contextId = idOf(context.refId);
-    const gig = gigById.get(contextId) ?? {};
+    const gig = gigById.get(context.type === "booking" ? idOf(bookingById.get(contextId)?.gigId) : contextId) ?? {};
     const inquiry = inquiryById.get(contextId) ?? {};
     const booking = bookingById.get(contextId) ?? {};
+    const linkedInquiry = context.type === "booking" ? inquiryById.get(idOf(booking.inquiryId)) : undefined;
     const participantIds = arrayOf(conversation.participants).map(idOf);
     const contextClientId = context.type === "gig" ? idOf(gig.clientId)
       : context.type === "inquiry" ? idOf(inquiry.clientId)
@@ -580,7 +631,7 @@ export async function buildSnapshot(
     const messages = (messagesByConversation.get(conversationId) ?? []).map((message) => {
       const senderId = idOf(message.senderId);
       const sender = usersById.get(senderId) ?? {};
-      const senderRole: MarketplaceRole | "system" = senderId === artistMongoId ? "artist" : senderId === clientMongoId ? "client" : "system";
+      const senderRole: MarketplaceRole | "system" = message.system === true ? "system" : senderId === artistMongoId ? "artist" : senderId === clientMongoId ? "client" : "system";
       return {
         id: idOf(message._id),
         conversationId,
@@ -614,14 +665,14 @@ export async function buildSnapshot(
       createdAt: iso(offer.createdAt),
       respondedAt: offer.status === "pending" ? null : iso(offer.updatedAt),
     }));
-    const eventGig = context.type === "gig" ? gig : {};
-    const eventInquiry = context.type === "inquiry" ? inquiry : {};
+    const eventGig = context.type === "inquiry" ? {} : gig;
+    const eventInquiry = context.type === "inquiry" ? inquiry : linkedInquiry ?? {};
     const eventBooking = context.type === "booking" ? booking : {};
     const conversationArtistProfile = artistProfile ?? {};
     return {
       id: conversationId,
       isSample: false,
-      subject: stringOf(eventGig.title, stringOf(eventInquiry.message, "Booking conversation")),
+      subject: stringOf(eventGig.title, stringOf(eventInquiry.eventTitle, stringOf(eventInquiry.message, "Booking conversation"))),
       clientUserId: stringOf(clientUser.clerkUserId),
       clientName: stringOf(clientUser.name),
       artistUserId: stringOf(artistUser.clerkUserId),
@@ -630,19 +681,30 @@ export async function buildSnapshot(
       artistSlug: stringOf(conversationArtistProfile.slug),
       category: categoryOf(eventGig.category ?? conversationArtistProfile.primaryCategory),
       city: stringOf(eventGig.city ?? eventInquiry.city ?? eventBooking.city),
-      gigId: context.type === "gig" ? contextId : null,
-      applicationId: null,
-      inquiry: context.type === "inquiry" ? {
-        eventTitle: stringOf(eventInquiry.message),
-        eventType: "",
+      gigId: context.type === "gig" ? contextId : idOf(booking.gigId) || null,
+      applicationId: idOf(booking.applicationId) || null,
+      inquiry: Object.keys(eventInquiry).length ? {
+        eventTitle: stringOf(eventInquiry.eventTitle, stringOf(eventInquiry.message)),
+        eventType: stringOf(eventInquiry.eventType),
         eventDate: dateOnly(eventInquiry.eventDate),
-        eventTime: "",
+        eventTime: stringOf(eventInquiry.eventTime),
         city: stringOf(eventInquiry.city),
-        venue: "",
-        duration: "",
-        requirements: stringOf(eventInquiry.message),
+        venue: stringOf(eventInquiry.venue),
+        duration: stringOf(eventInquiry.duration),
+        requirements: stringOf(eventInquiry.requirements),
         estimatedBudgetInr: eventInquiry.budgetPaise == null ? null : paiseToRupees(eventInquiry.budgetPaise),
       } : null,
+      ...(Object.keys(eventInquiry).length
+        ? { inquiryStatus: String(eventInquiry.status ?? "open") as ConversationThread["inquiryStatus"] }
+        : {}),
+      contactsUnlocked: conversation.contactsUnlocked === true,
+      unreadCountByUser: {
+        [stringOf(clientUser.clerkUserId)]: mapNumber(conversation.unread, clientMongoId),
+        [stringOf(artistUser.clerkUserId)]: mapNumber(conversation.unread, artistMongoId),
+      },
+      ...(conversation.contactsUnlocked === true && (clientMongoId === idOf(viewer._id) ? artistUser.contactPhone : clientUser.contactPhone)
+        ? { otherContactPhone: stringOf(clientMongoId === idOf(viewer._id) ? artistUser.contactPhone : clientUser.contactPhone) }
+        : {}),
       bookingId: bookingRef || null,
       messages,
       proposals,
@@ -731,6 +793,10 @@ export async function buildSnapshot(
   const snapshot: MarketplaceSnapshot = {
     viewer: mapViewer(viewer),
     settings: null,
+    notificationPrefs: viewerDocument
+      ? { eventReminderEmail: asDoc(viewer.notificationPrefs).eventReminderEmail !== false }
+      : null,
+    unreadNotificationCount,
     artists,
     myArtistProfile: viewerProfile
       ? artists.find((artist) => artist.id === idOf(viewerProfile._id)) ?? null
@@ -775,6 +841,7 @@ export async function buildSnapshot(
     snapshot.conversations = [];
     snapshot.bookings = [];
     snapshot.notifications = [];
+    snapshot.unreadNotificationCount = 0;
     snapshot.savedArtistIds = [];
     snapshot.reviews = snapshot.reviews.filter((review) => review.status === "published");
     snapshot.supportTickets = [];
