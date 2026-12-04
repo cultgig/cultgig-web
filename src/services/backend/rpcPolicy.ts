@@ -7,6 +7,7 @@ export const IDEMPOTENT_RPC_ACTIONS = [
   "getPublicArtist",
   "getMyArtistProfile",
   "listMyPortfolio",
+  "listMyServices",
   "checkSlug",
   "listOpenGigs",
   "getArtistProfile",

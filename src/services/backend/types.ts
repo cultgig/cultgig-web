@@ -17,6 +17,7 @@ import type {
   OnboardingState,
   PortfolioItem,
   PortfolioMediaType,
+  CategorySlug,
   ReportTargetType,
   Review,
   ReviewRatings,
@@ -247,6 +248,36 @@ export interface PortfolioItemPatch {
   caption?: string;
 }
 
+export type ServiceUnit = "per_event" | "per_hour" | "per_day" | "per_piece";
+
+export interface ManagedService {
+  id: string;
+  title: string;
+  description: string;
+  category: CategorySlug;
+  basePricePaise: number;
+  unit: ServiceUnit;
+  minHours?: number;
+  durationMinutes?: number;
+  inclusions: string[];
+  addOns: { title: string; pricePaise: number }[];
+  travelFeePaise: number;
+  isActive: boolean;
+}
+
+export interface ServiceInput {
+  title: string;
+  description: string;
+  category: CategorySlug;
+  basePricePaise: number;
+  unit: ServiceUnit;
+  minHours?: number;
+  durationMinutes?: number;
+  inclusions: string[];
+  addOns: { title: string; pricePaise: number }[];
+  travelFeePaise: number;
+}
+
 export interface MediaApi {
   upload(
     file: File,
@@ -295,8 +326,11 @@ export interface MarketplaceApi {
   updateArtistProfile(patch: ArtistProfilePatch): Promise<void>;
   checkSlug(slug: string): Promise<SlugAvailability>;
   getPublicArtist(slug: string, cursor?: { createdAt: string; id: string }): Promise<PublicArtistResult>;
-  upsertServicePackage(pkg: ServicePackage): Promise<void>;
-  deleteServicePackage(packageId: string): Promise<void>;
+  listMyServices(): Promise<ManagedService[]>;
+  createService(input: ServiceInput): Promise<ManagedService>;
+  updateService(serviceId: string, patch: Partial<ServiceInput>): Promise<ManagedService>;
+  toggleService(serviceId: string, isActive: boolean): Promise<ManagedService>;
+  deleteService(serviceId: string): Promise<{ deactivated: boolean }>;
   listMyPortfolio(): Promise<PortfolioItem[]>;
   addPortfolioItem(item: AddPortfolioItemInput): Promise<PortfolioItem>;
   updatePortfolioItem(itemId: string, patch: PortfolioItemPatch): Promise<void>;

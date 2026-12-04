@@ -263,14 +263,11 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       delete editable.tattooHygieneConfirmed;
       await rpc("updateArtistProfile", toServerProfilePatch(editable));
     },
-    upsertServicePackage: async (pkg) => {
-      const input: Record<string, unknown> = { ...pkg };
-      if (!/^[a-f\d]{24}$/i.test(pkg.id)) delete input.id;
-      await rpc("upsertServicePackage", input);
-    },
-    deleteServicePackage: async (packageId) => {
-      await rpc("deleteServicePackage", { packageId });
-    },
+    listMyServices: async () => rpc("listMyServices", {}),
+    createService: async (input) => rpc("createService", input),
+    updateService: async (serviceId, patch) => rpc("updateService", { serviceId, patch }),
+    toggleService: async (serviceId, isActive) => rpc("toggleService", { serviceId, isActive }),
+    deleteService: async (serviceId) => rpc("deleteService", { serviceId }),
     listMyPortfolio: async () => rpc("listMyPortfolio", {}),
     addPortfolioItem: async (item) => {
       return rpc("addPortfolioItem", item);

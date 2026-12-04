@@ -176,7 +176,7 @@ describe("RPC ownership and public projections", () => {
       ["getService", { serviceId: String(service._id) }],
       ["getApplication", { applicationId: String(application._id) }],
       ["withdrawApplication", { applicationId: String(application._id) }],
-      ["deleteServicePackage", { packageId: String(service._id) }],
+      ["deleteService", { serviceId: String(service._id) }],
       ["getBooking", { bookingId: String(booking._id) }],
       ["transitionBooking", { bookingId: String(booking._id), to: "cancelled" }],
       ["getPayout", { payoutId: String(payout._id) }],

@@ -34,6 +34,7 @@ import type {
   MarketplaceRole,
   NotificationKind,
   UserAccount,
+  ServicePackage,
 } from "../../types/marketplace";
 import type { KeyValueStore } from "../storage";
 import { compressImage, readMediaDuration, validateDuration, validateMediaFile } from "../media";
@@ -45,8 +46,11 @@ import type {
   OnboardingProgress,
   OnboardingService,
   ArtistProfilePatch,
+  ManagedService,
   PublicArtistResult,
   SlugAvailability,
+  ServiceInput,
+  ServiceUnit,
   UploadedMedia,
 } from "./types";
 
@@ -78,6 +82,89 @@ function slugify(text: string): string {
 
 function clean(text: string, max = 4000): string {
   return text.replace(/\u0000/g, "").trim().slice(0, max);
+}
+
+function validateManagedService(service: ServiceInput): void {
+  if (service.title.trim().length < 3 || service.title.trim().length > 60) {
+    throw new DomainError("invalid_input", "Service titles must be 3 to 60 characters.");
+  }
+  if (service.description.length > 600) {
+    throw new DomainError("invalid_input", "Descriptions can be up to 600 characters.");
+  }
+  if (!Number.isInteger(service.basePricePaise) || service.basePricePaise < 10_000 || service.basePricePaise > 1_000_000_000) {
+    throw new DomainError("invalid_input", "Set a whole-paise price between ₹100 and ₹1 crore.");
+  }
+  if (service.unit === "per_hour" && (!Number.isInteger(service.minHours) || (service.minHours ?? 0) < 1)) {
+    throw new DomainError("invalid_input", "Hourly services need a minimum of at least one hour.");
+  }
+  if (service.inclusions.length > 8 || service.inclusions.some((item) => item.trim().length < 1 || item.trim().length > 80)) {
+    throw new DomainError("invalid_input", "Add up to eight inclusions, each no longer than 80 characters.");
+  }
+  if (
+    service.addOns.length > 6
+    || service.addOns.some((item) => item.title.trim().length < 3 || item.title.trim().length > 60
+      || !Number.isInteger(item.pricePaise) || item.pricePaise < 10_000 || item.pricePaise > 1_000_000_000)
+  ) {
+    throw new DomainError("invalid_input", "Add up to six add-ons with valid titles and prices.");
+  }
+  if (!Number.isInteger(service.travelFeePaise) || service.travelFeePaise < 0 || service.travelFeePaise > 1_000_000_000) {
+    throw new DomainError("invalid_input", "Travel fees must be a non-negative whole-paise amount.");
+  }
+}
+
+function toManagedService(pkg: ServicePackage): ManagedService {
+  const unit = pkg.unit ?? "per_event";
+  return {
+    id: pkg.id,
+    title: pkg.title,
+    description: pkg.description,
+    category: pkg.category,
+    basePricePaise: pkg.basePricePaise ?? Math.max(10_000, Math.round((pkg.priceInr ?? 100) * 100)),
+    unit,
+    ...(pkg.minHours === undefined ? {} : { minHours: pkg.minHours }),
+    ...(pkg.durationMinutes === undefined ? {} : { durationMinutes: pkg.durationMinutes }),
+    inclusions: pkg.inclusions,
+    addOns: pkg.addOns ?? [],
+    travelFeePaise: pkg.travelFeePaise ?? 0,
+    isActive: pkg.isActive !== false,
+  };
+}
+
+function managedToPackage(service: ServiceInput, serviceId: string, isActive: boolean): ServicePackage {
+  const unitPricing: Record<ServiceUnit, ServicePackage["pricingMode"]> = {
+    per_event: "fixed_package",
+    per_hour: "starting_at",
+    per_day: "starting_at",
+    per_piece: "starting_at",
+  };
+  const duration = service.durationMinutes
+    ? `${service.durationMinutes} minutes`
+    : service.unit === "per_hour"
+      ? `${service.minHours ?? 1}+ hours`
+      : service.unit === "per_day"
+        ? "per day"
+        : service.unit === "per_piece"
+          ? "per piece"
+          : "per event";
+  return {
+    id: serviceId,
+    title: service.title.trim(),
+    description: service.description.trim(),
+    category: service.category,
+    format: "on_site",
+    pricingMode: unitPricing[service.unit],
+    duration,
+    inclusions: service.inclusions,
+    exclusions: [],
+    priceInr: service.basePricePaise / 100,
+    basePricePaise: service.basePricePaise,
+    unit: service.unit,
+    ...(service.minHours === undefined ? {} : { minHours: service.minHours }),
+    ...(service.durationMinutes === undefined ? {} : { durationMinutes: service.durationMinutes }),
+    addOns: service.addOns,
+    travelFeePaise: service.travelFeePaise,
+    isActive,
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -933,29 +1020,58 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       await market.saveArtistProfile(editable);
     },
 
-    async upsertServicePackage(pkg) {
-      mutate((db, viewer) => {
+    async listMyServices() {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      return ownArtistProfile(db, viewer).packages.map(toManagedService);
+    },
+
+    async createService(input) {
+      return mutate((db, viewer) => {
         const profile = ownArtistProfile(db, viewer);
-        if (!pkg.title.trim()) throw new DomainError("invalid_input", "Give the service a name.");
-        if (pkg.pricingMode !== "quote_required" && !(pkg.priceInr && pkg.priceInr > 0)) {
-          throw new DomainError("invalid_input", "Add a price, or choose quotation-based pricing.");
+        validateManagedService(input);
+        if (profile.packages.length >= 8) {
+          throw new DomainError("invalid_input", "You can have up to eight services.");
         }
-        const next = { ...pkg, priceInr: pkg.pricingMode === "quote_required" ? null : pkg.priceInr };
-        const idx = profile.packages.findIndex((p) => p.id === pkg.id);
-        if (idx >= 0) profile.packages[idx] = next;
-        else profile.packages.push({ ...next, id: pkg.id || id("pkg") });
-        const priced = profile.packages.map((p) => p.priceInr).filter((p): p is number => typeof p === "number");
-        profile.startingPriceInr = priced.length ? Math.min(...priced) : null;
-        profile.priceMaxInr = priced.length > 1 ? Math.max(...priced) : null;
+        const created = managedToPackage(input, id("service"), true);
+        profile.packages.push(created);
         profile.updatedAt = now();
+        return toManagedService(created);
       });
     },
 
-    async deleteServicePackage(packageId) {
-      mutate((db, viewer) => {
+    async updateService(serviceId, patch) {
+      return mutate((db, viewer) => {
         const profile = ownArtistProfile(db, viewer);
-        profile.packages = profile.packages.filter((p) => p.id !== packageId);
+        const index = profile.packages.findIndex((pkg) => pkg.id === serviceId);
+        if (index < 0) throw new DomainError("not_found", "This service could not be found.");
+        const current = toManagedService(profile.packages[index]!);
+        const updated = { ...current, ...patch };
+        validateManagedService(updated);
+        profile.packages[index] = managedToPackage(updated, serviceId, current.isActive);
         profile.updatedAt = now();
+        return toManagedService(profile.packages[index]!);
+      });
+    },
+
+    async toggleService(serviceId, isActive) {
+      return mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        const service = profile.packages.find((pkg) => pkg.id === serviceId);
+        if (!service) throw new DomainError("not_found", "This service could not be found.");
+        service.isActive = isActive;
+        profile.updatedAt = now();
+        return toManagedService(service);
+      });
+    },
+
+    async deleteService(serviceId) {
+      return mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        profile.packages = profile.packages.filter((pkg) => pkg.id !== serviceId);
+        profile.updatedAt = now();
+        return { deactivated: false };
       });
     },
 

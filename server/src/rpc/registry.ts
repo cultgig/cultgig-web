@@ -23,6 +23,18 @@ import {
   updatePortfolioItemInput,
 } from "../modules/portfolio/actions";
 import {
+  createService,
+  createServiceInput,
+  deleteService,
+  deleteServiceInput,
+  listMyServices,
+  listMyServicesInput,
+  toggleService,
+  toggleServiceInput,
+  updateService,
+  updateServiceInput,
+} from "../modules/services/actions";
+import {
   checkArtistSlug,
   getMyArtistProfile,
   legacyProfilePatchSchema,
@@ -113,19 +125,6 @@ const accountPatchInput = actionObject({
   city: text(80).optional(),
   avatarUrl: text(2_048).optional(),
 }).refine((value) => Object.keys(value).length > 0, "Provide at least one account field.");
-
-const serviceInput = actionObject({
-  id: z.union([z.literal(""), objectId]).optional(),
-  title: requiredText(120),
-  category: requiredText(80),
-  description: text(2_000),
-  format: z.enum(["on_site", "remote", "both"]),
-  pricingMode: z.enum(["fixed_package", "hourly", "starting_at", "quote_required"]),
-  duration: requiredText(160),
-  inclusions: z.array(text(200)).max(50),
-  exclusions: z.array(text(200)).max(50),
-  priceInr: z.number().min(0).max(10_000_000).nullable(),
-});
 
 const sendMessageInput = actionObject({
   conversationId: objectId,
@@ -650,24 +649,46 @@ const actions = [
     write: true,
   }),
   defineAction({
-    name: "upsertServicePackage",
+    name: "listMyServices",
     roles: ["artist"],
-    input: serviceInput,
-    async handler(context, input) {
-      const user = requireUser(context);
-      if (input.id) await assertOwnsService(input.id, user);
-      else await ownedProfile(user);
-      return unavailable();
+    input: listMyServicesInput,
+    handler(context) {
+      return listMyServices(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "createService",
+    roles: ["artist"],
+    input: createServiceInput,
+    handler(context, input) {
+      return createService(requireUser(context), input);
     },
     write: true,
   }),
   defineAction({
-    name: "deleteServicePackage",
+    name: "updateService",
     roles: ["artist"],
-    input: actionObject({ packageId: objectId }),
-    async handler(context, input) {
-      await assertOwnsService(input.packageId, requireUser(context));
-      return unavailable();
+    input: updateServiceInput,
+    handler(context, input) {
+      return updateService(requireUser(context), input.serviceId, input.patch);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "toggleService",
+    roles: ["artist"],
+    input: toggleServiceInput,
+    handler(context, input) {
+      return toggleService(requireUser(context), input.serviceId, input.isActive);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "deleteService",
+    roles: ["artist"],
+    input: deleteServiceInput,
+    handler(context, input) {
+      return deleteService(requireUser(context), input.serviceId);
     },
     write: true,
   }),

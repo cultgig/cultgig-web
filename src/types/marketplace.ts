@@ -87,6 +87,13 @@ export interface ServicePackage {
   exclusions: string[];
   /** Whole rupees for display; null when quotation-based. */
   priceInr: number | null;
+  basePricePaise?: number;
+  unit?: "per_event" | "per_hour" | "per_day" | "per_piece";
+  minHours?: number;
+  durationMinutes?: number;
+  addOns?: { title: string; pricePaise: number }[];
+  travelFeePaise?: number;
+  isActive?: boolean;
 }
 
 export type PortfolioMediaType = "image" | "audio" | "video";
