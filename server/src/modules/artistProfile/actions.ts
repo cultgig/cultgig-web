@@ -6,6 +6,7 @@ import {
   isValidArtistSlug,
 } from "../../../../src/domain/artistSlug";
 import { canPublish, type PublishProfile, type PublishService } from "../../../../src/domain/canPublish";
+import { addCalendarDays, isDateBookable, istDateOnly } from "../../../../src/domain/availability";
 import {
   getPublicEventSpecialtyChips,
   getPublicSpecialtyChips,
@@ -471,8 +472,8 @@ export async function getPublicArtist(
   const activeOwner = await UserModel.findOne({ _id: profile.userId, status: "active" }).select("_id").lean().exec();
   if (!activeOwner) throw new DomainError("not_found", "This artist profile isn't available.");
 
-  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const end = new Date(start.getTime() + 60 * 24 * 60 * 60 * 1_000);
+  const start = istDateOnly(now);
+  const end = addCalendarDays(start, 59);
   const cursorClause = input.cursor
     ? {
         $or: [
@@ -484,12 +485,12 @@ export async function getPublicArtist(
   const [services, portfolio, blockedDates, availability, bookings, reviews] = await Promise.all([
     ServiceModel.find({ artistId: profile._id, isActive: true }).select("title basePricePaise inclusions").sort({ createdAt: 1 }).limit(50).lean().exec(),
     PortfolioItemModel.find({ artistId: profile._id, status: "active" }).select("kind url posterUrl durationSec title caption order isCover").sort({ order: 1 }).limit(50).lean().exec(),
-    BlockedDateModel.find({ artistId: profile._id, date: { $gte: start, $lt: end } }).select("date").lean().exec(),
+    BlockedDateModel.find({ artistId: profile._id, date: { $gte: start, $lte: end } }).select("date reason").lean().exec(),
     AvailabilityRuleModel.findOne({ artistId: profile._id }).select("weekly leadTimeDays maxBookingsPerDay").lean().exec(),
     BookingModel.find({
       artistId: profile.userId,
       status: { $in: ["awaiting_payment", "confirmed", "in_progress", "completion_pending"] },
-      eventDate: { $gte: start, $lt: end },
+      eventDate: { $gte: start, $lte: end },
     }).select("eventDate").lean().exec(),
     ReviewModel.find({ artistId: profile.userId, status: "visible", ...cursorClause })
       .select("rating text createdAt")
@@ -499,22 +500,29 @@ export async function getPublicArtist(
       .exec(),
   ]);
 
-  const blocked = new Set(blockedDates.map((item) => item.date.toISOString().slice(0, 10)));
+  const blocked = blockedDates.map((item) => ({ date: item.date, reason: item.reason }));
   const bookedByDate = new Map<string, number>();
   for (const booking of bookings) {
-    const day = booking.eventDate.toISOString().slice(0, 10);
+    const day = booking.eventDate;
     bookedByDate.set(day, (bookedByDate.get(day) ?? 0) + 1);
   }
-  const weekly = availability?.weekly?.length
-    ? new Map<number, boolean>(availability.weekly.map((entry: { day: number; available: boolean }) => [entry.day, entry.available]))
-    : new Map(Array.from({ length: 7 }, (_, day) => [day, day >= 1 && day <= 5]));
-  const leadTime = availability?.leadTimeDays ?? 0;
-  const maxBookings = availability?.maxBookingsPerDay ?? 1;
+  const rules = {
+    weekly: availability?.weekly?.length
+      ? availability.weekly
+      : Array.from({ length: 7 }, (_, day) => ({ day, available: day >= 1 && day <= 5 })),
+    leadTimeDays: availability?.leadTimeDays ?? 0,
+    maxBookingsPerDay: availability?.maxBookingsPerDay ?? 1,
+  };
   const availableDates: string[] = [];
-  for (let offset = leadTime; offset < 60; offset += 1) {
-    const date = new Date(start.getTime() + offset * 24 * 60 * 60 * 1_000);
-    const key = date.toISOString().slice(0, 10);
-    if (weekly.get(date.getUTCDay()) && !blocked.has(key) && (bookedByDate.get(key) ?? 0) < maxBookings) {
+  for (let offset = 0; offset < 60; offset += 1) {
+    const key = addCalendarDays(start, offset);
+    if (isDateBookable({
+      date: key,
+      now,
+      rules,
+      blockedDates: blocked,
+      confirmedBookingsOnDate: bookedByDate.get(key) ?? 0,
+    }).ok) {
       availableDates.push(key);
     }
   }
@@ -549,7 +557,7 @@ export async function getPublicArtist(
       languages: profile.languages,
       socials: profile.socials,
       equipmentNotes: profile.equipmentNotes ?? "",
-      unavailableDates: blockedDates.map((item) => item.date.toISOString().slice(0, 10)),
+      unavailableDates: blockedDates.map((item) => item.date),
       avatarUrl: avatar?.url ?? "",
       avatarAlt: `${profile.displayName} profile`,
       coverUrl: cover?.url ?? "",

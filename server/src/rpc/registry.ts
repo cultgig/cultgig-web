@@ -10,6 +10,13 @@ import {
   saveOnboardingStep,
 } from "../modules/onboarding/actions";
 import {
+  blockDates,
+  getMyAvailability,
+  getPublicAvailability,
+  saveAvailabilityRules,
+  unblockDates,
+} from "../modules/availability/actions";
+import {
   addPortfolioItem,
   addPortfolioItemInput,
   listMyPortfolio,
@@ -113,6 +120,34 @@ const saveOnboardingStepInput = actionObject({
   step: z.number().int().min(2).max(8),
   data: z.unknown(),
 });
+const availabilityRangeInput = actionObject({
+  from: z.string().date(),
+  to: z.string().date(),
+}).refine((value) => value.from <= value.to && (
+  Date.parse(`${value.to}T00:00:00.000Z`) - Date.parse(`${value.from}T00:00:00.000Z`)
+) / 86_400_000 <= 365, "Choose a valid date range of up to 366 days.");
+const publicAvailabilityInput = actionObject({
+  slug: z.string().trim().min(1).max(40),
+  from: z.string().date(),
+  to: z.string().date(),
+}).refine((value) => value.from <= value.to && (
+  Date.parse(`${value.to}T00:00:00.000Z`) - Date.parse(`${value.from}T00:00:00.000Z`)
+) / 86_400_000 <= 365, "Choose a valid date range of up to 366 days.");
+const availabilityRulesInput = actionObject({
+  weekly: z.array(actionObject({
+    day: z.number().int().min(0).max(6),
+    available: z.boolean(),
+  })).length(7).refine((weekly) => new Set(weekly.map((item) => item.day)).size === 7, "Include each weekday exactly once."),
+  leadTimeDays: z.number().int().min(0).max(365),
+  maxBookingsPerDay: z.number().int().min(1).max(20),
+});
+const blockDatesInput = actionObject({
+  dates: z.array(z.string().date()).min(1).max(62),
+  reason: text(200).optional(),
+}).refine((input) => new Set(input.dates).size === input.dates.length, "Dates must be unique.");
+const unblockDatesInput = actionObject({
+  dates: z.array(z.string().date()).min(1).max(62),
+}).refine((input) => new Set(input.dates).size === input.dates.length, "Dates must be unique.");
 
 const noExtraRecord = z.record(z.string().trim().min(1).max(80), z.unknown()).refine(
   (value) => Object.keys(value).length <= 50 && JSON.stringify(value).length <= 50_000,
@@ -143,9 +178,9 @@ const gigDraftInput = actionObject({
   category: text(80),
   eventType: text(80),
   description: text(4_000),
-  eventDate: text(40),
-  startTime: text(20),
-  endTime: text(20),
+  eventDate: z.string().date(),
+  startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
+  endTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
   city: text(80),
   venueArea: text(120),
   workingMode: z.enum(["on_site", "remote"]),
@@ -744,6 +779,49 @@ const actions = [
       return setCoverItem(requireUser(context), input.itemId);
     },
     write: true,
+  }),
+  defineAction({
+    name: "getMyAvailability",
+    roles: ["artist"],
+    input: availabilityRangeInput,
+    handler(context, input) {
+      return getMyAvailability(requireUser(context), input);
+    },
+  }),
+  defineAction({
+    name: "saveAvailabilityRules",
+    roles: ["artist"],
+    input: availabilityRulesInput,
+    handler(context, input) {
+      return saveAvailabilityRules(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "blockDates",
+    roles: ["artist"],
+    input: blockDatesInput,
+    handler(context, input) {
+      return blockDates(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "unblockDates",
+    roles: ["artist"],
+    input: unblockDatesInput,
+    handler(context, input) {
+      return unblockDates(requireUser(context), input.dates);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "getPublicAvailability",
+    roles: ["public"],
+    input: publicAvailabilityInput,
+    handler(_context, input) {
+      return getPublicAvailability(input.slug, input);
+    },
   }),
   defineAction({
     name: "setUnavailableDates",

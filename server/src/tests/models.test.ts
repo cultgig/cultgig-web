@@ -59,7 +59,8 @@ describe("marketplace model indexes", () => {
     const booking = await BookingModel.create({
       artistId: artist._id,
       clientId: client._id,
-      eventDate: new Date("2027-01-01T00:00:00.000Z"),
+      eventDate: "2027-01-01",
+      eventTime: "14:30",
       eventStartsAt: new Date("2027-01-01T09:00:00.000Z"),
       city: "Mumbai",
       agreedPaise: 10_000,
@@ -72,6 +73,8 @@ describe("marketplace model indexes", () => {
       },
       status: "negotiating",
     });
+    expect(booking.eventDate).toBe("2027-01-01");
+    expect(booking.eventStartsAt.toISOString()).toBe("2027-01-01T09:00:00.000Z");
     const offer = {
       bookingId: booking._id,
       version: 1,
@@ -103,13 +106,15 @@ describe("marketplace model indexes", () => {
       description: "Test event",
       city: "Mumbai",
       venueType: "indoor",
-      eventDate: new Date("2027-01-01T00:00:00.000Z"),
+      eventDate: "2027-01-01",
       startTime: "09:00",
       durationHours: 2,
       budgetMinPaise: 0,
       budgetMaxPaise: 10_000,
       expiresAt: new Date(Date.now() + 60_000),
     });
+    expect(gig.eventDate).toBe("2027-01-01");
+    expect(gig.eventStartsAt.toISOString()).toBe("2027-01-01T03:30:00.000Z");
     const application = { gigId: gig._id, artistId: profile._id, quotePaise: 10_000 };
     await ApplicationModel.create(application);
     await expect(ApplicationModel.create(application)).rejects.toMatchObject({ code: 11000 });

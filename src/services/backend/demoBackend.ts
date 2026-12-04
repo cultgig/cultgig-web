@@ -11,6 +11,7 @@
 import { DEMO_DATA_VERSION, createDemoSeed, defaultSettings, type DemoDatabase } from "../../data/demoSeed";
 import { assertTransition, BOOKING_STATUS_LABELS, bookingRoleFor, type BookingActor } from "../../domain/bookings";
 import { canPublish } from "../../domain/canPublish";
+import { addCalendarDays, calendarDayDistance, isDateBookable, istDateOnly } from "../../domain/availability";
 import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
 import { DomainError } from "../../domain/errors";
 import { assertApplicationTransition, assertCanApply, assertGigTransition, validateGigForPublish } from "../../domain/gigs";
@@ -46,8 +47,11 @@ import type {
   OnboardingProgress,
   OnboardingService,
   ArtistProfilePatch,
+  ArtistAvailability,
+  ArtistAvailabilityRules,
   ManagedService,
   PublicArtistResult,
+  PublicAvailability,
   SlugAvailability,
   ServiceInput,
   ServiceUnit,
@@ -303,6 +307,11 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
   }
 
   let demoOnboarding: OnboardingProgress | null = null;
+  let demoAvailabilityRules: ArtistAvailabilityRules = {
+    weekly: Array.from({ length: 7 }, (_, day) => ({ day, available: day >= 1 && day <= 5 })),
+    leadTimeDays: 0,
+    maxBookingsPerDay: 1,
+  };
 
   function artistPublishGate(profile: ArtistProfile, viewer: UserAccount) {
     const accepted = demoOnboarding?.consents.termsAccepted
@@ -1185,6 +1194,96 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         profile.unavailableDates = [...new Set(dates)].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
         profile.updatedAt = now();
       });
+    },
+
+    async getMyAvailability(from, to): Promise<ArtistAvailability> {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to manage availability.");
+      const profile = ownArtistProfile(db, viewer);
+      const span = calendarDayDistance(from, to);
+      if (span < 0 || span > 365) throw new DomainError("invalid_input", "Choose a date range of up to 366 days.");
+      const bookings = db.bookings.filter((booking) => (
+        booking.artistUserId === viewer.id
+        && booking.eventDate >= from
+        && booking.eventDate <= to
+        && ["awaiting_payment", "confirmed", "in_progress", "completion_pending"].includes(booking.status)
+      ));
+      const dates = Array.from({ length: span + 1 }, (_, index) => addCalendarDays(from, index)).map((date) => {
+        const result = isDateBookable({
+          date,
+          now: clock(),
+          rules: demoAvailabilityRules,
+          blockedDates: profile.unavailableDates.map((blockedDate) => ({ date: blockedDate, reason: "manual" as const })),
+          confirmedBookingsOnDate: bookings.filter((booking) => booking.eventDate === date).length,
+        });
+        return result.ok ? { date, available: true } : { date, available: false, reason: result.reason };
+      });
+      return {
+        rules: structuredClone(demoAvailabilityRules),
+        dates,
+        blockedDates: profile.unavailableDates.map((blockedDate) => ({ date: blockedDate, reason: "manual" as const })),
+        bookings: bookings.map((booking) => ({
+          id: booking.id,
+          date: booking.eventDate,
+          title: booking.title,
+          status: booking.status,
+        })),
+      };
+    },
+
+    async saveAvailabilityRules(rules) {
+      mutate(() => {
+        demoAvailabilityRules = structuredClone(rules);
+      });
+    },
+
+    async blockDates(dates, _reason) {
+      mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        const uniqueDates = [...new Set(dates)];
+        const booked = db.bookings.find((booking) => booking.artistUserId === viewer.id
+          && uniqueDates.includes(booking.eventDate)
+          && ["awaiting_payment", "confirmed", "in_progress", "completion_pending"].includes(booking.status));
+        if (booked) throw new DomainError("conflict", `A booking already holds ${booked.eventDate}; it can't be manually blocked.`);
+        profile.unavailableDates = [...new Set([...profile.unavailableDates, ...uniqueDates])].sort();
+        profile.updatedAt = now();
+      });
+    },
+
+    async unblockDates(dates) {
+      mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        profile.unavailableDates = profile.unavailableDates.filter((blockedDate) => !dates.includes(blockedDate));
+        profile.updatedAt = now();
+      });
+    },
+
+    async getPublicAvailability(slug, from, to): Promise<PublicAvailability> {
+      const db = load();
+      const profile = db.artistProfiles.find((artist) => artist.slug === slug && artist.published);
+      if (!profile) throw new DomainError("not_found", "This artist profile isn't available.");
+      const span = calendarDayDistance(from, to);
+      if (span < 0 || span > 365) throw new DomainError("invalid_input", "Choose a date range of up to 366 days.");
+      const bookings = db.bookings.filter((booking) => (
+        booking.artistUserId === profile.ownerUserId
+        && booking.eventDate >= from
+        && booking.eventDate <= to
+        && ["awaiting_payment", "confirmed", "in_progress", "completion_pending"].includes(booking.status)
+      ));
+      const blocked = profile.unavailableDates.map((blockedDate) => ({ date: blockedDate, reason: "manual" as const }));
+      return {
+        dates: Array.from({ length: span + 1 }, (_, index) => addCalendarDays(from, index)).map((date) => ({
+          date,
+          available: isDateBookable({
+            date,
+            now: clock(),
+            rules: demoAvailabilityRules,
+            blockedDates: blocked,
+            confirmedBookingsOnDate: bookings.filter((booking) => booking.eventDate === date).length,
+          }).ok,
+        })),
+      };
     },
 
     /* Client ------------------------------------------------------- */

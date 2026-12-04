@@ -278,6 +278,29 @@ export interface ServiceInput {
   travelFeePaise: number;
 }
 
+export interface ArtistAvailabilityRules {
+  weekly: { day: number; available: boolean }[];
+  leadTimeDays: number;
+  maxBookingsPerDay: number;
+}
+
+export interface ArtistAvailabilityDate {
+  date: string;
+  available: boolean;
+  reason?: "past" | "lead_time" | "weekday_off" | "blocked" | "fully_booked";
+}
+
+export interface ArtistAvailability {
+  rules: ArtistAvailabilityRules;
+  dates: ArtistAvailabilityDate[];
+  blockedDates: { date: string; reason: "manual" | "booking" | "hold"; note?: string }[];
+  bookings: { id: string; date: string; title: string; status: BookingLifecycleStatus }[];
+}
+
+export interface PublicAvailability {
+  dates: { date: string; available: boolean }[];
+}
+
 export interface MediaApi {
   upload(
     file: File,
@@ -338,6 +361,11 @@ export interface MarketplaceApi {
   reorderPortfolio(orderedIds: string[]): Promise<void>;
   setCoverItem(itemId: string): Promise<void>;
   setUnavailableDates(dates: string[]): Promise<void>;
+  getMyAvailability(from: string, to: string): Promise<ArtistAvailability>;
+  saveAvailabilityRules(rules: ArtistAvailabilityRules): Promise<void>;
+  blockDates(dates: string[], reason?: string): Promise<void>;
+  unblockDates(dates: string[]): Promise<void>;
+  getPublicAvailability(slug: string, from: string, to: string): Promise<PublicAvailability>;
 
   // Client
   toggleSavedArtist(artistProfileId: string): Promise<boolean>;

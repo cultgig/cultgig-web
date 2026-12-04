@@ -4,6 +4,7 @@ import mongoose, { model, Schema } from "mongoose";
 const { models } = mongoose;
 import { agreedPaiseField, allowedSocialUrl, derivedPaiseField, isSmallJsonObject, safeWebsiteUrl } from "./fields";
 import { isValidArtistSlug } from "../../../src/domain/artistSlug.js";
+import { isDateOnly, istDateTimeToDate } from "../../../src/domain/availability.js";
 
 const objectId = Schema.Types.ObjectId;
 const timestamped = { timestamps: true, strict: true } as const;
@@ -186,8 +187,9 @@ export const AvailabilityRuleModel = models.AvailabilityRule ?? model("Availabil
 
 const blockedDateSchema = new Schema({
   artistId: { type: objectId, ref: "ArtistProfile", required: true },
-  date: { type: Date, required: true, validate: (value: Date) => value.getUTCHours() === 0 && value.getUTCMinutes() === 0 && value.getUTCSeconds() === 0 && value.getUTCMilliseconds() === 0 },
+  date: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/, validate: isDateOnly },
   reason: { type: String, enum: ["manual", "booking", "hold"], required: true },
+  note: { type: String, default: "", maxlength: 200 },
   bookingId: { type: objectId, ref: "Booking", default: undefined },
 }, timestamped);
 blockedDateSchema.index({ artistId: 1, date: 1, reason: 1, bookingId: 1 }, { unique: true });
@@ -201,14 +203,20 @@ const gigSchema = new Schema({
   description: { type: String, required: true, maxlength: 4_000 },
   city: { type: String, required: true, trim: true, maxlength: 80 },
   venueType: { type: String, required: true, maxlength: 80 },
-  eventDate: { type: Date, required: true },
+  eventDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/, validate: isDateOnly },
   startTime: { type: String, required: true, match: /^(?:[01]\d|2[0-3]):[0-5]\d$/ },
+  eventStartsAt: { type: Date, required: true },
   durationHours: { type: Number, required: true, min: 0.25, max: 24 },
   budgetMinPaise: agreedPaiseField,
   budgetMaxPaise: agreedPaiseField,
   status: { type: String, enum: ["draft", "open", "paused", "filled", "closed"], default: "draft" },
   expiresAt: { type: Date, required: true },
 }, timestamped);
+gigSchema.pre("validate", function deriveEventStartFromIST() {
+  if (this.eventDate && this.startTime) {
+    this.eventStartsAt = istDateTimeToDate(this.eventDate, this.startTime);
+  }
+});
 gigSchema.index({ status: 1, category: 1, city: 1, eventDate: 1 });
 export const GigModel = models.Gig ?? model("Gig", gigSchema, "gigs");
 
@@ -229,7 +237,7 @@ const inquirySchema = new Schema({
   artistId: { type: objectId, ref: "ArtistProfile", required: true },
   clientId: { type: objectId, ref: "User", required: true },
   serviceId: { type: objectId, ref: "Service", default: undefined },
-  eventDate: { type: Date, required: true },
+  eventDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/, validate: isDateOnly },
   city: { type: String, required: true, maxlength: 80 },
   budgetPaise: { ...agreedPaiseField, required: false, default: undefined },
   message: { type: String, required: true, maxlength: 2_000 },
@@ -322,7 +330,8 @@ const bookingSchema = new Schema({
   inquiryId: { type: objectId, ref: "Inquiry", default: undefined },
   serviceId: { type: objectId, ref: "Service", default: undefined },
   status: { type: String, enum: ["inquiry", "proposal_received", "negotiating", "offer_accepted", "awaiting_payment", "confirmed", "in_progress", "completion_pending", "completed", "cancelled", "disputed"], required: true },
-  eventDate: { type: Date, required: true },
+  eventDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/, validate: isDateOnly },
+  eventTime: { type: String, required: true, match: /^(?:[01]\d|2[0-3]):[0-5]\d$/ },
   eventStartsAt: { type: Date, required: true },
   city: { type: String, required: true, maxlength: 80 },
   agreedPaise: agreedPaiseField,
@@ -334,6 +343,11 @@ const bookingSchema = new Schema({
   paymentStatus: { type: String, enum: ["provider_unavailable", "not_collected_demo", "pending", "paid", "failed", "refund_pending", "refunded"], default: "provider_unavailable" },
   version: { type: Number, min: 1, default: 1, validate: Number.isInteger },
 }, timestamped);
+bookingSchema.pre("validate", function deriveEventStartFromIST() {
+  if (this.eventDate && this.eventTime) {
+    this.eventStartsAt = istDateTimeToDate(this.eventDate, this.eventTime);
+  }
+});
 bookingSchema.index({ clientId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ artistId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ gigId: 1 });

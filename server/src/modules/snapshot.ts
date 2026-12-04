@@ -3,6 +3,7 @@ import type { CategorySlug, MarketplaceRole, PortfolioKind, ProposalStatus } fro
 import type { MarketplaceSnapshot } from "../../../src/services/backend/types";
 import { DomainError } from "../lib/errors";
 import { canPublish } from "../../../src/domain/canPublish";
+import { istDateOnly } from "../../../src/domain/availability";
 import { ApplicationModel, ArtistProfileModel, BlockedDateModel, BookingModel, ConversationModel, GigModel, InquiryModel, MessageModel, NotificationModel, OfferModel, PortfolioItemModel, ReviewModel, ServiceModel } from "../models/Marketplace";
 import { UserModel } from "../models/User";
 import {
@@ -364,7 +365,7 @@ export async function buildSnapshot(
   const viewer = asDoc(viewerDocument);
   const viewerId = viewerDocument ? objectId(idOf(viewer._id)) : null;
   const now = new Date();
-  const todayUtc = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const todayIst = istDateOnly(now);
 
   const [publicProfiles, ownedProfiles, publicGigs, ownedGigs, conversations, bookings, notifications, reviews] = await Promise.all([
     ArtistProfileModel.find({ status: "published" }).sort({ publishedAt: -1, createdAt: -1 }).limit(200).lean().exec(),
@@ -482,7 +483,7 @@ export async function buildSnapshot(
   const [services, portfolio, blockedDates] = await Promise.all([
     profileIdsForListings.length ? ServiceModel.find({ artistId: { $in: profileIdsForListings }, isActive: true }).sort({ artistId: 1, createdAt: 1 }).limit(10_000).lean().exec() : Promise.resolve([]),
     profileIdsForListings.length ? PortfolioItemModel.find({ artistId: { $in: profileIdsForListings }, status: "active" }).sort({ artistId: 1, order: 1 }).limit(20_000).lean().exec() : Promise.resolve([]),
-    profileIdsForListings.length ? BlockedDateModel.find({ artistId: { $in: profileIdsForListings }, date: { $gte: todayUtc } }).sort({ artistId: 1, date: 1 }).limit(20_000).lean().exec() : Promise.resolve([]),
+    profileIdsForListings.length ? BlockedDateModel.find({ artistId: { $in: profileIdsForListings }, date: { $gte: todayIst } }).sort({ artistId: 1, date: 1 }).limit(20_000).lean().exec() : Promise.resolve([]),
   ]);
   const servicesByArtist = new Map<string, Doc[]>();
   const portfolioByArtist = new Map<string, Doc[]>();

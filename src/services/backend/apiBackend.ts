@@ -11,6 +11,8 @@ import { getClerkSessionToken, clerkSignOut } from "../../features/auth/sessionT
 import { compressImage, readMediaDuration, validateDuration, validateMediaFile } from "../media";
 import type {
   ArtistOnboardingInput,
+  ArtistAvailability,
+  ArtistAvailabilityRules,
   ArtistProfilePatch,
   AuthApi,
   Backend,
@@ -20,6 +22,7 @@ import type {
   OnboardingCompletion,
   OnboardingProgress,
   PublicArtistResult,
+  PublicAvailability,
   SessionProfile,
   SlugAvailability,
   UploadedMedia,
@@ -287,6 +290,19 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     setUnavailableDates: async (dates) => {
       await rpc("setUnavailableDates", { dates });
     },
+    getMyAvailability: async (from, to) => rpc<ArtistAvailability>("getMyAvailability", { from, to }),
+    saveAvailabilityRules: async (rules: ArtistAvailabilityRules) => {
+      await rpc("saveAvailabilityRules", rules);
+    },
+    blockDates: async (dates, reason) => {
+      await rpc("blockDates", { dates, ...(reason ? { reason } : {}) });
+    },
+    unblockDates: async (dates) => {
+      await rpc("unblockDates", { dates });
+    },
+    getPublicAvailability: async (slug, from, to) => (
+      rpc<PublicAvailability>("getPublicAvailability", { slug, from, to })
+    ),
     toggleSavedArtist: async (artistProfileId) => rpc("toggleSavedArtist", { artistProfileId }),
     saveGig: async (input, options) => rpc("saveGig", {
       input: toServerGigInput(input),
