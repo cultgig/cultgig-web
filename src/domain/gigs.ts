@@ -1,5 +1,6 @@
 import { getPublicEventSpecialtyChips } from "./onboardingQuestions";
 import type { ApplicationStatus, CategorySlug, EventGig, GigApplication, GigStatus } from "../types/marketplace";
+import { DUPLICATE_APPLICATION_MESSAGE } from "./applications";
 import { DomainError } from "./errors";
 
 export const GIG_STATUS_LABELS: Record<GigStatus, string> = {
@@ -195,18 +196,17 @@ export function assertApplicationTransition(
 }
 
 export function assertCanApply(params: {
-  gig: EventGig;
+  gig: Pick<EventGig, "id" | "status" | "applicationDeadline" | "clientId">;
   artistProfileId: string;
   artistUserId: string;
-  existing: GigApplication[];
+  existing: readonly Pick<GigApplication, "gigId" | "artistProfileId">[];
   today: string;
 }): void {
   const { gig, artistProfileId, artistUserId, existing, today } = params;
   if (gig.status !== "open") throw new DomainError("invalid_transition", "This gig is not accepting applications.");
   if (gig.applicationDeadline && gig.applicationDeadline < today) throw new DomainError("expired", "The application deadline for this gig has passed.");
   if (gig.clientId === artistUserId) throw new DomainError("forbidden", "You can't apply to your own gig.");
-  const duplicate = existing.some(
-    (a) => a.gigId === gig.id && a.artistProfileId === artistProfileId && a.status !== "withdrawn",
-  );
-  if (duplicate) throw new DomainError("duplicate", "You've already applied to this gig. Check My applications for its status.");
+  // One application per gig and artist, including withdrawn ones.
+  const duplicate = existing.some((a) => a.gigId === gig.id && a.artistProfileId === artistProfileId);
+  if (duplicate) throw new DomainError("duplicate", DUPLICATE_APPLICATION_MESSAGE);
 }

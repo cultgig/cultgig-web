@@ -228,7 +228,7 @@ async function projectGigs(
       { $group: { _id: "$clientId", count: { $sum: 1 } } },
     ]),
     SavedGigModel.find({ artistId: profile._id, gigId: { $in: gigIds } }).select("gigId").lean().exec(),
-    ApplicationModel.find({ artistId: profile._id, gigId: { $in: gigIds }, status: { $ne: "withdrawn" } })
+    ApplicationModel.find({ artistId: profile._id, gigId: { $in: gigIds } })
       .select("gigId")
       .lean()
       .exec(),
@@ -328,7 +328,7 @@ function gigQuery(filters: GigFilters, userId: Types.ObjectId, categories: strin
 export async function listOpenGigs(user: AuthenticatedUser, filters: GigFilters = {}) {
   const { profile, rules, blockedDates } = await loadArtistContext(user);
   const categoryDefaults = [profile.primaryCategory, ...profile.secondaryCategories];
-  const applications = await ApplicationModel.find({ artistId: profile._id, status: { $ne: "withdrawn" } })
+  const applications = await ApplicationModel.find({ artistId: profile._id })
     .select("gigId")
     .lean()
     .exec();

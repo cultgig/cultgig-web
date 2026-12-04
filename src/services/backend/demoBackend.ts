@@ -9,6 +9,8 @@
  * What it never does: send email, collect or simulate a successful payment, or claim to be secure.
  */
 import { DEMO_DATA_VERSION, createDemoSeed, defaultSettings, type DemoDatabase } from "../../data/demoSeed";
+import { assertApplicationDraft, COVER_NOTE_MAX, DAILY_APPLICATION_LIMIT } from "../../domain/applications";
+import { OFFER_EXPIRY_HOURS } from "../../domain/timers";
 import { assertTransition, BOOKING_STATUS_LABELS, bookingRoleFor, type BookingActor } from "../../domain/bookings";
 import { scoreGigMatch } from "../../domain/gigs";
 import { canPublish } from "../../domain/canPublish";
@@ -16,7 +18,7 @@ import { addCalendarDays, calendarDayDistance, isDateBookable, istDateOnly } fro
 import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
 import { DomainError } from "../../domain/errors";
 import { assertApplicationTransition, assertCanApply, assertGigTransition, validateGigForPublish } from "../../domain/gigs";
-import { formatPaise, isValidPaise } from "../../domain/money";
+import { formatPaise } from "../../domain/money";
 import { MEDIA_LIMITS } from "../../domain/mediaLimits";
 import { parsePortfolioLink } from "../../domain/portfolioLinks";
 import {
@@ -30,6 +32,7 @@ import type {
   ArtistProfile,
   BookingRecord,
   EventGig,
+  GigApplication,
   ChatMessage,
   ConversationThread,
   MarketplaceNotification,
@@ -304,6 +307,61 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     if (!viewer.roles.includes(role)) viewer.roles = [...viewer.roles, role];
   }
 
+  /** The thread for an application: the cover note opens it and the quote is Proposal v1. */
+  function openApplicationThread(db: DemoDatabase, gig: EventGig, app: GigApplication, note: string): ConversationThread {
+    const profile = db.artistProfiles.find((p) => p.id === app.artistProfileId);
+    const artistUser = db.users.find((u) => u.id === app.artistUserId);
+    const client = db.users.find((u) => u.id === gig.clientId);
+    if (!profile || !artistUser) throw new DomainError("not_found", "Artist not found.");
+    const ts = now();
+    const thread: ConversationThread = {
+      id: id("conv"),
+      isSample: false,
+      subject: gig.title,
+      clientUserId: gig.clientId,
+      clientName: client?.displayName ?? gig.clientDisplayName,
+      artistUserId: artistUser.id,
+      artistProfileId: profile.id,
+      artistName: profile.displayName,
+      artistSlug: profile.slug,
+      category: gig.category,
+      city: gig.city,
+      gigId: gig.id,
+      applicationId: app.id,
+      inquiry: null,
+      bookingId: null,
+      messages: [],
+      proposals: [],
+      lastReadAt: {},
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    thread.messages.push({ id: id("msg"), conversationId: thread.id, senderUserId: artistUser.id, senderRole: "artist", senderName: profile.displayName, body: app.message, proposalId: null, createdAt: app.createdAt });
+    const { created, proposals } = createProposal({
+      thread,
+      actor: { userId: artistUser.id, role: "artist", name: profile.displayName },
+      draft: {
+        amountPaise: app.quotedAmountPaise + app.travelCostPaise,
+        eventDate: gig.eventDate,
+        duration: gig.durationSummary || "As per gig brief",
+        deliverables: app.scopeSummary || gig.deliverables,
+        inclusions: app.scopeSummary ? [app.scopeSummary] : [],
+        exclusions: [],
+        travelNotes: app.travelCostPaise ? `Includes travel ${formatPaise(app.travelCostPaise)}. ${app.equipmentNotes}` : app.equipmentNotes,
+        cancellationTerms: "To be agreed in this conversation.",
+        validUntil: app.validUntil >= today() ? app.validUntil : today(),
+      },
+      id: id("prop"),
+      now: ts,
+      today: today(),
+    });
+    thread.proposals = proposals;
+    systemMessage(thread, note, created.id);
+    db.conversations.unshift(thread);
+    app.conversationId = thread.id;
+    return thread;
+  }
+
   function ownArtistProfile(db: DemoDatabase, viewer: UserAccount): ArtistProfile {
     const profile = db.artistProfiles.find((p) => p.ownerUserId === viewer.id);
     if (!profile) throw new DomainError("not_found", "Create your artist profile first.");
@@ -312,7 +370,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
 
   function toArtistGig(db: DemoDatabase, gig: EventGig, artist: ArtistProfile): ArtistGig {
     const client = db.users.find((user) => user.id === gig.clientId);
-    const applications = db.applications.filter((application) => application.gigId === gig.id && application.status !== "withdrawn");
+    const applications = db.applications.filter((application) => application.gigId === gig.id && application.artistProfileId === artist.id);
     const dateBookable = !artist.unavailableDates.includes(gig.eventDate);
     const match = scoreGigMatch({
       category: gig.category,
@@ -1486,31 +1544,39 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     async applyToGig(input) {
       return mutate((db, viewer) => {
         const profile = ownArtistProfile(db, viewer);
-        if (!profile.published) throw new DomainError("invalid_transition", "Finish your artist profile before applying to gigs.");
+        if (!profile.published) throw new DomainError("invalid_transition", "Publish your artist profile before applying to gigs.");
         const gig = db.gigs.find((g) => g.id === input.gigId);
         if (!gig) throw new DomainError("not_found", "Gig not found.");
         assertCanApply({ gig, artistProfileId: profile.id, artistUserId: viewer.id, existing: db.applications, today: today() });
-        if (!isValidPaise(input.quotedAmountPaise)) throw new DomainError("invalid_input", "Enter your quote.");
-        if (input.message.trim().length < 20) throw new DomainError("invalid_input", "Write a message of at least 20 characters.");
-        if (!input.availabilityConfirmed) throw new DomainError("invalid_input", "Confirm you're available on the event date.");
-        if (input.validUntil < today()) throw new DomainError("invalid_input", "The quote validity date can't be in the past.");
-        const portfolioIds = new Set(profile.portfolio.map((p) => p.id));
-        const app = {
-          ...input,
-          message: clean(input.message, 3000),
-          scopeSummary: clean(input.scopeSummary, 2000),
-          equipmentNotes: clean(input.equipmentNotes, 1000),
-          portfolioItemIds: input.portfolioItemIds.filter((p) => portfolioIds.has(p)),
-          travelCostPaise: Math.max(0, Math.round(input.travelCostPaise)),
+        assertApplicationDraft(input);
+        if (input.serviceId && !profile.packages.some((item) => item.id === input.serviceId)) {
+          throw new DomainError("invalid_input", "Choose one of your active services.");
+        }
+        if (profile.unavailableDates.includes(gig.eventDate)) throw new DomainError("conflict", "You've blocked the event date on your calendar.");
+        const sentToday = db.applications.filter((a) => a.artistProfileId === profile.id && istDateOnly(new Date(a.createdAt)) === istDateOnly(new Date(now())));
+        if (sentToday.length >= DAILY_APPLICATION_LIMIT) {
+          throw new DomainError("rate_limited", `You can send up to ${DAILY_APPLICATION_LIMIT} applications a day. Try again tomorrow.`);
+        }
+        const app: GigApplication = {
           id: id("app"),
+          gigId: gig.id,
           artistProfileId: profile.id,
           artistUserId: viewer.id,
-          status: "submitted" as const,
+          message: clean(input.coverNote, COVER_NOTE_MAX),
+          quotedAmountPaise: input.quotePaise,
+          scopeSummary: "",
+          portfolioItemIds: [],
+          availabilityConfirmed: true,
+          travelCostPaise: 0,
+          equipmentNotes: "",
+          validUntil: addCalendarDays(today(), OFFER_EXPIRY_HOURS / 24),
+          status: "submitted",
           conversationId: null,
           createdAt: now(),
           updatedAt: now(),
         };
         db.applications.unshift(app);
+        openApplicationThread(db, gig, app, `${profile.displayName} applied with a quote of ${formatPaise(app.quotedAmountPaise)}.`);
         notify(db, gig.clientId, "application", `New application from ${profile.displayName}`, `${gig.title} · quote ${formatPaise(app.quotedAmountPaise)}`, `/client/gigs/${gig.id}`);
         audit(db, viewer.id, "application.submitted", "application", app.id);
         return { ...app };
@@ -1521,12 +1587,54 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       mutate((db, viewer) => {
         const app = db.applications.find((a) => a.id === applicationId);
         if (!app || app.artistUserId !== viewer.id) throw new DomainError("not_found", "Application not found.");
+        const thread = db.conversations.find((c) => c.id === app.conversationId);
+        if (thread?.proposals.some((p) => p.status === "accepted")) {
+          throw new DomainError("already_accepted", "An offer has already been accepted, so this application can't be withdrawn.");
+        }
         assertApplicationTransition(app.status, "withdrawn", "artist");
         app.status = "withdrawn";
         app.updatedAt = now();
+        if (thread) {
+          thread.proposals = thread.proposals.map((p) => (p.status === "pending" ? { ...p, status: "withdrawn" as const, respondedAt: now() } : p));
+          systemMessage(thread, `${viewer.displayName} withdrew this application.`, null);
+        }
         const gig = db.gigs.find((g) => g.id === app.gigId);
         if (gig) notify(db, gig.clientId, "application", "An applicant withdrew", gig.title, `/client/gigs/${gig.id}`);
       });
+    },
+
+    async listMyApplications(filters = {}) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view your applications.");
+      const mine = db.applications
+        .filter((a) => a.artistUserId === viewer.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+      const counts = { submitted: 0, shortlisted: 0, in_negotiation: 0, accepted: 0, declined: 0, withdrawn: 0 };
+      for (const application of mine) counts[application.status] += 1;
+      const matching = mine.filter((a) => !filters.status || a.status === filters.status);
+      const start = filters.cursor ? matching.findIndex((a) => a.id === filters.cursor) + 1 : 0;
+      const page = matching.slice(start, start + 20);
+      return {
+        items: page.map((a) => {
+          const gig = db.gigs.find((g) => g.id === a.gigId);
+          const thread = db.conversations.find((c) => c.id === a.conversationId);
+          return {
+            id: a.id,
+            gigId: a.gigId,
+            gig: gig ? { title: gig.title, eventDate: gig.eventDate, city: gig.city, clientDisplayName: gig.clientDisplayName } : null,
+            coverNote: a.message,
+            quotePaise: a.quotedAmountPaise + a.travelCostPaise,
+            status: a.status,
+            conversationId: a.conversationId,
+            canWithdraw: ["submitted", "shortlisted", "in_negotiation"].includes(a.status),
+            createdAt: a.createdAt,
+            lastActivityAt: thread && thread.updatedAt > a.updatedAt ? thread.updatedAt : a.updatedAt,
+          };
+        }),
+        nextCursor: matching.length > start + 20 ? page.at(-1)?.id ?? null : null,
+        counts,
+      };
     },
 
     async setApplicationStatus(applicationId, status) {
@@ -1557,63 +1665,21 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         const isClient = gig.clientId === viewer.id;
         const isArtist = app.artistUserId === viewer.id;
         if (!isClient && !isArtist) throw new DomainError("not_found", "Application not found.");
-        if (app.conversationId) return app.conversationId;
+        if (app.conversationId) {
+          if (isClient && (app.status === "submitted" || app.status === "shortlisted")) {
+            assertApplicationTransition(app.status, "in_negotiation", "system");
+            app.status = "in_negotiation";
+            app.updatedAt = now();
+          }
+          return app.conversationId;
+        }
         if (!isClient) throw new DomainError("forbidden", "The client starts the conversation once they've reviewed your application.");
         if (["declined", "withdrawn"].includes(app.status)) throw new DomainError("invalid_transition", "This application is closed.");
-        const profile = db.artistProfiles.find((p) => p.id === app.artistProfileId);
-        const artistUser = db.users.find((u) => u.id === app.artistUserId);
-        if (!profile || !artistUser) throw new DomainError("not_found", "Artist not found.");
-        const ts = now();
-        const thread: ConversationThread = {
-          id: id("conv"),
-          isSample: false,
-          subject: gig.title,
-          clientUserId: viewer.id,
-          clientName: viewer.displayName,
-          artistUserId: artistUser.id,
-          artistProfileId: profile.id,
-          artistName: profile.displayName,
-          artistSlug: profile.slug,
-          category: gig.category,
-          city: gig.city,
-          gigId: gig.id,
-          applicationId: app.id,
-          inquiry: null,
-          bookingId: null,
-          messages: [],
-          proposals: [],
-          lastReadAt: { [viewer.id]: ts },
-          createdAt: ts,
-          updatedAt: ts,
-        };
-        // The artist's application message and quote open the thread; the quote becomes Proposal v1.
-        thread.messages.push({ id: id("msg"), conversationId: thread.id, senderUserId: artistUser.id, senderRole: "artist", senderName: profile.displayName, body: app.message, proposalId: null, createdAt: app.createdAt });
-        const { created, proposals } = createProposal({
-          thread,
-          actor: { userId: artistUser.id, role: "artist", name: profile.displayName },
-          draft: {
-            amountPaise: app.quotedAmountPaise + app.travelCostPaise,
-            eventDate: gig.eventDate,
-            duration: gig.durationSummary || "As per gig brief",
-            deliverables: app.scopeSummary || gig.deliverables,
-            inclusions: app.scopeSummary ? [app.scopeSummary] : [],
-            exclusions: [],
-            travelNotes: app.travelCostPaise ? `Includes travel ${formatPaise(app.travelCostPaise)}. ${app.equipmentNotes}` : app.equipmentNotes,
-            cancellationTerms: "To be agreed in this conversation.",
-            validUntil: app.validUntil >= today() ? app.validUntil : today(),
-          },
-          id: id("prop"),
-          now: ts,
-          today: today(),
-        });
-        thread.proposals = proposals;
-        systemMessage(thread, `${viewer.displayName} opened a conversation. The application quote is recorded as Proposal v1 (${formatPaise(created.amountPaise)}).`, created.id);
-        db.conversations.unshift(thread);
-        app.conversationId = thread.id;
+        const thread = openApplicationThread(db, gig, app, `${viewer.displayName} opened a conversation. The application quote is recorded as Proposal v1.`);
         assertApplicationTransition(app.status, "in_negotiation", "system");
         app.status = "in_negotiation";
-        app.updatedAt = ts;
-        notify(db, artistUser.id, "message", `${viewer.displayName} wants to discuss your application`, gig.title, `/messages/${thread.id}`);
+        app.updatedAt = now();
+        notify(db, app.artistUserId, "message", `${viewer.displayName} wants to discuss your application`, gig.title, `/messages/${thread.id}`);
         return thread.id;
       });
     },

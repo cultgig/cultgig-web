@@ -4,6 +4,7 @@ import { ONBOARDING_CATEGORIES } from "../../../src/domain/onboardingQuestions";
 import { mediaUrl, cloudinaryVideoPosterUrl } from "../../../src/domain/mediaUrl";
 import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
+import { applyToGig, listMyApplications, withdrawApplication } from "../modules/applications/actions";
 import { acceptTerms, addRole, deleteAccount, me, setActiveRole } from "../modules/auth/actions";
 import {
   completeOnboarding,
@@ -217,15 +218,11 @@ const saveGigInput = z.union([
 
 const applicationInput = actionObject({
   gigId: objectId,
-  message: text(2_000),
-  quotedAmountPaise: z.number().int().min(0).max(1_000_000_000),
-  scopeSummary: text(1_000),
-  portfolioItemIds: z.array(objectId).max(50),
-  availabilityConfirmed: z.boolean(),
-  travelCostPaise: z.number().int().min(0).max(1_000_000_000),
-  equipmentNotes: text(1_000),
-  validUntil: z.string().datetime(),
+  coverNote: text(2_000),
+  quotePaise: z.number(),
+  serviceId: objectId.optional(),
 });
+const applicationStatus = z.enum(["submitted", "shortlisted", "in_negotiation", "accepted", "declined", "withdrawn"]);
 
 const proposalDraftInput = actionObject({
   amountPaise: z.number().int().min(0).max(1_000_000_000),
@@ -567,11 +564,11 @@ const actions = [
     async handler(context, input) {
       const conversation = await assertOwnsConversation(input.conversationId, requireUser(context));
       const messages = await MessageModel.find({ conversationId: conversation._id })
-        .select("senderId body flags attachments createdAt")
+        .select("senderId system body flags attachments createdAt")
         .sort({ createdAt: -1 }).limit(200).lean().exec();
       return messages.reverse().map((message) => ({
         id: String(message._id),
-        senderId: String(message.senderId),
+        senderId: message.system ? null : String(message.senderId),
         body: message.body,
         flags: message.flags,
         attachments: message.attachments,
@@ -888,9 +885,8 @@ const actions = [
     name: "applyToGig",
     roles: ["artist"],
     input: applicationInput,
-    async handler(context) {
-      await ownedProfile(requireUser(context));
-      return unavailable();
+    handler(context, input) {
+      return applyToGig(requireUser(context), input);
     },
     write: true,
   }),
@@ -898,16 +894,18 @@ const actions = [
     name: "withdrawApplication",
     roles: ["artist"],
     input: actionObject({ applicationId: objectId }),
-    async handler(context, input) {
-      const user = requireUser(context);
-      const application = await ApplicationModel.findById(input.applicationId).lean().exec();
-      if (!application) notFound();
-      const profile = await ArtistProfileModel.findById(application.artistId).lean().exec();
-      if (!profile) notFound();
-      assertOwns({ ownerUserId: profile.userId }, user);
-      return unavailable();
+    handler(context, input) {
+      return withdrawApplication(requireUser(context), input.applicationId);
     },
     write: true,
+  }),
+  defineAction({
+    name: "listMyApplications",
+    roles: ["artist"],
+    input: actionObject({ status: applicationStatus.optional(), cursor: z.string().max(200).optional() }),
+    handler(context, input) {
+      return listMyApplications(requireUser(context), input);
+    },
   }),
   defineAction({
     name: "setApplicationStatus",

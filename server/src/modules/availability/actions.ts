@@ -49,7 +49,7 @@ function rulesFromRecord(record: {
   };
 }
 
-async function availabilityData(profileId: Types.ObjectId, userId: Types.ObjectId, range: DateRange) {
+export async function availabilityData(profileId: Types.ObjectId, userId: Types.ObjectId, range: DateRange) {
   assertRange(range);
   const [ruleRecord, blockedRecords, bookings] = await Promise.all([
     AvailabilityRuleModel.findOne({ artistId: profileId }).select("weekly leadTimeDays maxBookingsPerDay").lean().exec(),

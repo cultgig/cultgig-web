@@ -312,14 +312,30 @@ export interface MediaApi {
 
 export interface ApplicationInput {
   gigId: string;
-  message: string;
-  quotedAmountPaise: number;
-  scopeSummary: string;
-  portfolioItemIds: string[];
-  availabilityConfirmed: boolean;
-  travelCostPaise: number;
-  equipmentNotes: string;
-  validUntil: string;
+  coverNote: string;
+  quotePaise: number;
+  serviceId?: string;
+}
+
+export interface MyApplication {
+  id: string;
+  gigId: string;
+  /** Null when the client has removed the gig. */
+  gig: { title: string; eventDate: string; city: string; clientDisplayName: string } | null;
+  coverNote: string;
+  quotePaise: number;
+  status: ApplicationStatus;
+  conversationId: string | null;
+  canWithdraw: boolean;
+  createdAt: string;
+  lastActivityAt: string;
+}
+
+export interface ApplicationPage {
+  items: MyApplication[];
+  nextCursor: string | null;
+  /** Totals per status across all pages. */
+  counts: Record<ApplicationStatus, number>;
 }
 
 export type GigSort = "best_match" | "newest" | "closing_soon" | "highest_budget";
@@ -411,6 +427,7 @@ export interface MarketplaceApi {
   // Applications
   applyToGig(input: ApplicationInput): Promise<GigApplication>;
   withdrawApplication(applicationId: string): Promise<void>;
+  listMyApplications(filters?: { status?: ApplicationStatus; cursor?: string }): Promise<ApplicationPage>;
   setApplicationStatus(applicationId: string, status: Extract<ApplicationStatus, "shortlisted" | "declined">): Promise<void>;
   openApplicationConversation(applicationId: string): Promise<string>;
 

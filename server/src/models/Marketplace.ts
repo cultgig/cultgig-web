@@ -256,8 +256,19 @@ const applicationSchema = new Schema({
 }, timestamped);
 applicationSchema.index({ gigId: 1, artistId: 1 }, { unique: true });
 applicationSchema.index({ gigId: 1, status: 1 });
-applicationSchema.index({ artistId: 1, status: 1 });
+applicationSchema.index({ artistId: 1, status: 1, createdAt: -1, _id: -1 });
+applicationSchema.index({ artistId: 1, createdAt: -1, _id: -1 });
 export const ApplicationModel = models.Application ?? model("Application", applicationSchema, "applications");
+
+/** Applications sent by an artist on one IST day. Counted atomically to enforce the daily limit. */
+const applicationQuotaSchema = new Schema({
+  artistId: { type: objectId, ref: "ArtistProfile", required: true },
+  day: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+  count: { type: Number, required: true, min: 0, default: 0, validate: Number.isInteger },
+}, timestamped);
+applicationQuotaSchema.index({ artistId: 1, day: 1 }, { unique: true });
+applicationQuotaSchema.index({ createdAt: 1 }, { expireAfterSeconds: 3 * 24 * 60 * 60 });
+export const ApplicationQuotaModel = models.ApplicationQuota ?? model("ApplicationQuota", applicationQuotaSchema, "applicationQuotas");
 
 const inquirySchema = new Schema({
   artistId: { type: objectId, ref: "ArtistProfile", required: true },
@@ -294,7 +305,8 @@ conversationSchema.pre("validate", function setParticipantsKey() {
     this.participantsKey = this.participants.map((participant) => participant.toString()).sort().join(":");
   }
 });
-conversationSchema.index({ participantsKey: 1 }, { unique: true });
+// One conversation per pair and subject, so each booking has its own thread and offers.
+conversationSchema.index({ participantsKey: 1, "context.refId": 1 }, { unique: true });
 conversationSchema.index({ participants: 1, lastMessageAt: -1 });
 export const ConversationModel = models.Conversation ?? model("Conversation", conversationSchema, "conversations");
 
@@ -306,7 +318,13 @@ const messageAttachmentSchema = new Schema({
 
 const messageSchema = new Schema({
   conversationId: { type: objectId, ref: "Conversation", required: true },
-  senderId: { type: objectId, ref: "User", required: true },
+  senderId: {
+    type: objectId,
+    ref: "User",
+    required: function requiresSender(this: { system?: boolean }) { return !this.system; },
+    default: null,
+  },
+  system: { type: Boolean, default: false },
   body: { type: String, required: true, maxlength: 2_000 },
   flags: {
     type: new Schema({
@@ -333,7 +351,7 @@ const offerSchema = new Schema({
   fromRole: { type: String, enum: ["artist", "client"], required: true },
   amountPaise: agreedPaiseField,
   message: { type: String, default: "", maxlength: 2_000 },
-  status: { type: String, enum: ["pending", "accepted", "declined", "superseded", "expired"], default: "pending" },
+  status: { type: String, enum: ["pending", "accepted", "declined", "superseded", "expired", "withdrawn"], default: "pending" },
   expiresAt: { type: Date, required: true },
 }, timestamped);
 offerSchema.index({ bookingId: 1, version: 1 }, { unique: true });
@@ -377,6 +395,7 @@ bookingSchema.pre("validate", function deriveEventStartFromIST() {
 bookingSchema.index({ clientId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ artistId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ gigId: 1 });
+bookingSchema.index({ applicationId: 1 });
 export const BookingModel = models.Booking ?? model("Booking", bookingSchema, "bookings");
 
 const paymentSchema = new Schema({

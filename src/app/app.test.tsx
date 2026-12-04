@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { Suspense } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { RouterProvider, useRouter } from "@/lib/router";
@@ -75,6 +76,16 @@ describe("app routes", () => {
       await renderAt(path);
       expect(await screen.findByText("We couldn't find that page")).toBeInTheDocument();
     }
+  });
+
+  it("shows application tabs with counts and an empty state per tab", async () => {
+    await renderAt("/artist/applications", "demo-artist-rhea");
+    expect(await screen.findByRole("tab", { name: "In negotiation (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Submitted (0)" })).toBeInTheDocument();
+    expect(await screen.findByText("Nothing waiting for a reply")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "In negotiation (1)" }));
+    expect(await screen.findByRole("link", { name: /Open chat/ })).toHaveAttribute("href", "/messages/conv-zoe-rhea");
+    expect(screen.getByRole("button", { name: "Withdraw" })).toBeInTheDocument();
   });
 
   it("does not show another user's conversation", async () => {

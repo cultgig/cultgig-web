@@ -18,7 +18,8 @@ Legend: ✅ done and tested · 🧪 done in demo mode (needs the API backend for
 | Messaging + versioned negotiation | 🧪 | Rules in `src/domain/proposals.ts` (unit-tested) |
 | Booking lifecycle | 🧪 | State machine in `src/domain/bookings.ts` (unit-tested) |
 | Notifications, reviews, reports, blocking, settings | 🧪 | |
-| Express marketplace API + MongoDB | ⏳ | Session, role and snapshot calls are wired; marketplace write actions are not implemented |
+| Gig applications (API) | ✅ tested | Apply, withdraw and list. Run `npm run sync:indexes` in `server/` before deploying. No email is sent. Chat messages are not yet masked |
+| Express marketplace API + MongoDB | ⏳ | Session, role, snapshot, artist-side and application calls are wired; offer responses, client actions and payments are not implemented |
 | Google OAuth | ⏳ | Configure credentials in Clerk (`docs/INTEGRATIONS.md`) |
 | Transactional email | ⏳ | Configure Resend and test delivery |
 | Razorpay checkout | 🧪 unsafe, being replaced | Existing order and client-side signature flow is not production-safe; replace with server-verified payment state before enabling. |

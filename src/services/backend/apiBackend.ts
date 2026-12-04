@@ -10,6 +10,7 @@ import {
 import { getClerkSessionToken, clerkSignOut } from "../../features/auth/sessionToken";
 import { compressImage, readMediaDuration, validateDuration, validateMediaFile } from "../media";
 import type {
+  ApplicationPage,
   ArtistOnboardingInput,
   ArtistAvailability,
   ArtistAvailabilityRules,
@@ -320,6 +321,7 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     unsaveGig: async (gigId) => rpc("unsaveGig", { gigId }),
     listSavedGigs: async () => rpc<ArtistGig[]>("listSavedGigs", {}),
     applyToGig: async (input) => rpc("applyToGig", input),
+    listMyApplications: async (filters = {}) => rpc<ApplicationPage>("listMyApplications", filters),
     withdrawApplication: async (applicationId) => {
       await rpc("withdrawApplication", { applicationId });
     },

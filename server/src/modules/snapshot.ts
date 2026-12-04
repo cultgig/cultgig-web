@@ -30,7 +30,7 @@ const objectId = (value: string): Types.ObjectId | null => Types.ObjectId.isVali
 const categoryOf = (value: unknown): CategorySlug => stringOf(value, "other-creative-professionals") as CategorySlug;
 const proposalStatusOf = (value: unknown): ProposalStatus => {
   if (value === "declined") return "rejected";
-  if (value === "accepted" || value === "superseded" || value === "expired") return value;
+  if (value === "accepted" || value === "superseded" || value === "expired" || value === "withdrawn") return value;
   return "pending";
 };
 
@@ -217,7 +217,7 @@ function mapGig(gig: Doc, client: Doc): MarketplaceSnapshot["gigs"][number] {
   };
 }
 
-function mapApplication(application: Doc, user: Doc): MarketplaceSnapshot["applications"][number] {
+function mapApplication(application: Doc, user: Doc, conversationId: string | null): MarketplaceSnapshot["applications"][number] {
   const createdAt = dateOf(application.createdAt);
   const validUntil = createdAt ? new Date(createdAt.valueOf() + 72 * 60 * 60 * 1000).toISOString() : "";
   return {
@@ -229,12 +229,13 @@ function mapApplication(application: Doc, user: Doc): MarketplaceSnapshot["appli
     quotedAmountPaise: numberOf(application.quotePaise),
     scopeSummary: "",
     portfolioItemIds: [],
-    availabilityConfirmed: false,
+    // The API only accepts an application when the date is bookable on the artist's calendar.
+    availabilityConfirmed: true,
     travelCostPaise: 0,
     equipmentNotes: "",
     validUntil,
     status: stringOf(application.status, "submitted") as MarketplaceSnapshot["applications"][number]["status"],
-    conversationId: null,
+    conversationId,
     createdAt: iso(application.createdAt),
     updatedAt: iso(application.updatedAt),
   };
@@ -439,6 +440,16 @@ export async function buildSnapshot(
   const contextGigDocs = contextGigs.map(asDoc);
   const contextInquiryDocs = contextInquiries.map(asDoc);
   const contextBookingDocs = contextBookings.map(asDoc);
+  // Booking threads take their subject, city and category from the booking's gig.
+  const bookingGigIds = [...bookingDocs, ...contextBookingDocs]
+    .map((booking) => objectId(idOf(booking.gigId))).filter((id): id is Types.ObjectId => id !== null);
+  if (bookingGigIds.length) {
+    contextGigDocs.push(...(await GigModel.find({ _id: { $in: bookingGigIds } }).lean().exec()).map(asDoc));
+  }
+  const conversationIdByContext = new Map(conversationDocs.map((conversation) => [idOf(asDoc(conversation.context).refId), idOf(conversation._id)]));
+  const conversationIdByApplication = new Map(contextBookingDocs
+    .filter((booking) => booking.applicationId)
+    .map((booking) => [idOf(booking.applicationId), conversationIdByContext.get(idOf(booking._id)) ?? null]));
   const conversationParticipantIds = conversationDocs.flatMap((conversation) => arrayOf(conversation.participants).map(idOf));
   const applicationProfileIds = applicationDocs.map((application) => idOf(application.artistId));
   const contextualArtistUserIds = [
@@ -526,7 +537,7 @@ export async function buildSnapshot(
     })
     .map((application) => {
       const profile = profilesById.get(idOf(application.artistId)) ?? {};
-      return mapApplication(application, usersById.get(idOf(profile.userId)) ?? {});
+      return mapApplication(application, usersById.get(idOf(profile.userId)) ?? {}, conversationIdByApplication.get(idOf(application._id)) ?? null);
     });
 
   const messagesByConversation = new Map<string, Doc[]>();
@@ -561,7 +572,7 @@ export async function buildSnapshot(
     const conversationId = idOf(conversation._id);
     const context = asDoc(conversation.context);
     const contextId = idOf(context.refId);
-    const gig = gigById.get(contextId) ?? {};
+    const gig = gigById.get(context.type === "booking" ? idOf(bookingById.get(contextId)?.gigId) : contextId) ?? {};
     const inquiry = inquiryById.get(contextId) ?? {};
     const booking = bookingById.get(contextId) ?? {};
     const participantIds = arrayOf(conversation.participants).map(idOf);
@@ -581,7 +592,7 @@ export async function buildSnapshot(
     const messages = (messagesByConversation.get(conversationId) ?? []).map((message) => {
       const senderId = idOf(message.senderId);
       const sender = usersById.get(senderId) ?? {};
-      const senderRole: MarketplaceRole | "system" = senderId === artistMongoId ? "artist" : senderId === clientMongoId ? "client" : "system";
+      const senderRole: MarketplaceRole | "system" = message.system === true ? "system" : senderId === artistMongoId ? "artist" : senderId === clientMongoId ? "client" : "system";
       return {
         id: idOf(message._id),
         conversationId,
@@ -615,7 +626,7 @@ export async function buildSnapshot(
       createdAt: iso(offer.createdAt),
       respondedAt: offer.status === "pending" ? null : iso(offer.updatedAt),
     }));
-    const eventGig = context.type === "gig" ? gig : {};
+    const eventGig = context.type === "inquiry" ? {} : gig;
     const eventInquiry = context.type === "inquiry" ? inquiry : {};
     const eventBooking = context.type === "booking" ? booking : {};
     const conversationArtistProfile = artistProfile ?? {};
@@ -631,8 +642,8 @@ export async function buildSnapshot(
       artistSlug: stringOf(conversationArtistProfile.slug),
       category: categoryOf(eventGig.category ?? conversationArtistProfile.primaryCategory),
       city: stringOf(eventGig.city ?? eventInquiry.city ?? eventBooking.city),
-      gigId: context.type === "gig" ? contextId : null,
-      applicationId: null,
+      gigId: context.type === "gig" ? contextId : idOf(booking.gigId) || null,
+      applicationId: idOf(booking.applicationId) || null,
       inquiry: context.type === "inquiry" ? {
         eventTitle: stringOf(eventInquiry.message),
         eventType: "",

@@ -1,5 +1,6 @@
 import {
   ApplicationModel,
+  ApplicationQuotaModel,
   ArtistProfileModel,
   AuditLogModel,
   AvailabilityRuleModel,
@@ -29,6 +30,7 @@ import { UserModel } from "./User";
 
 export {
   ApplicationModel,
+  ApplicationQuotaModel,
   ArtistProfileModel,
   AuditLogModel,
   AvailabilityRuleModel,
@@ -66,6 +68,7 @@ export const indexModels = [
   BlockedDateModel,
   GigModel,
   ApplicationModel,
+  ApplicationQuotaModel,
   InquiryModel,
   ConversationModel,
   MessageModel,
