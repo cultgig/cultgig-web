@@ -1,6 +1,6 @@
 # Implementation status
 
-Last updated: 3 December 2026 (branch `feat/marketplace-rebuild`).
+Last updated: 4 December 2026 (branch `feat/marketplace-rebuild`).
 
 Legend: ✅ done and tested · 🧪 done in demo mode (needs the API backend for multi-user use) ·
 ⏳ waiting on external setup · ⛔ blocked by a third party.
@@ -17,6 +17,8 @@ Legend: ✅ done and tested · 🧪 done in demo mode (needs the API backend for
 | Client workspace (8 screens incl. gig wizard and comparison) | 🧪 | |
 | Messaging + versioned negotiation | 🧪 | Rules in `src/domain/proposals.ts` (unit-tested) |
 | Booking lifecycle | 🧪 | State machine in `src/domain/bookings.ts` (unit-tested) |
+| Bookings list, detail and actions (API) | ✅ tested | Run `npm run sync:indexes` before deploying. Nothing confirms a booking or unlocks contacts until payment webhooks exist (Prompt 24). Cancellation refunds: Prompt 26 |
+| Scheduled jobs | ✅ tested · ⏳ | Schedules need configuring (`docs/CRON_SETUP.md`). Payout transfer (25) and payment reconciliation (24) not built |
 | Notifications, reviews, reports, blocking, settings | 🧪 | |
 | Gig applications (API) | ✅ tested | Apply, withdraw and list. Run `npm run sync:indexes` in `server/` before deploying. No email is sent. Chat messages are not yet masked |
 | Express marketplace API + MongoDB | ⏳ | Session, role, snapshot, artist-side and application calls are wired; offer responses, client actions and payments are not implemented |

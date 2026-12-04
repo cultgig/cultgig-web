@@ -37,7 +37,7 @@ export function ConfirmDialog({
   description: ReactNode;
   confirmLabel: string;
   destructive?: boolean;
-  requireReason?: { label: string; placeholder?: string };
+  requireReason?: { label: string; placeholder?: string; /** Who will see the text. */ hint?: string; maxLength?: number };
   onConfirm: (reason: string) => void | Promise<unknown>;
 }) {
   const [internalOpen, setInternalOpen] = useState(false);
@@ -62,8 +62,8 @@ export function ConfirmDialog({
         {requireReason && (
           <div className="space-y-1.5">
             <Label htmlFor="confirm-reason">{requireReason.label}</Label>
-            <Textarea id="confirm-reason" rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={requireReason.placeholder} />
-            <p className="type-caption text-ink-secondary">At least 5 characters. Shared with the other participant and support.</p>
+            <Textarea id="confirm-reason" rows={3} maxLength={requireReason.maxLength} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={requireReason.placeholder} />
+            <p className="type-caption text-ink-secondary">At least 5 characters. {requireReason.hint ?? "Shared with the other participant and support."}</p>
           </div>
         )}
         <AlertDialogFooter>

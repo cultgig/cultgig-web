@@ -71,7 +71,8 @@ own account needs production mode, where Clerk handles Google and email sign-up
 3. **Accept v3** → confirm. A booking is created from *exactly* that version.
 4. On the booking, select **Confirm without payment (demo)**. Online payment isn't live, so the
    booking records "No payment collected (demo)". Nothing is marked as paid.
-5. Switch to **Rhea** → open the same booking → **Start work** → **Mark work delivered**.
+5. Switch to **Rhea** → open the same booking → **Mark event started** → **Mark event completed**.
+   (Demo mode doesn't make you wait for the event day. The API does.)
 6. Switch back to **Zoe** → **Confirm completion** → leave a **verified review**. It appears on
    Rhea's public profile.
 
@@ -138,8 +139,10 @@ Inquiry → Proposal received → Negotiating → Offer accepted → Awaiting pa
 |---|---|
 | Accept an offer (creates the booking) | The participant who *didn't* send that version |
 | Awaiting payment → Confirmed | Payment webhook only (demo: client, "no payment collected") |
-| Confirmed → In progress → Completion pending | Artist |
-| Completion pending → Completed | Client |
+| Confirmed → In progress | Artist on the event date, or automatically at the start time |
+| In progress → Completion pending | Artist, once the event has started |
+| Completion pending → Completed | Client, or automatically after 72 hours without a reply |
+| Resolve a dispute | Admin or system |
 | Cancel (needs a reason) | Either side, before work starts |
 | Raise a dispute (needs a reason) | Either side, once work has started |
 

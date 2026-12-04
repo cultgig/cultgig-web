@@ -1,0 +1,376 @@
+import { useEffect, useState } from "react";
+import { ChatCircleText, CheckCircle, Circle, EnvelopeSimple, Lifebuoy, LockSimple, MapPin, MinusCircle, Phone, Star, XCircle } from "@phosphor-icons/react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
+import { NoticeBanner } from "@/components/shared/NoticeBanner";
+import { BookingStatusBadge, DemoBadge, PaymentStatusBadge } from "@/components/shared/StatusBadge";
+import { DefinitionList, PageHeader, RatingInput, RatingStars, SectionCard, UserAvatar } from "@/components/shared/primitives";
+import { ErrorState, ListSkeleton, NotFoundState } from "@/components/shared/states";
+import { isDemoMode } from "@/config/env";
+import { BOOKING_HAPPY_PATH, BOOKING_STATUS_LABELS, isOfferStage, nextBookingStep } from "@/domain/bookings";
+import { isDomainError } from "@/domain/errors";
+import { formatPaise } from "@/domain/money";
+import { usePageMeta } from "@/hooks/usePageMeta";
+import { Link } from "@/lib/router";
+import { cn } from "@/lib/utils";
+import type { Backend } from "@/services/backend";
+import type { BookingDetails } from "@/services/backend/types";
+import { useMarketplace } from "@/state/MarketplaceContext";
+import type { BookingLifecycleStatus, ReviewRatings } from "@/types/marketplace";
+import { formatDate, formatRelative, formatTime24 } from "@/utils/format";
+
+const TIMELINE_STEPS = BOOKING_HAPPY_PATH.filter((status) => !["inquiry", "proposal_received", "negotiating"].includes(status));
+
+function Timeline({ booking }: { booking: BookingDetails }) {
+  const reached = new Set(booking.timeline.map((entry) => entry.status));
+  const terminal = booking.status === "cancelled" || booking.status === "disputed";
+  const currentIndex = TIMELINE_STEPS.indexOf(booking.status);
+  // Older records have no history, so anything before the current step counts as done.
+  const isDone = (status: BookingLifecycleStatus, index: number) => reached.has(status) || index < currentIndex;
+  const steps = TIMELINE_STEPS.filter((status, index) => !terminal || isDone(status, index));
+  const closing = booking.timeline.filter((entry) => entry.status === booking.status).at(-1);
+
+  return (
+    <ol aria-label="Booking status timeline">
+      {steps.map((status, index) => {
+        const entry = booking.timeline.find((item) => item.status === status);
+        const done = isDone(status, index);
+        const current = booking.status === status;
+        return (
+          <li key={status} aria-current={current ? "step" : undefined} className="relative flex gap-3 pb-5 last:pb-0">
+            {(index < steps.length - 1 || terminal) && <span className={cn("absolute bottom-0 left-[9px] top-5 w-px", done ? "bg-brand" : "bg-line-strong")} aria-hidden />}
+            {done
+              ? <CheckCircle size={20} weight="fill" className="relative shrink-0 text-brand" aria-hidden />
+              : <Circle size={20} className={cn("relative shrink-0", current ? "text-brand" : "text-ink-muted")} aria-hidden />}
+            <div className="-mt-0.5">
+              <p className={cn("type-label", done || current ? "text-ink" : "text-ink-secondary")}>
+                {BOOKING_STATUS_LABELS[status]}
+                <span className="sr-only">{current ? " (current)" : done ? " (done)" : " (not yet)"}</span>
+              </p>
+              {entry && (
+                <p className="type-caption text-ink-secondary">
+                  {entry.actorName}, {formatRelative(entry.createdAt)}
+                  {entry.note && <span className="block">{entry.note}</span>}
+                </p>
+              )}
+            </div>
+          </li>
+        );
+      })}
+      {terminal && (
+        <li aria-current="step" className="relative flex gap-3">
+          <XCircle size={20} weight="fill" className="relative shrink-0 text-status-error" aria-hidden />
+          <div className="-mt-0.5">
+            <p className="type-label text-status-error">{BOOKING_STATUS_LABELS[booking.status]}</p>
+            <p className="type-caption text-ink-secondary">{closing?.note || booking.cancellationReason}</p>
+          </div>
+        </li>
+      )}
+    </ol>
+  );
+}
+
+function ReviewForm({ bookingId, artistName }: { bookingId: string; artistName: string }) {
+  const { run } = useMarketplace();
+  const [ratings, setRatings] = useState<ReviewRatings>({ overall: 0, professionalism: 0, communication: 0, quality: 0, punctuality: 0 });
+  const [text, setText] = useState("");
+  const [error, setError] = useState("");
+  const submit = async () => {
+    if (Object.values(ratings).some((value) => value === 0)) return setError("Rate every category.");
+    if (text.trim().length < 20) return setError("Write at least 20 characters.");
+    setError("");
+    await run((b) => b.market.submitReview(bookingId, ratings, text), { success: "Thanks, your review is published" });
+  };
+  return (
+    <SectionCard title={`Review ${artistName}`} description="Only clients with a completed booking can leave a review. It appears on the artist's profile as a verified booking.">
+      <div className="space-y-3">
+        {(["overall", "professionalism", "communication", "quality", "punctuality"] as const).map((key) => (
+          <RatingInput key={key} id={`rate-${key}`} label={key[0].toUpperCase() + key.slice(1)} value={ratings[key]} onChange={(value) => setRatings((previous) => ({ ...previous, [key]: value }))} />
+        ))}
+        <Textarea rows={4} value={text} onChange={(event) => setText(event.target.value)} aria-label="Written feedback" placeholder="What went well? What should other clients know?" />
+        {error && <p role="alert" className="type-caption text-status-error">{error}</p>}
+        <Button onClick={() => void submit()}>
+          <Star aria-hidden /> Publish review
+        </Button>
+      </div>
+    </SectionCard>
+  );
+}
+
+function ContactCard({ booking }: { booking: BookingDetails }) {
+  if (booking.status === "cancelled") return null;
+  const { contact, otherPartyName } = booking;
+  return (
+    <SectionCard title="Contact details">
+      {contact ? (
+        <ul className="space-y-2 type-body-sm">
+          <li className="flex items-center gap-2">
+            <EnvelopeSimple size={16} className="shrink-0 text-ink-secondary" aria-hidden />
+            <a href={`mailto:${contact.email}`} className="min-w-0 break-all text-brand underline underline-offset-2">{contact.email}</a>
+          </li>
+          <li className="flex items-center gap-2">
+            <Phone size={16} className="shrink-0 text-ink-secondary" aria-hidden />
+            {contact.phone
+              ? <a href={`tel:${contact.phone.replace(/[^\d+]/g, "")}`} className="text-brand underline underline-offset-2">{contact.phone}</a>
+              : <span className="text-ink-secondary">{otherPartyName} hasn't shared a phone number.</span>}
+          </li>
+        </ul>
+      ) : (
+        <p className="flex gap-2 type-body-sm text-ink-secondary">
+          <LockSimple size={16} className="mt-0.5 shrink-0" aria-hidden />
+          Email and phone appear here once the booking is confirmed.
+        </p>
+      )}
+    </SectionCard>
+  );
+}
+
+function BookingActionsCard({ booking, act }: { booking: BookingDetails; act: <T>(action: (backend: Backend) => Promise<T>, success: string) => Promise<void> }) {
+  const { actions, otherPartyName: other, viewerRole: role, status, id } = booking;
+  const demoConfirm = isDemoMode && role === "client" && status === "awaiting_payment";
+  const waitingForEventDay = role === "artist" && status === "confirmed" && !actions.markStarted && !actions.markCompleted;
+  const money = booking.paymentStatus === "paid"
+    ? "Refunds aren't processed automatically yet. Contact support about your payment."
+    : "No payment has been collected through Cultgig for this booking.";
+
+  return (
+    <SectionCard title="Actions">
+      <div className="flex flex-col gap-2">
+        {demoConfirm && (
+          <ConfirmDialog
+            trigger={<Button>Confirm without payment (demo)</Button>}
+            title="Confirm this booking without payment?"
+            description={<p>Demo mode only. The booking moves to “Confirmed” and the payment status records that <strong>no payment was collected</strong>. Nothing is charged.</p>}
+            confirmLabel="Confirm (demo)"
+            onConfirm={() => act((b) => b.market.confirmBookingWithoutPayment(id), "Booking confirmed (demo, unpaid)")}
+          />
+        )}
+        {actions.markStarted && (
+          <ConfirmDialog
+            trigger={<Button variant={actions.markCompleted ? "outline" : "default"}>Mark event started</Button>}
+            title="Mark the event started?"
+            description={<p>The booking moves to “In progress” and {other} is told.</p>}
+            confirmLabel="Mark event started"
+            onConfirm={() => act((b) => b.market.markEventStarted(id), "Event marked as started")}
+          />
+        )}
+        {actions.markCompleted && (
+          <ConfirmDialog
+            trigger={<Button>Mark event completed</Button>}
+            title="Mark the event completed?"
+            description={<p>{other} is asked to confirm. If there's no reply and no problem is reported, the booking completes automatically.</p>}
+            confirmLabel="Mark event completed"
+            onConfirm={() => act((b) => b.market.markEventCompleted(id), "Event marked as completed")}
+          />
+        )}
+        {waitingForEventDay && (
+          <p className="type-body-sm text-ink-secondary">You can mark the event started on {formatDate(booking.eventDate)}.</p>
+        )}
+        {actions.confirmCompletion && (
+          <ConfirmDialog
+            trigger={<Button>Confirm completion</Button>}
+            title="Confirm the event is complete?"
+            description={<p>The booking moves to “Completed” and {other} is told.</p>}
+            confirmLabel="Confirm completion"
+            onConfirm={() => act((b) => b.market.transitionBooking(id, "completed"), "Booking completed")}
+          />
+        )}
+        {booking.problemReported ? (
+          <p role="status" className="rounded-lg bg-surface-low p-3 type-body-sm text-ink-secondary">You've reported a problem with this booking.</p>
+        ) : actions.reportProblem && (
+          <ConfirmDialog
+            trigger={<Button variant="outline">Report a problem</Button>}
+            title="Report a problem?"
+            description={actions.reportOpensDispute
+              ? <p>The booking is marked “Disputed” and stops moving forward while support reviews it. {other} is told.</p>
+              : <p>Your note goes to Cultgig support. The booking doesn't change.</p>}
+            confirmLabel="Report problem"
+            requireReason={{
+              label: "What happened?",
+              maxLength: 500,
+              hint: actions.reportOpensDispute ? undefined : "Shared with support only.",
+            }}
+            onConfirm={(reason) => act((b) => b.market.reportProblem(id, reason), "Problem reported")}
+          />
+        )}
+        {/* Refunds and fees on cancellation arrive with Prompt 26. */}
+        {actions.cancel && (
+          <ConfirmDialog
+            trigger={<Button variant="outline" className="text-status-error">Cancel booking</Button>}
+            title="Cancel this booking?"
+            description={
+              <>
+                <p>{other} will be told and the date is released. {money}</p>
+                {booking.cancellationTerms && <p>Agreed cancellation terms: “{booking.cancellationTerms}”.</p>}
+              </>
+            }
+            confirmLabel="Cancel booking"
+            destructive
+            requireReason={{ label: "Reason", placeholder: "e.g. Venue closed for renovation", maxLength: 500 }}
+            onConfirm={(reason) => act((b) => b.market.transitionBooking(id, "cancelled", reason), "Booking cancelled")}
+          />
+        )}
+        <Button asChild variant="ghost" className="justify-start">
+          <Link to={`/support?booking=${id}`}>
+            <Lifebuoy aria-hidden /> Get help with this booking
+          </Link>
+        </Button>
+      </div>
+    </SectionCard>
+  );
+}
+
+type Loaded =
+  | { id: string; state: "ready"; booking: BookingDetails }
+  | { id: string; state: "missing" | "failed" };
+
+export function BookingDetailPage({ bookingId }: { bookingId: string }) {
+  const { backend, bookings, viewer, run, reviews } = useMarketplace();
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const [reloadId, setReloadId] = useState(0);
+  const current = loaded?.id === bookingId ? loaded : null;
+  const booking = current?.state === "ready" ? current.booking : null;
+  usePageMeta(booking ? `Booking: ${booking.title}` : current?.state === "missing" ? "Booking not found" : "Booking");
+
+  useEffect(() => {
+    if (!viewer) return;
+    let active = true;
+    backend.market.getBooking(bookingId)
+      .then((result) => { if (active) setLoaded({ id: bookingId, state: "ready", booking: result }); })
+      .catch((error: unknown) => {
+        if (!active) return;
+        // Missing and not-yours look the same, so IDs can't be probed.
+        const missing = isDomainError(error) && ["not_found", "forbidden", "invalid_input"].includes(error.code);
+        setLoaded({ id: bookingId, state: missing ? "missing" : "failed" });
+      });
+    return () => { active = false; };
+  }, [backend, bookingId, viewer, bookings, reloadId]);
+
+  if (!viewer) return null;
+  const listPath = (booking?.viewerRole ?? viewer.activeRole) === "artist" ? "/artist/bookings" : "/client/bookings";
+  if (current?.state === "missing") {
+    return <NotFoundState title="Booking not found" description="It may belong to a different account, or the link may be wrong." backTo={listPath} backLabel="All bookings" />;
+  }
+  if (current?.state === "failed") {
+    return <ErrorState title="We couldn't load this booking" description="Check your connection and try again." onRetry={() => { setLoaded(null); setReloadId((value) => value + 1); }} />;
+  }
+  if (!booking) return <ListSkeleton />;
+
+  const { viewerRole: role, otherPartyName: other } = booking;
+  const step = nextBookingStep(booking, role, new Date());
+  const existingReview = reviews.find((review) => review.bookingId === booking.id);
+  const canReview = role === "client" && booking.status === "completed" && !existingReview;
+  const act = async <T,>(action: (b: Backend) => Promise<T>, success: string) => {
+    await run(action, { success });
+    setReloadId((value) => value + 1);
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        back={{ to: listPath, label: "All bookings" }}
+        title={booking.title}
+        description={
+          <span className="flex flex-wrap items-center gap-2">
+            <BookingStatusBadge status={booking.status} /> <PaymentStatusBadge status={booking.paymentStatus} /> {booking.isSample && <DemoBadge />}
+          </span>
+        }
+        actions={booking.conversationId && (
+          <Button asChild variant="outline">
+            <Link to={`/messages/${booking.conversationId}`}>
+              <ChatCircleText aria-hidden /> Open conversation
+            </Link>
+          </Button>
+        )}
+      />
+
+      <section aria-label="Next step" className="rounded-xl border border-brand/40 bg-brand-subtle p-5">
+        <h2 className="type-h3 text-ink-strong">{step.title}</h2>
+        <p className="type-body-sm text-ink-secondary">{step.detail}</p>
+      </section>
+
+      {booking.status === "awaiting_payment" && (
+        <NoticeBanner tone="warning" title="Online payment isn't available yet">
+          Cultgig will collect payments only after a marketplace payment provider approves the platform. {role === "client" ? "Until then, agree payment arrangements with the artist in Messages." : "The client can't pay through Cultgig yet."}{" "}
+          {isDemoMode && role === "client" && "In demo mode you can confirm the booking without any payment to test the rest of the lifecycle."}
+        </NoticeBanner>
+      )}
+
+      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
+        <div className="space-y-6">
+          <SectionCard
+            title={isOfferStage(booking.status) ? "Offered terms" : "Agreed terms"}
+            description={booking.offerVersion ? `From offer v${booking.offerVersion}.` : "Nothing is agreed yet. Open the conversation to see the current offer."}
+          >
+            <DefinitionList
+              items={[
+                { label: "Event date", value: `${formatDate(booking.eventDate)}${booking.eventTime ? `, ${formatTime24(booking.eventTime)} IST` : ""}` },
+                { label: "City", value: <span className="inline-flex items-center gap-1"><MapPin size={14} aria-hidden /> {booking.city}</span> },
+                ...(booking.duration ? [{ label: "Duration", value: booking.duration }] : []),
+                ...(booking.deliverables ? [{ label: "Deliverables", value: booking.deliverables }] : []),
+                ...(booking.cancellationTerms ? [{ label: "Cancellation terms", value: booking.cancellationTerms }] : []),
+                { label: "Booking reference", value: <code className="type-caption">{booking.id}</code> },
+              ]}
+            />
+            {(booking.inclusions.length > 0 || booking.exclusions.length > 0) && (
+              <div className="mt-4 grid gap-3 border-t border-line pt-4 sm:grid-cols-2">
+                <ul className="space-y-1">
+                  {booking.inclusions.map((item) => (
+                    <li key={item} className="flex gap-1.5 type-body-sm text-ink"><CheckCircle size={16} className="mt-0.5 shrink-0 text-status-success" aria-hidden /> {item}</li>
+                  ))}
+                </ul>
+                <ul className="space-y-1">
+                  {booking.exclusions.map((item) => (
+                    <li key={item} className="flex gap-1.5 type-body-sm text-ink-secondary"><MinusCircle size={16} className="mt-0.5 shrink-0" aria-hidden /><span><span className="sr-only">Not included: </span>{item}</span></li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </SectionCard>
+
+          <SectionCard title="Timeline">
+            <Timeline booking={booking} />
+          </SectionCard>
+
+          {canReview && <ReviewForm bookingId={booking.id} artistName={other} />}
+          {existingReview && (
+            <SectionCard title={role === "client" ? "Your review" : "Client's review"}>
+              <RatingStars value={existingReview.ratings.overall} />
+              <p className="mt-2 type-body text-ink-secondary">{existingReview.text}</p>
+            </SectionCard>
+          )}
+        </div>
+
+        <aside className="space-y-4">
+          <BookingActionsCard booking={booking} act={act} />
+          <ContactCard booking={booking} />
+          <SectionCard title="Payment">
+            <div className="space-y-2 type-body-sm">
+              <div className="flex justify-between"><span className="text-ink-secondary">Agreed amount</span><span className="tabular-nums text-ink">{formatPaise(booking.money.agreedPaise)}</span></div>
+              <div className="flex justify-between"><span className="text-ink-secondary">{role === "client" ? "Platform fee" : "Cultgig commission"}</span><span className="tabular-nums text-ink">{formatPaise(booking.money.feePaise)}</span></div>
+              <div className="flex justify-between"><span className="text-ink-secondary">{role === "client" ? "You pay" : "You receive"}</span><span className="font-semibold tabular-nums text-ink">{formatPaise(booking.money.netPaise)}</span></div>
+              <div className="flex justify-between border-t border-line pt-2"><span className="text-ink-secondary">Status</span><PaymentStatusBadge status={booking.paymentStatus} /></div>
+            </div>
+            {role === "client" && booking.status === "awaiting_payment" && (
+              <Button asChild variant="outline" className="mt-3 w-full">
+                <Link to={`/checkout/${booking.id}`}>Checkout details</Link>
+              </Button>
+            )}
+          </SectionCard>
+          <SectionCard title={role === "client" ? "Artist" : "Client"}>
+            <div className="flex items-center gap-3">
+              <UserAvatar name={other} />
+              <p className="type-label text-ink">{other}</p>
+            </div>
+            {role === "client" && booking.artistSlug && (
+              <Button asChild variant="link" className="mt-1 px-0">
+                <Link to={`/artists/${booking.artistSlug}`}>View artist profile</Link>
+              </Button>
+            )}
+          </SectionCard>
+        </aside>
+      </div>
+    </div>
+  );
+}

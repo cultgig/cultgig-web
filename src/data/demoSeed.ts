@@ -24,7 +24,7 @@ import type {
  * Demo data version. Includes a fingerprint of the bundled image URLs (content-hashed by Vite) so a
  * new deployment reseeds stale browser data instead of showing broken images.
  */
-export const DEMO_DATA_VERSION = `5:${Object.values(imageManifest)
+export const DEMO_DATA_VERSION = `6:${Object.values(imageManifest)
   .map((i) => i.src)
   .join("|")
   .split("")
@@ -108,7 +108,7 @@ export function createDemoSeed(now: Date = new Date()): DemoDatabase {
   const t = (n: number, h?: number) => isoTime(now, n, h);
 
   const users: UserAccount[] = [
-    user({ id: "demo-client-zoe", email: "zoe@demo.cultgig.local", displayName: "Zoe Fernandes", city: "Mumbai", phone: "+91 98200 00001", roles: ["client"], activeRole: "client" }, created),
+    user({ id: "demo-client-zoe", email: "zoe@demo.cultgig.local", displayName: "Zoe Fernandes", city: "Mumbai", phone: "+91 98200 00001", contactPhone: "+91 98200 00001", roles: ["client"], activeRole: "client" }, created),
     user({ id: "demo-client-aarav", email: "aarav@demo.cultgig.local", displayName: "Aarav Mehta", city: "Jaipur", roles: ["client"], activeRole: "client" }, created),
     user({ id: "demo-client-kala", email: "studio@demo.cultgig.local", displayName: "Kala Studio Collective", city: "Bengaluru", roles: ["client"], activeRole: "client" }, created),
     user({ id: "demo-artist-rhea", email: "rhea@demo.cultgig.local", displayName: "Rhea Kapoor", city: "Mumbai", roles: ["artist"], activeRole: "artist", avatarUrl: imageManifest.creatorRhea.src }, created),
@@ -596,6 +596,7 @@ export function createDemoSeed(now: Date = new Date()): DemoDatabase {
       applicationId: null,
       inquiry: { eventTitle: "Corporate dinner anchoring", eventType: "Corporate dinner", eventDate: d(5), eventTime: "19:30", city: "Mumbai", venue: "Bandra Terrace Bistro", duration: "3 hours", requirements: "Bilingual hosting for an 80-guest dinner with two short speeches.", estimatedBudgetInr: 18000 },
       bookingId: "booking-zoe-rohan",
+      contactsUnlocked: true,
       createdAt: t(-12),
       updatedAt: t(-9),
       lastReadAt: { "demo-client-zoe": t(-9), "demo-artist-rohan": t(-9) },
@@ -624,6 +625,7 @@ export function createDemoSeed(now: Date = new Date()): DemoDatabase {
       applicationId: null,
       inquiry: { eventTitle: "Engagement photography", eventType: "Engagement", eventDate: d(-20), eventTime: "17:00", city: "Jaipur", venue: "Family home, Civil Lines", duration: "4 hours", requirements: "Candid coverage of the ring ceremony and family portraits.", estimatedBudgetInr: 30000 },
       bookingId: "booking-aarav-meera",
+      contactsUnlocked: true,
       createdAt: t(-45),
       updatedAt: t(-18),
       lastReadAt: { "demo-client-aarav": t(-18), "demo-artist-meera": t(-18) },
