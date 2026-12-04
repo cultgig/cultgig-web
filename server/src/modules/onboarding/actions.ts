@@ -82,12 +82,12 @@ const imageSchema = z.object({
       return false;
     }
   }, "Choose a Cloudinary image."),
-  bytes: z.number().int().min(0).max(10 * 1024 * 1024),
+  bytes: z.number().int().positive().max(10 * 1024 * 1024),
 }).strict();
 
 const imagesSchema = z.object({
-  avatar: imageSchema,
-  cover: imageSchema.optional(),
+  avatar: imageSchema.extend({ bytes: z.number().int().positive().max(5 * 1024 * 1024) }),
+  cover: imageSchema.extend({ bytes: z.number().int().positive().max(8 * 1024 * 1024) }).optional(),
 }).strict();
 
 const socialsSchema = z.object({
@@ -410,41 +410,55 @@ async function saveImages(
   profileId: Types.ObjectId,
   parsed: z.output<typeof imagesSchema>,
 ): Promise<void> {
-  const assets = [parsed.avatar, ...(parsed.cover ? [parsed.cover] : [])];
-  const folderPrefix = `cultgig/${user.clerkUserId}/`;
-  for (const asset of assets) {
-    if (!asset.publicId.startsWith(folderPrefix)) {
-      throw new DomainError("forbidden", "That image does not belong to your account.");
+  const requestedAssets = [
+    { requested: parsed.avatar, purpose: "avatar" as const },
+    ...(parsed.cover ? [{ requested: parsed.cover, purpose: "cover" as const }] : []),
+  ];
+  const confirmedAssets = await Promise.all(requestedAssets.map(async ({ requested, purpose }) => {
+    const asset = await MediaAssetModel.findOne({
+      ownerId: idFor(user),
+      publicId: requested.publicId,
+      purpose,
+      resourceType: "image",
+      status: "linked",
+    }).lean().exec();
+    if (!asset || !asset.url || asset.bytes !== requested.bytes) {
+      throw new DomainError("forbidden", "Choose a confirmed upload from your account.");
     }
-    const existing = await MediaAssetModel.findOne({ publicId: asset.publicId }).lean().exec();
-    if (existing && String(existing.ownerId) !== user.id) {
-      throw new DomainError("forbidden", "That image does not belong to your account.");
-    }
-    await MediaAssetModel.updateOne(
-      { publicId: asset.publicId },
-      {
-        $set: { status: "linked" },
-        $setOnInsert: {
-          ownerId: idFor(user),
-          publicId: asset.publicId,
-          resourceType: "image",
-          bytes: asset.bytes,
-        },
-      },
-      { upsert: true, runValidators: true },
-    ).exec();
-  }
+    return { purpose, publicId: asset.publicId, url: asset.url };
+  }));
+  const existingProfile = await ArtistProfileModel.findOne({ _id: profileId, userId: idFor(user) })
+    .select("avatar cover")
+    .lean()
+    .exec();
+  if (!existingProfile) throw new DomainError("not_found", "Create your artist profile first.");
+
   await ArtistProfileModel.updateOne(
     { _id: profileId, userId: idFor(user) },
     {
       $set: {
-        avatar: { publicId: parsed.avatar.publicId, url: parsed.avatar.url },
-        ...(parsed.cover
-          ? { cover: { publicId: parsed.cover.publicId, url: parsed.cover.url } }
+        avatar: confirmedAssets.find((asset) => asset.purpose === "avatar"),
+        ...(confirmedAssets.some((asset) => asset.purpose === "cover")
+          ? { cover: confirmedAssets.find((asset) => asset.purpose === "cover") }
           : {}),
       },
     },
   ).exec();
+
+  const oldAssets = [
+    ...(existingProfile.avatar?.publicId && existingProfile.avatar.publicId !== parsed.avatar.publicId
+      ? [{ publicId: existingProfile.avatar.publicId, purpose: "avatar" }]
+      : []),
+    ...(parsed.cover && existingProfile.cover?.publicId && existingProfile.cover.publicId !== parsed.cover.publicId
+      ? [{ publicId: existingProfile.cover.publicId, purpose: "cover" }]
+      : []),
+  ];
+  if (oldAssets.length) {
+    await MediaAssetModel.updateMany(
+      { ownerId: idFor(user), status: "linked", $or: oldAssets },
+      { $set: { status: "orphan" } },
+    ).exec();
+  }
 }
 
 async function saveServices(profileId: Types.ObjectId, user: AuthenticatedUser, values: z.output<typeof servicesSchema>["services"]) {

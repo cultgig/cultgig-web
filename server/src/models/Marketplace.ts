@@ -3,6 +3,7 @@ import mongoose, { model, Schema } from "mongoose";
 // `models` is not a named export under Node's ESM loader, so read it from the default export.
 const { models } = mongoose;
 import { agreedPaiseField, allowedSocialUrl, derivedPaiseField, isSmallJsonObject, safeWebsiteUrl } from "./fields";
+import { isValidArtistSlug } from "../../../src/domain/artistSlug.js";
 
 const objectId = Schema.Types.ObjectId;
 const timestamped = { timestamps: true, strict: true } as const;
@@ -19,7 +20,9 @@ const socialsSchema = new Schema({
     default: "",
     maxlength: 200,
     validate: {
-      validator: (value: string) => allowedSocialUrl(value, ["instagram.com", "www.instagram.com"]),
+      validator: (value: string) => !value
+        || allowedSocialUrl(value, ["instagram.com", "www.instagram.com"])
+        || /^@?[a-zA-Z0-9._]{1,30}$/.test(value),
       message: "Instagram URLs must use an allowed secure host.",
     },
   },
@@ -28,7 +31,9 @@ const socialsSchema = new Schema({
     default: "",
     maxlength: 200,
     validate: {
-      validator: (value: string) => allowedSocialUrl(value, ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"]),
+      validator: (value: string) => !value
+        || allowedSocialUrl(value, ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"])
+        || /^@[a-zA-Z0-9._-]{1,60}$/.test(value),
       message: "YouTube URLs must use an allowed secure host.",
     },
   },
@@ -61,14 +66,8 @@ const artistProfileSchema = new Schema({
     lowercase: true,
     minlength: 3,
     maxlength: 40,
-    match: /^[a-z0-9-]+$/,
     validate: {
-      validator: (value: string) => !new Set([
-        "admin", "api", "artist", "artists", "auth", "about", "bookings", "categories",
-        "checkout", "client", "dashboard", "explore", "gigs", "help", "legal", "login",
-        "messages", "notifications", "onboarding", "privacy", "root", "search", "settings",
-        "signup", "support", "system", "terms", "www",
-      ]).has(value),
+      validator: (value: string) => isValidArtistSlug(value),
       message: "This profile slug is reserved.",
     },
   },
@@ -85,6 +84,9 @@ const artistProfileSchema = new Schema({
   state: { type: String, default: "", trim: true, maxlength: 80 },
   serviceCities: { type: [{ type: String, trim: true, maxlength: 80 }], default: [] },
   travel: { type: String, enum: ["local", "regional", "nationwide", "remote", "flexible"], default: "local" },
+  travelRadiusKm: { type: Number, min: 0, max: 20_000, default: 0, validate: Number.isInteger },
+  artistFormat: { type: String, enum: ["solo", "group"], default: "solo" },
+  equipmentNotes: { type: String, default: "", maxlength: 1_000 },
   languages: { type: [{ type: String, trim: true, maxlength: 60 }], default: [] },
   experienceYears: { type: Number, min: 0, max: 80, default: 0, validate: Number.isInteger },
   socials: { type: socialsSchema, default: () => ({}) },
@@ -101,6 +103,7 @@ const artistProfileSchema = new Schema({
   tattooHygieneConfirmedAt: { type: Date, default: null },
   status: { type: String, enum: ["draft", "published", "paused", "suspended"], default: "draft" },
   publishedAt: { type: Date, default: null },
+  slugChangedAt: { type: Date, default: null },
   ratingAvg: { type: Number, min: 0, max: 5, default: 0 },
   ratingCount: { type: Number, min: 0, default: 0, validate: Number.isInteger },
   completedBookings: { type: Number, min: 0, default: 0, validate: Number.isInteger },
@@ -110,10 +113,24 @@ artistProfileSchema.index({ userId: 1 }, { unique: true });
 artistProfileSchema.index({ slug: 1 }, { unique: true });
 export const ArtistProfileModel = models.ArtistProfile ?? model("ArtistProfile", artistProfileSchema, "artistProfiles");
 
+const slugReservationSchema = new Schema({
+  slug: { type: String, required: true, trim: true, lowercase: true, maxlength: 40 },
+  ownerId: { type: objectId, ref: "User", required: true },
+  profileId: { type: objectId, ref: "ArtistProfile", required: true },
+  expiresAt: { type: Date, default: null },
+}, timestamped);
+slugReservationSchema.index({ slug: 1 }, { unique: true });
+slugReservationSchema.index(
+  { expiresAt: 1 },
+  { expireAfterSeconds: 0, partialFilterExpression: { expiresAt: { $type: "date" } } },
+);
+export const SlugReservationModel = models.SlugReservation ?? model("SlugReservation", slugReservationSchema, "slugReservations");
+
 const portfolioItemSchema = new Schema({
   artistId: { type: objectId, ref: "ArtistProfile", required: true },
   kind: { type: String, enum: ["image", "video", "audio", "link"], required: true },
   publicId: { type: String, default: "", maxlength: 256 },
+  externalVideoId: { type: String, default: "", maxlength: 11 },
   url: { type: String, required: true, maxlength: 2_048 },
   posterUrl: { type: String, default: "", maxlength: 2_048 },
   durationSec: { type: Number, min: 0, default: null, validate: (value: number | null) => value === null || Number.isInteger(value) },
@@ -125,6 +142,10 @@ const portfolioItemSchema = new Schema({
   status: { type: String, enum: ["active", "removed"], default: "active" },
 }, timestamped);
 portfolioItemSchema.index({ artistId: 1, order: 1 });
+portfolioItemSchema.index(
+  { artistId: 1 },
+  { unique: true, partialFilterExpression: { isCover: true, status: "active" } },
+);
 export const PortfolioItemModel = models.PortfolioItem ?? model("PortfolioItem", portfolioItemSchema, "portfolioItems");
 
 const addOnSchema = new Schema({
@@ -415,12 +436,23 @@ export const ReportModel = models.Report ?? model("Report", reportSchema, "repor
 const mediaAssetSchema = new Schema({
   ownerId: { type: objectId, ref: "User", required: true },
   publicId: { type: String, required: true, trim: true, maxlength: 256 },
-  resourceType: { type: String, enum: ["image", "video", "raw"], required: true },
+  purpose: {
+    type: String,
+    enum: ["avatar", "cover", "portfolioImage", "portfolioVideo", "portfolioAudio", "chatImage", "disputeEvidence"],
+    required: true,
+  },
+  contextId: { type: String, trim: true, maxlength: 64, default: undefined },
+  resourceType: { type: String, enum: ["image", "video"], required: true },
   bytes: { type: Number, required: true, min: 0, max: 1_000_000_000, validate: Number.isInteger },
+  mime: { type: String, required: true, maxlength: 80 },
+  format: { type: String, trim: true, maxlength: 20, default: undefined },
+  url: { type: String, trim: true, maxlength: 2_048, default: undefined },
+  durationSec: { type: Number, min: 0, max: 86_400, default: undefined },
   status: { type: String, enum: ["pending", "linked", "orphan", "deleted"], default: "pending" },
 }, timestamped);
 mediaAssetSchema.index({ publicId: 1 }, { unique: true });
-mediaAssetSchema.index({ ownerId: 1, status: 1 });
+mediaAssetSchema.index({ ownerId: 1, purpose: 1, status: 1 });
+mediaAssetSchema.index({ ownerId: 1, purpose: 1, contextId: 1, status: 1 });
 export const MediaAssetModel = models.MediaAsset ?? model("MediaAsset", mediaAssetSchema, "mediaAssets");
 
 const auditLogSchema = new Schema({

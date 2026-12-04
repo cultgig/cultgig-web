@@ -1,7 +1,8 @@
 import { Types } from "mongoose";
-import type { CategorySlug, MarketplaceRole, PortfolioMediaType, ProposalStatus } from "../../../src/types/marketplace";
+import type { CategorySlug, MarketplaceRole, PortfolioKind, ProposalStatus } from "../../../src/types/marketplace";
 import type { MarketplaceSnapshot } from "../../../src/services/backend/types";
 import { DomainError } from "../lib/errors";
+import { canPublish } from "../../../src/domain/canPublish";
 import { ApplicationModel, ArtistProfileModel, BlockedDateModel, BookingModel, ConversationModel, GigModel, InquiryModel, MessageModel, NotificationModel, OfferModel, PortfolioItemModel, ReviewModel, ServiceModel } from "../models/Marketplace";
 import { UserModel } from "../models/User";
 import {
@@ -84,6 +85,7 @@ function mapArtist(
   unavailableDates: Doc[],
   ownerUserId: string,
   isOwner: boolean,
+  ownerConsents: Doc,
 ): MarketplaceSnapshot["artists"][number] {
   const travel = stringOf(profile.travel, "local");
   const workingMode = travel === "remote" ? "remote" : travel === "flexible" ? "both" : "on_site";
@@ -92,21 +94,48 @@ function mapArtist(
   const profileCover = asDoc(profile.cover);
   const quickAnswers = asDoc(profile.quickAnswers);
   const typicalPriceBand = quickAnswers.typicalPriceBand;
+  const publishGate = canPublish({
+    displayName: stringOf(profile.displayName),
+    primaryCategory: stringOf(profile.primaryCategory),
+    city: stringOf(profile.city),
+    avatar: stringOf(asDoc(profile.avatar).url) ? { url: stringOf(asDoc(profile.avatar).url) } : null,
+    tagline: stringOf(profile.tagline),
+    bio: stringOf(profile.bio),
+    activePortfolioItems: portfolio.length,
+    services: services.map((service) => ({
+      isActive: service.isActive === true,
+      basePricePaise: typeof service.basePricePaise === "number" ? service.basePricePaise : null,
+    })),
+    consents: {
+      termsAt: (ownerConsents.termsAt as Date | null) ?? null,
+      privacyAt: (ownerConsents.privacyAt as Date | null) ?? null,
+      termsVersion: stringOf(ownerConsents.termsVersion),
+      privacyVersion: stringOf(ownerConsents.privacyVersion),
+    },
+    tattooHygieneConfirmedAt: (profile.tattooHygieneConfirmedAt as Date | null) ?? null,
+  });
   const media = portfolio
-    .filter((item) => item.kind !== "link" && item.status === "active")
+    .filter((item) => item.status === "active")
     .map((item) => ({
       id: idOf(item._id),
-      type: (item.kind === "audio" || item.kind === "video" ? item.kind : "image") as PortfolioMediaType,
+      type: item.kind as PortfolioKind,
       title: stringOf(item.title),
       caption: stringOf(item.caption),
       mediaUrl: stringOf(item.url),
+      ...(typeof item.externalVideoId === "string" && item.externalVideoId ? { videoId: item.externalVideoId } : {}),
+      ...(isOwner && typeof item.publicId === "string" && item.publicId ? { publicId: item.publicId } : {}),
+      ...(typeof item.posterUrl === "string" && item.posterUrl ? { posterUrl: item.posterUrl } : {}),
+      ...(typeof item.durationSec === "number" ? { durationSec: item.durationSec } : {}),
+      ...(isOwner && typeof item.bytes === "number" ? { bytes: item.bytes } : {}),
       featured: item.isCover === true,
       ownershipConfirmed: false,
     }));
   const prices = packages.flatMap((item) => item.priceInr === null ? [] : [item.priceInr]);
   return {
     id: idOf(profile._id),
-    ownerUserId,
+    ...(isOwner ? { ownerUserId } : {}),
+    ...(isOwner ? { publishGate } : {}),
+    ...(isOwner ? { tattooHygieneConfirmedAt: iso(profile.tattooHygieneConfirmedAt) || null } : {}),
     slug: stringOf(profile.slug),
     isSample: false,
     published: profile.status === "published",
@@ -121,16 +150,16 @@ function mapArtist(
       : {}),
     city: stringOf(profile.city),
     travelCities: arrayOf(profile.serviceCities).filter((city): city is string => typeof city === "string"),
-    travelRadiusKm: 0,
+    travelRadiusKm: numberOf(profile.travelRadiusKm),
     workingMode,
-    artistFormat: "solo",
+    artistFormat: profile.artistFormat === "group" ? "group" : "solo",
     pricingMode: prices.length ? "starting_at" : "quote_required",
     startingPriceInr: prices.length ? Math.min(...prices) : null,
     priceMaxInr: prices.length ? Math.max(...prices) : null,
     experienceYears: numberOf(profile.experienceYears),
     languages: arrayOf(profile.languages).filter((language): language is string => typeof language === "string"),
     bio: stringOf(profile.bio),
-    equipmentNotes: "",
+    equipmentNotes: stringOf(profile.equipmentNotes),
     unavailableDates: unavailableDates.map((item) => dateOnly(item.date)).filter(Boolean),
     avatarUrl: stringOf(profileAvatar.url),
     avatarAlt: `${stringOf(profile.displayName)} profile`,
@@ -480,6 +509,7 @@ export async function buildSnapshot(
       datesByArtist.get(idOf(profile._id)) ?? [],
       stringOf(usersById.get(idOf(profile.userId))?.clerkUserId),
       idOf(profile.userId) === idOf(viewer._id),
+      asDoc(usersById.get(idOf(profile.userId))?.consents),
     ));
   const snapshotGigs = gigDocs
     .filter((gig) => idOf(gig.clientId) === idOf(viewer._id)

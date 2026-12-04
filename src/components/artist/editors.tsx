@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { ArrowDown, ArrowUp, ImageSquare, LinkSimple, MusicNotes, PencilSimple, Plus, Star, Trash, VideoCamera } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -12,10 +12,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/shared/primitives";
 import { SafeImage } from "@/components/shared/SafeImage";
 import { EmptyState } from "@/components/shared/states";
+import { MediaUploader } from "@/components/shared/MediaUploader";
 import { creativeCategories } from "@/data/categories";
 import { toUserMessage } from "@/domain/errors";
 import { formatInr } from "@/domain/money";
-import { prepareImage, validateMediaLink } from "@/services/media";
+import { validateMediaLink } from "@/services/media";
+import type { UploadedMedia } from "@/services/backend/types";
 import type { CategorySlug, PortfolioItem, PortfolioMediaType, PricingMode, ServicePackage, WorkingMode } from "@/types/marketplace";
 import { parseDateOnly, toDateOnly } from "@/utils/format";
 
@@ -216,48 +218,57 @@ export function ServiceList({
 /* Portfolio manager                                                   */
 /* ------------------------------------------------------------------ */
 
-export function PortfolioAddDialog({ open, onOpenChange, onAdd }: { open: boolean; onOpenChange: (o: boolean) => void; onAdd: (item: Omit<PortfolioItem, "id">) => void | Promise<void> }) {
+export function PortfolioAddDialog({
+  open,
+  onOpenChange,
+  onAdd,
+  counts = {},
+}: {
+  open: boolean;
+  onOpenChange: (o: boolean) => void;
+  onAdd: (item: Omit<PortfolioItem, "id">) => void | Promise<void>;
+  counts?: Partial<Record<PortfolioMediaType, number>>;
+}) {
   const [type, setType] = useState<PortfolioMediaType>("image");
-  const [mediaUrl, setMediaUrl] = useState("");
+  const [uploadedMedia, setUploadedMedia] = useState<UploadedMedia | null>(null);
   const [link, setLink] = useState("");
+  const [useExternalLink, setUseExternalLink] = useState(false);
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
   const [owned, setOwned] = useState(false);
   const [error, setError] = useState("");
-  const [processing, setProcessing] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const reset = () => {
     setType("image");
-    setMediaUrl("");
+    setUploadedMedia(null);
     setLink("");
+    setUseExternalLink(false);
     setTitle("");
     setCaption("");
     setOwned(false);
     setError("");
   };
 
-  const onFile = async (file: File | undefined) => {
-    if (!file) return;
-    setProcessing(true);
-    setError("");
-    try {
-      setMediaUrl(await prepareImage(file));
-      if (!title) setTitle(file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").slice(0, 80));
-    } catch (e) {
-      setError(toUserMessage(e));
-    } finally {
-      setProcessing(false);
-    }
-  };
-
   const submit = async () => {
     try {
-      const url = type === "image" ? mediaUrl : validateMediaLink(link);
-      if (!url) throw new Error("Choose an image to upload.");
+      const url = useExternalLink ? validateMediaLink(link) : uploadedMedia?.url;
+      if (!url) throw new Error("Upload a file or add a secure media link.");
       if (title.trim().length < 3) throw new Error("Give this work a title.");
       if (!owned) throw new Error("Confirm you own this work or have permission to share it.");
-      await onAdd({ type, mediaUrl: url, title: title.trim(), caption: caption.trim(), featured: false, ownershipConfirmed: true });
+      await onAdd({
+        type,
+        mediaUrl: url,
+        ...(uploadedMedia ? {
+          publicId: uploadedMedia.publicId,
+          posterUrl: uploadedMedia.posterUrl,
+          durationSec: uploadedMedia.durationSec,
+          bytes: uploadedMedia.bytes,
+        } : {}),
+        title: title.trim(),
+        caption: caption.trim(),
+        featured: false,
+        ownershipConfirmed: true,
+      });
       reset();
       onOpenChange(false);
     } catch (e) {
@@ -270,51 +281,51 @@ export function PortfolioAddDialog({ open, onOpenChange, onAdd }: { open: boolea
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>Add portfolio work</DialogTitle>
-          <DialogDescription>Images up to 10 MB (JPG, PNG, WebP). For audio and video, paste a link to where it's hosted.</DialogDescription>
+          <DialogDescription>Upload a photo, video or audio sample. Files are checked before they are stored securely.</DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Media type">
           {([
             ["image", "Image", ImageSquare],
-            ["audio", "Audio link", MusicNotes],
-            ["video", "Video link", VideoCamera],
+            ["audio", "Audio", MusicNotes],
+            ["video", "Video", VideoCamera],
           ] as const).map(([value, label, IconCmp]) => (
             <button
               key={value}
               type="button"
               role="radio"
               aria-checked={type === value}
-              onClick={() => { setType(value); setError(""); }}
+              onClick={() => { setType(value); setUploadedMedia(null); setUseExternalLink(false); setLink(""); setError(""); }}
               className={`flex flex-col items-center gap-1 rounded-lg border p-3 type-label-sm ${type === value ? "border-line-selected bg-brand-subtle text-brand" : "border-line text-ink-secondary hover:bg-surface-low"}`}
             >
               <IconCmp size={20} aria-hidden /> {label}
             </button>
           ))}
         </div>
-        {type === "image" ? (
-          <div className="space-y-2">
-            <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" id="pf-file" onChange={(e) => void onFile(e.target.files?.[0])} />
-            {mediaUrl ? (
-              <div className="relative">
-                <img src={mediaUrl} alt="Selected upload preview" className="max-h-56 w-full rounded-lg object-cover" />
-                <Button variant="outline" size="sm" className="absolute right-2 top-2" onClick={() => fileRef.current?.click()}>
-                  Replace
-                </Button>
-              </div>
-            ) : (
-              <label htmlFor="pf-file" className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-line-strong bg-surface-low p-8 text-center hover:bg-surface-container">
-                <ImageSquare size={28} className="text-ink-secondary" aria-hidden />
-                <span className="type-label text-ink">{processing ? "Processing…" : "Choose an image"}</span>
-                <span className="type-caption text-ink-secondary">JPG, PNG or WebP, up to 10 MB</span>
-              </label>
+        {!useExternalLink && (
+          <MediaUploader
+            key={type}
+            purpose={type === "image" ? "portfolioImage" : type === "video" ? "portfolioVideo" : "portfolioAudio"}
+            currentCount={counts[type] ?? 0}
+            onUploaded={(media, file) => {
+              setUploadedMedia(media);
+              if (!title) setTitle(file.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").slice(0, 80));
+            }}
+          />
+        )}
+        {type !== "image" && (
+          <>
+            <Button type="button" variant="ghost" size="sm" onClick={() => { setUseExternalLink((value) => !value); setUploadedMedia(null); setError(""); }}>
+              <LinkSimple aria-hidden /> {useExternalLink ? "Upload a file instead" : "Use an external link instead"}
+            </Button>
+            {useExternalLink && (
+              <Field id="pf-link" label={type === "audio" ? "Audio link" : "Video link"} hint="Use a full https:// link to a public audio or video sample.">
+                <div className="relative">
+                  <LinkSimple className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-secondary" aria-hidden />
+                  <Input id="pf-link" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://" className="pl-9" />
+                </div>
+              </Field>
             )}
-          </div>
-        ) : (
-          <Field id="pf-link" label={type === "audio" ? "Audio link" : "Video link"} hint="https:// link to SoundCloud, YouTube, Vimeo, Google Drive (public) or similar.">
-            <div className="relative">
-              <LinkSimple className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-secondary" aria-hidden />
-              <Input id="pf-link" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://" className="pl-9" />
-            </div>
-          </Field>
+          </>
         )}
         <Field id="pf-title" label="Title" required>
           <Input id="pf-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Sangeet performance, Udaipur" />
@@ -331,7 +342,7 @@ export function PortfolioAddDialog({ open, onOpenChange, onAdd }: { open: boolea
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={() => void submit()} disabled={processing}>
+          <Button onClick={() => void submit()} disabled={(!uploadedMedia && !useExternalLink) || (useExternalLink && !link.trim())}>
             Add to portfolio
           </Button>
         </DialogFooter>
@@ -360,11 +371,29 @@ export function PortfolioGrid({
           <div className="relative">
             {item.type === "image" ? (
               <SafeImage src={item.mediaUrl} alt={item.title} className="aspect-[4/3] w-full object-cover" />
-            ) : (
-              <div className="flex aspect-[4/3] flex-col items-center justify-center gap-1 bg-surface-container text-ink-secondary">
-                {item.type === "audio" ? <MusicNotes size={28} aria-hidden /> : <VideoCamera size={28} aria-hidden />}
-                <span className="type-caption">{item.type === "audio" ? "Audio link" : "Video link"}</span>
+            ) : item.type === "video" && item.mediaUrl.startsWith("https://res.cloudinary.com/") ? (
+              <video
+                src={item.mediaUrl}
+                poster={item.posterUrl}
+                controls
+                preload="none"
+                className="aspect-[4/3] w-full bg-surface-low object-contain"
+                aria-label={item.title}
+              />
+            ) : item.type === "audio" && item.mediaUrl.startsWith("https://res.cloudinary.com/") ? (
+              <div className="flex aspect-[4/3] items-center justify-center bg-surface-low p-4">
+                <audio src={item.mediaUrl} controls preload="none" className="w-full" aria-label={item.title} />
               </div>
+            ) : (
+              <a
+                href={item.mediaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex aspect-[4/3] flex-col items-center justify-center gap-1 bg-surface-container text-ink-secondary underline"
+              >
+                {item.type === "audio" ? <MusicNotes size={28} aria-hidden /> : <VideoCamera size={28} aria-hidden />}
+                <span className="type-caption">Open {item.type === "audio" ? "audio" : "video"} link</span>
+              </a>
             )}
             {item.featured && (
               <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-brand-light px-2 py-0.5 type-label-sm text-ink">

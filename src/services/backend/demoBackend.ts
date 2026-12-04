@@ -10,9 +10,13 @@
  */
 import { DEMO_DATA_VERSION, createDemoSeed, defaultSettings, type DemoDatabase } from "../../data/demoSeed";
 import { assertTransition, BOOKING_STATUS_LABELS, bookingRoleFor, type BookingActor } from "../../domain/bookings";
+import { canPublish } from "../../domain/canPublish";
+import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
 import { DomainError } from "../../domain/errors";
 import { assertApplicationTransition, assertCanApply, assertGigTransition, validateGigForPublish } from "../../domain/gigs";
 import { formatPaise, isValidPaise } from "../../domain/money";
+import { MEDIA_LIMITS } from "../../domain/mediaLimits";
+import { parsePortfolioLink } from "../../domain/portfolioLinks";
 import {
   createProposal,
   participantRole,
@@ -30,8 +34,10 @@ import type {
   MarketplaceRole,
   NotificationKind,
   UserAccount,
+  ServicePackage,
 } from "../../types/marketplace";
 import type { KeyValueStore } from "../storage";
+import { compressImage, readMediaDuration, validateDuration, validateMediaFile } from "../media";
 import type {
   AuthApi,
   Backend,
@@ -39,6 +45,13 @@ import type {
   MarketplaceSnapshot,
   OnboardingProgress,
   OnboardingService,
+  ArtistProfilePatch,
+  ManagedService,
+  PublicArtistResult,
+  SlugAvailability,
+  ServiceInput,
+  ServiceUnit,
+  UploadedMedia,
 } from "./types";
 
 export const DEMO_DB_KEY = "cultgig.demo.db";
@@ -69,6 +82,89 @@ function slugify(text: string): string {
 
 function clean(text: string, max = 4000): string {
   return text.replace(/\u0000/g, "").trim().slice(0, max);
+}
+
+function validateManagedService(service: ServiceInput): void {
+  if (service.title.trim().length < 3 || service.title.trim().length > 60) {
+    throw new DomainError("invalid_input", "Service titles must be 3 to 60 characters.");
+  }
+  if (service.description.length > 600) {
+    throw new DomainError("invalid_input", "Descriptions can be up to 600 characters.");
+  }
+  if (!Number.isInteger(service.basePricePaise) || service.basePricePaise < 10_000 || service.basePricePaise > 1_000_000_000) {
+    throw new DomainError("invalid_input", "Set a whole-paise price between ₹100 and ₹1 crore.");
+  }
+  if (service.unit === "per_hour" && (!Number.isInteger(service.minHours) || (service.minHours ?? 0) < 1)) {
+    throw new DomainError("invalid_input", "Hourly services need a minimum of at least one hour.");
+  }
+  if (service.inclusions.length > 8 || service.inclusions.some((item) => item.trim().length < 1 || item.trim().length > 80)) {
+    throw new DomainError("invalid_input", "Add up to eight inclusions, each no longer than 80 characters.");
+  }
+  if (
+    service.addOns.length > 6
+    || service.addOns.some((item) => item.title.trim().length < 3 || item.title.trim().length > 60
+      || !Number.isInteger(item.pricePaise) || item.pricePaise < 10_000 || item.pricePaise > 1_000_000_000)
+  ) {
+    throw new DomainError("invalid_input", "Add up to six add-ons with valid titles and prices.");
+  }
+  if (!Number.isInteger(service.travelFeePaise) || service.travelFeePaise < 0 || service.travelFeePaise > 1_000_000_000) {
+    throw new DomainError("invalid_input", "Travel fees must be a non-negative whole-paise amount.");
+  }
+}
+
+function toManagedService(pkg: ServicePackage): ManagedService {
+  const unit = pkg.unit ?? "per_event";
+  return {
+    id: pkg.id,
+    title: pkg.title,
+    description: pkg.description,
+    category: pkg.category,
+    basePricePaise: pkg.basePricePaise ?? Math.max(10_000, Math.round((pkg.priceInr ?? 100) * 100)),
+    unit,
+    ...(pkg.minHours === undefined ? {} : { minHours: pkg.minHours }),
+    ...(pkg.durationMinutes === undefined ? {} : { durationMinutes: pkg.durationMinutes }),
+    inclusions: pkg.inclusions,
+    addOns: pkg.addOns ?? [],
+    travelFeePaise: pkg.travelFeePaise ?? 0,
+    isActive: pkg.isActive !== false,
+  };
+}
+
+function managedToPackage(service: ServiceInput, serviceId: string, isActive: boolean): ServicePackage {
+  const unitPricing: Record<ServiceUnit, ServicePackage["pricingMode"]> = {
+    per_event: "fixed_package",
+    per_hour: "starting_at",
+    per_day: "starting_at",
+    per_piece: "starting_at",
+  };
+  const duration = service.durationMinutes
+    ? `${service.durationMinutes} minutes`
+    : service.unit === "per_hour"
+      ? `${service.minHours ?? 1}+ hours`
+      : service.unit === "per_day"
+        ? "per day"
+        : service.unit === "per_piece"
+          ? "per piece"
+          : "per event";
+  return {
+    id: serviceId,
+    title: service.title.trim(),
+    description: service.description.trim(),
+    category: service.category,
+    format: "on_site",
+    pricingMode: unitPricing[service.unit],
+    duration,
+    inclusions: service.inclusions,
+    exclusions: [],
+    priceInr: service.basePricePaise / 100,
+    basePricePaise: service.basePricePaise,
+    unit: service.unit,
+    ...(service.minHours === undefined ? {} : { minHours: service.minHours }),
+    ...(service.durationMinutes === undefined ? {} : { durationMinutes: service.durationMinutes }),
+    addOns: service.addOns,
+    travelFeePaise: service.travelFeePaise,
+    isActive,
+  };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -126,11 +222,11 @@ function pick<T extends object, K extends keyof T>(input: Partial<T>, keys: read
 }
 
 const ARTIST_EDITABLE = [
-  "displayName", "tagline", "primaryCategory", "secondaryCategories", "city", "travelCities", "travelRadiusKm", "workingMode",
-  "artistFormat", "experienceYears", "languages", "bio", "equipmentNotes", "avatarUrl", "avatarAlt", "coverUrl", "coverAlt", "published",
-] as const satisfies readonly (keyof ArtistProfile)[];
+  "slug", "displayName", "tagline", "primaryCategory", "secondaryCategories", "city", "state", "travelCities", "travelRadiusKm", "workingMode",
+  "artistFormat", "experienceYears", "languages", "bio", "equipmentNotes", "avatarUrl", "coverUrl", "socials",
+] as const satisfies readonly (keyof ArtistProfilePatch)[];
 
-const PORTFOLIO_EDITABLE = ["title", "caption", "featured"] as const;
+const PORTFOLIO_EDITABLE = ["title", "caption"] as const;
 
 const GIG_EDITABLE = [
   "title", "category", "eventType", "description", "eventDate", "startTime", "endTime", "city", "venueArea", "workingMode",
@@ -139,6 +235,7 @@ const GIG_EDITABLE = [
 ] as const satisfies readonly (keyof EventGig)[];
 
 export function createDemoBackend({ store, clock = () => new Date(), idFactory = defaultId }: DemoBackendOptions): Backend {
+  const uploadedMediaByPublicId = new Map<string, UploadedMedia>();
   const listeners = new Set<() => void>();
   const now = () => clock().toISOString();
   const today = () => clock().toISOString().slice(0, 10);
@@ -205,6 +302,35 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     return profile;
   }
 
+  let demoOnboarding: OnboardingProgress | null = null;
+
+  function artistPublishGate(profile: ArtistProfile, viewer: UserAccount) {
+    const accepted = demoOnboarding?.consents.termsAccepted
+      && demoOnboarding.consents.privacyAccepted;
+    return canPublish({
+      displayName: profile.displayName,
+      primaryCategory: profile.primaryCategory,
+      city: profile.city,
+      avatar: profile.avatarUrl ? { url: profile.avatarUrl } : null,
+      tagline: profile.tagline,
+      bio: profile.bio,
+      activePortfolioItems: profile.portfolio.length,
+      services: profile.packages.map((pkg) => ({
+        isActive: true,
+        basePricePaise: pkg.priceInr === null ? null : Math.round(pkg.priceInr * 100),
+      })),
+      consents: accepted || viewer.onboarding.artist === "complete"
+        ? {
+            termsAt: profile.createdAt,
+            privacyAt: profile.createdAt,
+            termsVersion: "demo",
+            privacyVersion: "demo",
+          }
+        : { termsAt: null, privacyAt: null, termsVersion: "", privacyVersion: "" },
+      tattooHygieneConfirmedAt: profile.tattooHygieneConfirmedAt ?? null,
+    });
+  }
+
   function findConversation(db: DemoDatabase, conversationId: string, viewer: UserAccount): ConversationThread {
     const thread = db.conversations.find((c) => c.id === conversationId);
     // Same error for missing and forbidden so IDs can't be probed.
@@ -248,9 +374,28 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     const hiddenOwners = new Set(
       db.settings.filter((s) => s.profileVisibility === "hidden" || s.deactivationRequestedAt).map((s) => s.userId),
     );
-    const publicArtists = db.artistProfiles.filter((a) => a.published && !hiddenOwners.has(a.ownerUserId));
+    const publicArtists = db.artistProfiles
+      .filter((a) => a.published && a.ownerUserId && !hiddenOwners.has(a.ownerUserId))
+      .map((artist) => {
+        if (viewer && viewer.id === artist.ownerUserId) {
+          return { ...artist, viewerIsOwner: true, publishGate: artistPublishGate(artist, viewer) };
+        }
+        const {
+          ownerUserId: _ownerUserId,
+          publishGate: _publishGate,
+          tattooHygieneConfirmedAt: _tattooHygieneConfirmedAt,
+          slugChangedAt: _slugChangedAt,
+          ...publicArtist
+        } = artist;
+        return publicArtist;
+      });
     const myArtistProfile = viewer ? db.artistProfiles.find((a) => a.ownerUserId === viewer.id) ?? null : null;
-    const artists = myArtistProfile && !publicArtists.includes(myArtistProfile) ? [...publicArtists, myArtistProfile] : publicArtists;
+    const ownedArtistView = myArtistProfile && viewer
+      ? { ...myArtistProfile, viewerIsOwner: true, publishGate: artistPublishGate(myArtistProfile, viewer) }
+      : null;
+    const artists = ownedArtistView && !publicArtists.some((artist) => artist.id === ownedArtistView.id)
+      ? [...publicArtists, ownedArtistView]
+      : publicArtists;
     const publishedReviews = db.reviews.filter((r) => r.status === "published");
 
     if (!viewer) {
@@ -277,7 +422,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       viewer,
       settings: db.settings.find((s) => s.userId === viewer.id) ?? defaultSettings(viewer.id),
       artists,
-      myArtistProfile,
+      myArtistProfile: ownedArtistView,
       myClientProfile: db.clientProfiles.find((c) => c.userId === viewer.id) ?? null,
       gigs: db.gigs.filter((g) => g.status === "open" || g.clientId === viewer.id || appliedGigIds.has(g.id)),
       applications: db.applications.filter((a) => a.artistUserId === viewer.id || myGigIds.has(a.gigId)),
@@ -421,13 +566,17 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
   /* Marketplace                                                      */
   /* ---------------------------------------------------------------- */
 
-  let demoOnboarding: OnboardingProgress | null = null;
-
   const market: MarketplaceApi = {
     provider: "demo",
 
     async snapshot() {
       return buildSnapshot(load());
+    },
+
+    async getMyArtistProfile() {
+      const profile = buildSnapshot(load()).myArtistProfile;
+      if (!profile) throw new DomainError("not_found", "Create your artist profile first.");
+      return profile;
     },
 
     subscribe(listener) {
@@ -699,7 +848,102 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     },
 
     async publishProfile() {
-      return { published: true, missing: [] };
+      return mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        const gate = artistPublishGate(profile, viewer);
+        if (!gate.canPublish) {
+          throw new DomainError("invalid_input", `Your profile is missing: ${gate.missing.map((item) => item.item).join(", ")}.`);
+        }
+        profile.published = true;
+        profile.updatedAt = now();
+        return { published: true as const, missing: [] as [] };
+      });
+    },
+
+    async unpublishProfile() {
+      mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        profile.published = false;
+        profile.updatedAt = now();
+      });
+      return { published: false };
+    },
+
+    async checkSlug(slug: string): Promise<SlugAvailability> {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to continue.");
+      if (!viewer.roles.includes("artist")) throw new DomainError("forbidden", "Choose the artist role first.");
+      const current = db.artistProfiles.find((profile) => profile.ownerUserId === viewer.id);
+      const normalized = slug.trim().toLowerCase();
+      const valid = isValidArtistSlug(normalized);
+      const usedByOther = db.artistProfiles.some((profile) => profile.slug === normalized && profile.ownerUserId !== viewer.id);
+      const available = valid && !usedByOther;
+      const city = slugifyArtistName(current?.city ?? "").slice(0, 20);
+      const suggestions = available ? [] : [
+        city ? `${normalized.slice(0, Math.max(3, 39 - city.length))}-${city}` : "",
+        ...[2, 3, 4].map((number) => `${normalized.slice(0, 38)}-${number}`),
+      ].filter((candidate, index, list) => isValidArtistSlug(candidate)
+        && !db.artistProfiles.some((profile) => profile.slug === candidate)
+        && list.indexOf(candidate) === index).slice(0, 3);
+      return {
+        slug: normalized,
+        available,
+        suggestions,
+        ...(current?.slug === normalized ? { current: true } : {}),
+      };
+    },
+
+    async getPublicArtist(slug, cursor) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      const profile = db.artistProfiles.find((candidate) => candidate.slug === slug);
+      const viewerIsOwner = Boolean(profile && viewer?.id === profile.ownerUserId);
+      if (!profile || (!profile.published && !viewerIsOwner)) {
+        throw new DomainError("not_found", "This artist profile isn't available.");
+      }
+      const { ownerUserId: _ownerUserId, isSample: _isSample, published: _published, publishGate: _publishGate, tattooHygieneConfirmedAt: _tattooConfirmed, slugChangedAt: _slugChangedAt, ...publicProfile } = profile;
+      const artistReviews = db.reviews
+        .filter((review) => review.artistProfileId === profile.id && review.status === "published")
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const ratingAvg = artistReviews.length
+        ? Math.round((artistReviews.reduce((sum, review) => sum + review.ratings.overall, 0) / artistReviews.length) * 10) / 10
+        : 0;
+      const todayDate = new Date(`${today()}T00:00:00.000Z`);
+      const unavailable = new Set(profile.unavailableDates);
+      const availableDates = Array.from({ length: 60 }, (_, offset) => {
+        const date = new Date(todayDate.getTime() + offset * 86_400_000);
+        return date.toISOString().slice(0, 10);
+      }).filter((date) => {
+        const day = new Date(`${date}T00:00:00.000Z`).getUTCDay();
+        return day >= 1 && day <= 5 && !unavailable.has(date);
+      });
+      const filteredReviews = cursor
+        ? artistReviews.filter((review) => review.createdAt < cursor.createdAt
+          || (review.createdAt === cursor.createdAt && review.id < cursor.id))
+        : artistReviews;
+      const page = filteredReviews.slice(0, 10);
+      const last = page.at(-1);
+      return {
+        artist: {
+          ...publicProfile,
+          viewerIsOwner,
+          ratingAvg,
+          ratingCount: artistReviews.length,
+          responseSpeedLabel: "Response time not yet available",
+          availableDates,
+        },
+        reviews: page.map((review) => ({
+          id: review.id,
+          reviewerName: "Verified client",
+          rating: review.ratings.overall,
+          text: review.text,
+          createdAt: review.createdAt,
+        })),
+        nextCursor: filteredReviews.length > page.length && last
+          ? { createdAt: last.createdAt, id: last.id }
+          : null,
+      };
     },
 
     async saveClientOnboarding(input, complete) {
@@ -730,52 +974,161 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
 
     /* Artist profile ----------------------------------------------- */
 
-    async updateArtistProfile(patch) {
-      mutate((db, viewer) => {
+    async saveArtistProfile(patch: ArtistProfilePatch) {
+      return mutate((db, viewer) => {
         const profile = ownArtistProfile(db, viewer);
         if (patch.displayName !== undefined && !patch.displayName.trim()) throw new DomainError("invalid_input", "Your artist name can't be empty.");
-        const safe = pick(patch, ARTIST_EDITABLE);
-        if (safe.bio !== undefined) safe.bio = clean(safe.bio, 2000);
-        if (safe.tagline !== undefined) safe.tagline = clean(safe.tagline, 140);
-        if (safe.displayName !== undefined) safe.displayName = clean(safe.displayName, 80);
-        if (safe.published === true && !profile.packages.length) throw new DomainError("invalid_input", "Add at least one service before publishing.");
-        Object.assign(profile, safe, { updatedAt: now() });
-      });
-    },
-
-    async upsertServicePackage(pkg) {
-      mutate((db, viewer) => {
-        const profile = ownArtistProfile(db, viewer);
-        if (!pkg.title.trim()) throw new DomainError("invalid_input", "Give the service a name.");
-        if (pkg.pricingMode !== "quote_required" && !(pkg.priceInr && pkg.priceInr > 0)) {
-          throw new DomainError("invalid_input", "Add a price, or choose quotation-based pricing.");
+        if (patch.slug !== undefined && patch.slug !== profile.slug) {
+          if (!isValidArtistSlug(patch.slug)) throw new DomainError("invalid_input", "That profile address is invalid or reserved.");
+          if (db.artistProfiles.some((artist) => artist.slug === patch.slug && artist.ownerUserId !== viewer.id)) {
+            throw new DomainError("conflict", "That profile address is taken.");
+          }
+          if (profile.slugChangedAt && Date.now() - Date.parse(profile.slugChangedAt) < 30 * 86_400_000) {
+            throw new DomainError("conflict", "You can change your profile address once every 30 days.");
+          }
+          profile.slug = patch.slug;
+          profile.slugChangedAt = now();
         }
-        const next = { ...pkg, priceInr: pkg.pricingMode === "quote_required" ? null : pkg.priceInr };
-        const idx = profile.packages.findIndex((p) => p.id === pkg.id);
-        if (idx >= 0) profile.packages[idx] = next;
-        else profile.packages.push({ ...next, id: pkg.id || id("pkg") });
-        const priced = profile.packages.map((p) => p.priceInr).filter((p): p is number => typeof p === "number");
-        profile.startingPriceInr = priced.length ? Math.min(...priced) : null;
-        profile.priceMaxInr = priced.length > 1 ? Math.max(...priced) : null;
-        profile.updatedAt = now();
+        const safe = pick(patch, ARTIST_EDITABLE);
+        const plain = (value: string, maximum: number) => value
+          .replace(/<[^>]*>/g, " ")
+          .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, maximum);
+        if (safe.bio !== undefined) safe.bio = plain(safe.bio, 1_500);
+        if (safe.tagline !== undefined) safe.tagline = plain(safe.tagline, 90);
+        if (safe.displayName !== undefined) safe.displayName = plain(safe.displayName, 120);
+        if (safe.city !== undefined) safe.city = plain(safe.city, 80);
+        if (safe.state !== undefined) safe.state = plain(safe.state, 80);
+        if (safe.equipmentNotes !== undefined) safe.equipmentNotes = plain(safe.equipmentNotes, 1_000);
+        if (patch.tattooHygieneConfirmed && profile.primaryCategory !== "tattoo-artists") {
+          throw new DomainError("invalid_input", "Tattoo hygiene confirmation is only available for tattoo profiles.");
+        }
+        if (patch.tattooHygieneConfirmed) profile.tattooHygieneConfirmedAt = now();
+        Object.assign(profile, safe, { updatedAt: now() });
+        const gate = artistPublishGate(profile, viewer);
+        if (profile.published && !gate.canPublish) profile.published = false;
+        return { saved: true as const, publishGate: gate };
       });
     },
 
-    async deleteServicePackage(packageId) {
-      mutate((db, viewer) => {
+    async updateArtistProfile(patch) {
+      const editable = { ...patch };
+      delete editable.slug;
+      delete editable.tattooHygieneConfirmed;
+      await market.saveArtistProfile(editable);
+    },
+
+    async listMyServices() {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      return ownArtistProfile(db, viewer).packages.map(toManagedService);
+    },
+
+    async createService(input) {
+      return mutate((db, viewer) => {
         const profile = ownArtistProfile(db, viewer);
-        profile.packages = profile.packages.filter((p) => p.id !== packageId);
+        validateManagedService(input);
+        if (profile.packages.length >= 8) {
+          throw new DomainError("invalid_input", "You can have up to eight services.");
+        }
+        const created = managedToPackage(input, id("service"), true);
+        profile.packages.push(created);
         profile.updatedAt = now();
+        return toManagedService(created);
       });
+    },
+
+    async updateService(serviceId, patch) {
+      return mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        const index = profile.packages.findIndex((pkg) => pkg.id === serviceId);
+        if (index < 0) throw new DomainError("not_found", "This service could not be found.");
+        const current = toManagedService(profile.packages[index]!);
+        const updated = { ...current, ...patch };
+        validateManagedService(updated);
+        profile.packages[index] = managedToPackage(updated, serviceId, current.isActive);
+        profile.updatedAt = now();
+        return toManagedService(profile.packages[index]!);
+      });
+    },
+
+    async toggleService(serviceId, isActive) {
+      return mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        const service = profile.packages.find((pkg) => pkg.id === serviceId);
+        if (!service) throw new DomainError("not_found", "This service could not be found.");
+        service.isActive = isActive;
+        profile.updatedAt = now();
+        return toManagedService(service);
+      });
+    },
+
+    async deleteService(serviceId) {
+      return mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        profile.packages = profile.packages.filter((pkg) => pkg.id !== serviceId);
+        profile.updatedAt = now();
+        return { deactivated: false };
+      });
+    },
+
+    async listMyPortfolio() {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      return structuredClone(ownArtistProfile(db, viewer).portfolio);
     },
 
     async addPortfolioItem(item) {
-      mutate((db, viewer) => {
+      return mutate((db, viewer) => {
         const profile = ownArtistProfile(db, viewer);
         if (!item.ownershipConfirmed) throw new DomainError("invalid_input", "Confirm you own or have permission to share this work.");
-        if (profile.portfolio.length >= 30) throw new DomainError("invalid_input", "You can show up to 30 portfolio items.");
-        profile.portfolio.push({ ...item, title: clean(item.title, 120), caption: clean(item.caption, 600), id: id("pf") });
+        const type = item.kind;
+        const currentCount = profile.portfolio.filter((existing) => existing.type === type).length;
+        const maxItems = type === "link" ? 5 : MEDIA_LIMITS[
+          type === "image" ? "portfolioImage" : type === "video" ? "portfolioVideo" : "portfolioAudio"
+        ].maxFiles;
+        if (currentCount >= maxItems) throw new DomainError("invalid_input", "You have reached the portfolio limit for this media type.");
+        let mediaUrl: string;
+        let publicId: string | undefined;
+        let videoId: string | undefined;
+        let posterUrl: string | undefined;
+        let durationSec: number | undefined;
+        let bytes: number | undefined;
+        if (item.kind === "link") {
+          const parsed = parsePortfolioLink(item.url);
+          if (!parsed) throw new DomainError("invalid_input", "Use an https link from YouTube, Vimeo, SoundCloud, Spotify, or Instagram.");
+          mediaUrl = parsed.url;
+          videoId = parsed.youtubeVideoId;
+          posterUrl = videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : undefined;
+        } else {
+          const upload = uploadedMediaByPublicId.get(item.publicId);
+          if (!upload) throw new DomainError("forbidden", "Choose a confirmed upload from this demo session.");
+          mediaUrl = upload.url;
+          publicId = upload.publicId;
+          durationSec = upload.durationSec;
+          bytes = upload.bytes;
+        }
+        const created = {
+          type,
+          title: clean(item.title, 80),
+          caption: clean(item.caption, 240),
+          mediaUrl,
+          ...(publicId ? { publicId } : {}),
+          ...(videoId ? { videoId } : {}),
+          ...(posterUrl ? { posterUrl } : {}),
+          ...(durationSec === undefined ? {} : { durationSec }),
+          ...(bytes === undefined ? {} : { bytes }),
+          featured: profile.portfolio.length === 0,
+          ownershipConfirmed: false,
+          id: id("pf"),
+        };
+        profile.portfolio.push(created);
         profile.updatedAt = now();
+        return structuredClone(created);
       });
     },
 
@@ -785,8 +1138,8 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         const item = profile.portfolio.find((p) => p.id === itemId);
         if (!item) throw new DomainError("not_found", "Portfolio item not found.");
         const safe = pick(patch, PORTFOLIO_EDITABLE);
-        if (safe.title !== undefined) safe.title = clean(safe.title, 120);
-        if (safe.caption !== undefined) safe.caption = clean(safe.caption, 600);
+        if (safe.title !== undefined) safe.title = clean(safe.title, 80);
+        if (safe.caption !== undefined) safe.caption = clean(safe.caption, 240);
         Object.assign(item, safe);
         profile.updatedAt = now();
       });
@@ -795,7 +1148,11 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     async removePortfolioItem(itemId) {
       mutate((db, viewer) => {
         const profile = ownArtistProfile(db, viewer);
+        const wasCover = profile.portfolio.some((item) => item.id === itemId && item.featured);
         profile.portfolio = profile.portfolio.filter((p) => p.id !== itemId);
+        if (wasCover && profile.portfolio.length) {
+          profile.portfolio = profile.portfolio.map((item, index) => ({ ...item, featured: index === 0 }));
+        }
         profile.updatedAt = now();
       });
     },
@@ -804,9 +1161,20 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       mutate((db, viewer) => {
         const profile = ownArtistProfile(db, viewer);
         const byId = new Map(profile.portfolio.map((p) => [p.id, p]));
-        const ordered = itemIds.map((i) => byId.get(i)).filter((p): p is NonNullable<typeof p> => Boolean(p));
-        if (ordered.length !== profile.portfolio.length) throw new DomainError("conflict", "Your portfolio changed. Refresh and try again.");
-        profile.portfolio = ordered;
+        const ids = [...new Set(itemIds)].filter((portfolioId) => byId.has(portfolioId));
+        const ordered = ids.map((portfolioId) => byId.get(portfolioId)!);
+        const remaining = profile.portfolio.filter((item) => !ids.includes(item.id));
+        profile.portfolio = [...ordered, ...remaining];
+        profile.updatedAt = now();
+      });
+    },
+
+    async setCoverItem(itemId) {
+      return mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        const selected = profile.portfolio.find((item) => item.id === itemId);
+        if (!selected) throw new DomainError("not_found", "Portfolio item not found.");
+        profile.portfolio = profile.portfolio.map((item) => ({ ...item, featured: item.id === itemId }));
         profile.updatedAt = now();
       });
     },
@@ -1038,8 +1406,10 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       return mutate((db, viewer) => {
         const profile = db.artistProfiles.find((p) => p.id === artistProfileId && p.published);
         if (!profile) throw new DomainError("not_found", "Artist not found.");
-        if (profile.ownerUserId === viewer.id) throw new DomainError("forbidden", "You can't send an inquiry to your own profile.");
-        if (isBlocked(db, profile.ownerUserId, viewer.id)) throw new DomainError("forbidden", "This artist isn't accepting messages from you.");
+        const artistUserId = profile.ownerUserId;
+        if (!artistUserId) throw new DomainError("not_found", "Artist not found.");
+        if (artistUserId === viewer.id) throw new DomainError("forbidden", "You can't send an inquiry to your own profile.");
+        if (isBlocked(db, artistUserId, viewer.id)) throw new DomainError("forbidden", "This artist isn't accepting messages from you.");
         if (!inquiry.eventTitle.trim()) throw new DomainError("invalid_input", "Add a short title for your event.");
         if (!inquiry.eventDate) throw new DomainError("invalid_input", "Add the event date.");
         if (inquiry.eventDate < today()) throw new DomainError("invalid_input", "The event date can't be in the past.");
@@ -1052,7 +1422,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           subject: clean(inquiry.eventTitle, 120),
           clientUserId: viewer.id,
           clientName: viewer.displayName,
-          artistUserId: profile.ownerUserId,
+          artistUserId,
           artistProfileId: profile.id,
           artistName: profile.displayName,
           artistSlug: profile.slug,
@@ -1070,31 +1440,43 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         };
         thread.messages[0].conversationId = thread.id;
         db.conversations.unshift(thread);
-        notify(db, profile.ownerUserId, "message", `New inquiry from ${viewer.displayName}`, thread.subject, `/messages/${thread.id}`);
+        notify(db, artistUserId, "message", `New inquiry from ${viewer.displayName}`, thread.subject, `/messages/${thread.id}`);
         audit(db, viewer.id, "conversation.inquiry_started", "conversation", thread.id);
         return thread.id;
       });
     },
 
-    async sendMessage(conversationId, body) {
+    async sendMessage(conversationId, body, attachments = []) {
       mutate((db, viewer) => {
         const thread = findConversation(db, conversationId, viewer);
         const text = clean(body, 4000);
-        if (!text) throw new DomainError("invalid_input", "Write a message first.");
+        if (!text && attachments.length === 0) throw new DomainError("invalid_input", "Write a message or attach an image first.");
+        if (attachments.length > 3) throw new DomainError("invalid_input", "Attach no more than 3 images per message.");
         const other = otherParticipant(thread, viewer.id);
         if (isBlocked(db, other, viewer.id)) throw new DomainError("forbidden", "You can't send messages in this conversation.");
         const role = participantRole(thread, viewer.id)!;
         const ts = now();
-        thread.messages.push({ id: id("msg"), conversationId, senderUserId: viewer.id, senderRole: role, senderName: viewer.displayName, body: text, proposalId: null, createdAt: ts });
+        thread.messages.push({
+          id: id("msg"),
+          conversationId,
+          senderUserId: viewer.id,
+          senderRole: role,
+          senderName: viewer.displayName,
+          body: text,
+          ...(attachments.length ? { attachments } : {}),
+          proposalId: null,
+          createdAt: ts,
+        });
         thread.updatedAt = ts;
         thread.lastReadAt = { ...thread.lastReadAt, [viewer.id]: ts };
+        const preview = text || "[Image]";
         // Collapse repeated unread message notifications for the same thread.
         const existing = db.notifications.find((n) => n.userId === other && n.path === `/messages/${conversationId}` && n.kind === "message" && !n.read);
         if (existing) {
-          existing.detail = text.slice(0, 120);
+          existing.detail = preview.slice(0, 120);
           existing.createdAt = ts;
         } else {
-          notify(db, other, "message", `New message from ${viewer.displayName}`, text.slice(0, 120), `/messages/${conversationId}`);
+          notify(db, other, "message", `New message from ${viewer.displayName}`, preview.slice(0, 120), `/messages/${conversationId}`);
         }
       });
     },
@@ -1365,5 +1747,34 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     },
   };
 
-  return { auth, market };
+  const media: Backend["media"] = {
+    async upload(file, purpose, onProgress) {
+      const kind = validateMediaFile(file, purpose);
+      let blob: Blob = file;
+      if (kind === "image") {
+        blob = await compressImage(file, purpose);
+      }
+      const durationSec = kind === "image" ? undefined : await readMediaDuration(file, kind);
+      if (durationSec !== undefined) validateDuration(durationSec, purpose, kind);
+      onProgress?.(100);
+      const url = kind === "image"
+        ? await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Unable to read image."));
+          reader.onerror = () => reject(new Error("Unable to read image."));
+          reader.readAsDataURL(blob);
+        })
+        : URL.createObjectURL(blob);
+      const uploaded = {
+        publicId: `demo/${id("media")}`,
+        url,
+        ...(durationSec === undefined ? {} : { durationSec }),
+        bytes: blob.size,
+      };
+      uploadedMediaByPublicId.set(uploaded.publicId, uploaded);
+      return uploaded;
+    },
+  };
+
+  return { auth, market, media };
 }

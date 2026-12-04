@@ -37,6 +37,7 @@ const ArtistOnboarding = lazy(() => import("@/pages/auth/OnboardingPages").then(
 const ClientOnboarding = lazy(() => import("@/pages/auth/OnboardingPages").then((m) => ({ default: m.ClientOnboardingPage })));
 
 const ArtistDashboard = lazy(() => import("@/pages/artist/ArtistDashboardPage"));
+const ArtistProfile = lazy(() => import("@/pages/artist/ArtistProfilePage"));
 const ArtistProfileEdit = lazy(() => import("@/pages/artist/ArtistProfileEditPage"));
 const ArtistPortfolio = lazy(() => import("@/pages/artist/ArtistPortfolioPage"));
 const ArtistServices = lazy(() => import("@/pages/artist/ArtistServicesPage"));
@@ -116,7 +117,8 @@ const routes: RouteDef[] = [
 
   // Artist workspace
   { path: "/artist/dashboard", layout: "workspace", render: () => artist(<ArtistDashboard />) },
-  { path: "/artist/profile", layout: "workspace", render: () => artist(<ArtistProfileEdit />) },
+  { path: "/artist/profile", layout: "workspace", render: () => artist(<ArtistProfile />) },
+  { path: "/artist/profile/edit", layout: "workspace", render: () => artist(<ArtistProfileEdit />) },
   { path: "/artist/portfolio", layout: "workspace", render: () => artist(<ArtistPortfolio />) },
   { path: "/artist/services", layout: "workspace", render: () => artist(<ArtistServices />) },
   { path: "/artist/gigs", layout: "workspace", render: () => artist(<ArtistGigs />) },
@@ -150,7 +152,6 @@ const routes: RouteDef[] = [
   // Legacy aliases from the previous route map
   { path: "/artist/opportunities", render: () => <Navigate to="/artist/gigs" /> },
   { path: "/artist/opportunities/:gigId", render: (p) => <Navigate to={`/artist/gigs/${p.gigId}`} /> },
-  { path: "/artist/profile/edit", render: () => <Navigate to="/artist/profile" /> },
   { path: "/artist/settings", render: () => <Navigate to="/settings" /> },
   { path: "/artist/bookings/:bookingId", render: (p) => <Navigate to={`/bookings/${p.bookingId}`} /> },
   { path: "/client/bookings/:bookingId", render: (p) => <Navigate to={`/bookings/${p.bookingId}`} /> },

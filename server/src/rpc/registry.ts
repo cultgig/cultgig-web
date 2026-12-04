@@ -1,17 +1,51 @@
 import { Types } from "mongoose";
 import { z } from "zod";
-import {
-  getPublicEventSpecialtyChips,
-  getPublicSpecialtyChips,
-} from "../../../src/domain/onboardingQuestions";
+import { mediaUrl, cloudinaryVideoPosterUrl } from "../../../src/domain/mediaUrl";
+import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
 import { acceptTerms, addRole, deleteAccount, me, setActiveRole } from "../modules/auth/actions";
 import {
   completeOnboarding,
   getOnboarding,
-  publishProfile,
   saveOnboardingStep,
 } from "../modules/onboarding/actions";
+import {
+  addPortfolioItem,
+  addPortfolioItemInput,
+  listMyPortfolio,
+  removePortfolioItem,
+  removePortfolioItemInput,
+  reorderPortfolio,
+  reorderPortfolioInput,
+  setCoverItem,
+  setCoverItemInput,
+  updatePortfolioItem,
+  updatePortfolioItemInput,
+} from "../modules/portfolio/actions";
+import {
+  createService,
+  createServiceInput,
+  deleteService,
+  deleteServiceInput,
+  listMyServices,
+  listMyServicesInput,
+  toggleService,
+  toggleServiceInput,
+  updateService,
+  updateServiceInput,
+} from "../modules/services/actions";
+import {
+  checkArtistSlug,
+  getMyArtistProfile,
+  legacyProfilePatchSchema,
+  getPublicArtist,
+  profilePatchSchema,
+  publicArtistInputSchema,
+  publishArtistProfile,
+  saveArtistProfile,
+  slugCheckInputSchema,
+  unpublishArtistProfile,
+} from "../modules/artistProfile/actions";
 import { getSnapshot } from "../modules/snapshot";
 import {
   ApplicationModel,
@@ -20,10 +54,10 @@ import {
   BlockedDateModel,
   ConversationModel,
   GigModel,
+  MediaAssetModel,
   MessageModel,
   NotificationModel,
   PayoutModel,
-  PortfolioItemModel,
   ServiceModel,
 } from "../models/Marketplace";
 import { UserModel } from "../models/User";
@@ -38,6 +72,7 @@ export interface RpcContext {
   roles: readonly MarketplaceRole[];
   user: AuthenticatedUser | null;
   deleteClerkUser: (clerkUserId: string) => Promise<void>;
+  confirmMedia: (publicId: string) => Promise<unknown>;
 }
 
 export interface RpcAction {
@@ -91,51 +126,17 @@ const accountPatchInput = actionObject({
   avatarUrl: text(2_048).optional(),
 }).refine((value) => Object.keys(value).length > 0, "Provide at least one account field.");
 
-const profilePatchInput = actionObject({
-  displayName: text(120).optional(),
-  tagline: text(90).optional(),
-  bio: text(1_500).optional(),
-  primaryCategory: text(80).optional(),
-  secondaryCategories: z.array(text(80)).max(3).optional(),
-  city: text(80).optional(),
-  state: text(80).optional(),
-  serviceCities: z.array(text(80)).max(100).optional(),
-  travel: z.enum(["local", "regional", "nationwide", "remote", "flexible"]).optional(),
-  languages: z.array(text(60)).max(50).optional(),
-  experienceYears: z.number().int().min(0).max(80).optional(),
-  equipmentNotes: text(1_000).optional(),
-  travelCities: z.array(text(80)).max(100).optional(),
-  travelRadiusKm: z.number().int().min(0).max(20_000).optional(),
-  workingMode: z.enum(["on_site", "remote", "both"]).optional(),
-  artistFormat: z.enum(["solo", "duo", "band", "team"]).optional(),
-  avatarUrl: text(2_048).optional(),
-  avatarAlt: text(200).optional(),
-  coverUrl: text(2_048).optional(),
-  coverAlt: text(200).optional(),
-  published: z.boolean().optional(),
-});
-
-const serviceInput = actionObject({
-  id: z.union([z.literal(""), objectId]).optional(),
-  title: requiredText(120),
-  category: requiredText(80),
-  description: text(2_000),
-  format: z.enum(["on_site", "remote", "both"]),
-  pricingMode: z.enum(["fixed_package", "hourly", "starting_at", "quote_required"]),
-  duration: requiredText(160),
-  inclusions: z.array(text(200)).max(50),
-  exclusions: z.array(text(200)).max(50),
-  priceInr: z.number().min(0).max(10_000_000).nullable(),
-});
-
-const portfolioInput = actionObject({
-  type: z.enum(["image", "video", "audio"]),
-  title: requiredText(80),
-  caption: text(240).optional(),
-  mediaUrl: requiredText(2_048),
-  featured: z.boolean(),
-  ownershipConfirmed: z.boolean(),
-});
+const sendMessageInput = actionObject({
+  conversationId: objectId,
+  body: text(2_000),
+  attachments: z.array(actionObject({ publicId: requiredText(256) })).max(3).default([]),
+}).refine(
+  (input) => input.body.length > 0 || input.attachments.length > 0,
+  "Write a message or attach an image.",
+).refine(
+  (input) => new Set(input.attachments.map((attachment) => attachment.publicId)).size === input.attachments.length,
+  "An image can only be attached once per message.",
+);
 
 const gigDraftInput = actionObject({
   title: text(160),
@@ -219,12 +220,6 @@ async function assertOwnsService(serviceId: string, user: AuthenticatedUser) {
   assertOwns({ ownerUserId: profile.userId }, user);
 }
 
-async function assertOwnsPortfolioItem(itemId: string, user: AuthenticatedUser) {
-  const item = await PortfolioItemModel.findById(itemId).lean().exec();
-  if (!item) notFound();
-  await assertOwnsProfile(String(item.artistId), user);
-}
-
 async function assertOwnsGig(gigId: string, user: AuthenticatedUser) {
   const gig = await GigModel.findById(gigId).lean().exec();
   if (!gig) notFound();
@@ -255,6 +250,7 @@ async function assertOwnsConversation(conversationId: string, user: Authenticate
   if (!conversation) notFound();
   assertOwns({ ownerUserIds: conversation.participants }, user);
   return conversation;
+  return conversation;
 }
 
 async function assertOwnsNotification(notificationId: string, user: AuthenticatedUser) {
@@ -275,6 +271,36 @@ async function unavailable(): Promise<never> {
 }
 
 const actions = [
+  defineAction({
+    name: "cancelMedia",
+    roles: ["artist", "client"],
+    input: actionObject({ publicId: requiredText(256) }),
+    async handler(context, input) {
+      const user = requireUser(context);
+      const asset = await MediaAssetModel.findOne({
+        ownerId: new Types.ObjectId(user.id),
+        publicId: input.publicId,
+      }).exec();
+      if (!asset) notFound();
+      if (asset.status === "pending") {
+        asset.status = "orphan";
+        await asset.save();
+        return { cancelled: true };
+      }
+      return { cancelled: false };
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "confirmMedia",
+    roles: ["artist", "client"],
+    input: actionObject({ publicId: requiredText(256) }),
+    async handler(context, input) {
+      requireUser(context);
+      return context.confirmMedia(input.publicId);
+    },
+    write: true,
+  }),
   defineAction({
     name: "snapshot",
     roles: ["public"],
@@ -351,82 +377,25 @@ const actions = [
     write: true,
   }),
   defineAction({
+    name: "getPublicArtist",
+    roles: ["public"],
+    input: publicArtistInputSchema,
+    async handler(context, input) {
+      return getPublicArtist(context.user, input);
+    },
+  }),
+  defineAction({
     name: "getPublicArtistProfile",
     roles: ["public"],
     input: actionObject({ profileId: requiredText(40) }),
-    async handler(_context, input) {
-      const lookup = Types.ObjectId.isValid(input.profileId)
-        ? { $or: [{ _id: new Types.ObjectId(input.profileId) }, { slug: input.profileId }] }
-        : { slug: input.profileId };
-      const profile = await ArtistProfileModel.findOne({ ...lookup, status: "published" }).lean().exec();
+    async handler(context, input) {
+      const profile = await ArtistProfileModel.findOne(
+        Types.ObjectId.isValid(input.profileId)
+          ? { _id: new Types.ObjectId(input.profileId) }
+          : { slug: input.profileId },
+      ).select("slug").lean().exec();
       if (!profile) notFound();
-      const owner = await UserModel.findOne({ _id: profile.userId, status: "active" }).select("_id").lean().exec();
-      if (!owner) notFound();
-      const [services, portfolio, blockedDates] = await Promise.all([
-        ServiceModel.find({ artistId: profile._id, isActive: true })
-          .select("title category description basePricePaise unit minHours durationMinutes inclusions addOns travelFeePaise")
-          .sort({ createdAt: 1 }).limit(50).lean().exec(),
-        PortfolioItemModel.find({ artistId: profile._id, status: "active" })
-          .select("kind url posterUrl durationSec title caption order isCover")
-          .sort({ order: 1 }).limit(50).lean().exec(),
-        BlockedDateModel.find({
-          artistId: profile._id,
-          date: { $gte: new Date(new Date().toISOString().slice(0, 10)) },
-        }).select("date").sort({ date: 1 }).limit(100).lean().exec(),
-      ]);
-      const avatar = profile.avatar as { url?: string } | undefined;
-      const cover = profile.cover as { url?: string } | undefined;
-      return {
-        id: String(profile._id),
-        slug: profile.slug,
-        displayName: profile.displayName,
-        tagline: profile.tagline,
-        bio: profile.bio,
-        primaryCategory: profile.primaryCategory,
-        secondaryCategories: profile.secondaryCategories,
-        specialties: getPublicSpecialtyChips(profile.quickAnswers, profile.primaryCategory),
-        eventSpecialtyChips: getPublicEventSpecialtyChips(profile.quickAnswers),
-        city: profile.city,
-        state: profile.state,
-        serviceCities: profile.serviceCities,
-        travel: profile.travel,
-        languages: profile.languages,
-        experienceYears: profile.experienceYears,
-        socials: profile.socials,
-        avatarUrl: avatar?.url ?? "",
-        coverUrl: cover?.url ?? "",
-        status: profile.status,
-        publishedAt: profile.publishedAt,
-        ratingAvg: profile.ratingAvg,
-        ratingCount: profile.ratingCount,
-        completedBookings: profile.completedBookings,
-        responseStats: profile.responseStats,
-        services: services.map((service) => ({
-          id: String(service._id),
-          title: service.title,
-          category: service.category,
-          description: service.description,
-          basePricePaise: service.basePricePaise,
-          unit: service.unit,
-          minHours: service.minHours,
-          durationMinutes: service.durationMinutes,
-          inclusions: service.inclusions,
-          addOns: service.addOns,
-          travelFeePaise: service.travelFeePaise,
-        })),
-        portfolio: portfolio.map((item) => ({
-          id: String(item._id),
-          kind: item.kind,
-          url: item.url,
-          posterUrl: item.posterUrl,
-          durationSec: item.durationSec,
-          title: item.title,
-          caption: item.caption,
-          order: item.order,
-          isCover: item.isCover,
-        })),
-        unavailableDates: blockedDates.map((item) => item.date.toISOString().slice(0, 10)),
-      };
+      return (await getPublicArtist(context.user, { slug: profile.slug })).artist;
     },
   }),
   defineAction({
@@ -625,7 +594,41 @@ const actions = [
     roles: ["artist"],
     input: emptyInput,
     handler(context) {
-      return publishProfile(requireUser(context));
+      return publishArtistProfile(requireUser(context));
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "unpublishProfile",
+    roles: ["artist"],
+    input: emptyInput,
+    handler(context) {
+      return unpublishArtistProfile(requireUser(context));
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "getMyArtistProfile",
+    roles: ["artist"],
+    input: emptyInput,
+    handler(context) {
+      return getMyArtistProfile(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "checkSlug",
+    roles: ["artist"],
+    input: slugCheckInputSchema,
+    handler(context, input) {
+      return checkArtistSlug(requireUser(context), input);
+    },
+  }),
+  defineAction({
+    name: "saveArtistProfile",
+    roles: ["artist"],
+    input: profilePatchSchema,
+    handler(context, input) {
+      return saveArtistProfile(requireUser(context), input);
     },
     write: true,
   }),
@@ -639,72 +642,106 @@ const actions = [
   defineAction({
     name: "updateArtistProfile",
     roles: ["artist"],
-    input: profilePatchInput,
-    async handler(context) {
-      await ownedProfile(requireUser(context));
-      return unavailable();
+    input: legacyProfilePatchSchema,
+    async handler(context, input) {
+      return saveArtistProfile(requireUser(context), input);
     },
     write: true,
   }),
   defineAction({
-    name: "upsertServicePackage",
+    name: "listMyServices",
     roles: ["artist"],
-    input: serviceInput,
-    async handler(context, input) {
-      const user = requireUser(context);
-      if (input.id) await assertOwnsService(input.id, user);
-      else await ownedProfile(user);
-      return unavailable();
+    input: listMyServicesInput,
+    handler(context) {
+      return listMyServices(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "createService",
+    roles: ["artist"],
+    input: createServiceInput,
+    handler(context, input) {
+      return createService(requireUser(context), input);
     },
     write: true,
   }),
   defineAction({
-    name: "deleteServicePackage",
+    name: "updateService",
     roles: ["artist"],
-    input: actionObject({ packageId: objectId }),
-    async handler(context, input) {
-      await assertOwnsService(input.packageId, requireUser(context));
-      return unavailable();
+    input: updateServiceInput,
+    handler(context, input) {
+      return updateService(requireUser(context), input.serviceId, input.patch);
     },
     write: true,
+  }),
+  defineAction({
+    name: "toggleService",
+    roles: ["artist"],
+    input: toggleServiceInput,
+    handler(context, input) {
+      return toggleService(requireUser(context), input.serviceId, input.isActive);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "deleteService",
+    roles: ["artist"],
+    input: deleteServiceInput,
+    handler(context, input) {
+      return deleteService(requireUser(context), input.serviceId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "listMyPortfolio",
+    roles: ["artist"],
+    input: emptyInput,
+    handler(context) {
+      return listMyPortfolio(requireUser(context));
+    },
   }),
   defineAction({
     name: "addPortfolioItem",
     roles: ["artist"],
-    input: portfolioInput,
-    async handler(context) {
-      await ownedProfile(requireUser(context));
-      return unavailable();
+    input: addPortfolioItemInput,
+    handler(context, input) {
+      return addPortfolioItem(requireUser(context), input);
     },
     write: true,
   }),
   defineAction({
     name: "updatePortfolioItem",
     roles: ["artist"],
-    input: actionObject({ itemId: objectId, patch: portfolioInput.partial() }),
-    async handler(context, input) {
-      await assertOwnsPortfolioItem(input.itemId, requireUser(context));
-      return unavailable();
+    input: updatePortfolioItemInput,
+    handler(context, input) {
+      return updatePortfolioItem(requireUser(context), input);
     },
     write: true,
   }),
   defineAction({
     name: "removePortfolioItem",
     roles: ["artist"],
-    input: actionObject({ itemId: objectId }),
-    async handler(context, input) {
-      await assertOwnsPortfolioItem(input.itemId, requireUser(context));
-      return unavailable();
+    input: removePortfolioItemInput,
+    handler(context, input) {
+      return removePortfolioItem(requireUser(context), input.itemId);
     },
     write: true,
   }),
   defineAction({
     name: "reorderPortfolio",
     roles: ["artist"],
-    input: actionObject({ itemIds: z.array(objectId).max(100) }),
-    async handler(context) {
-      await ownedProfile(requireUser(context));
-      return unavailable();
+    input: reorderPortfolioInput,
+    handler(context, input) {
+      return reorderPortfolio(requireUser(context), input.orderedIds);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "setCoverItem",
+    roles: ["artist"],
+    input: setCoverItemInput,
+    handler(context, input) {
+      return setCoverItem(requireUser(context), input.itemId);
     },
     write: true,
   }),
@@ -812,10 +849,48 @@ const actions = [
   defineAction({
     name: "sendMessage",
     roles: ["artist", "client"],
-    input: actionObject({ conversationId: objectId, body: requiredText(2_000) }),
+    input: sendMessageInput,
     async handler(context, input) {
-      await assertOwnsConversation(input.conversationId, requireUser(context));
-      return unavailable();
+      const user = requireUser(context);
+      const conversation = await assertOwnsConversation(input.conversationId, user);
+      const mediaAssets = input.attachments.length
+        ? await MediaAssetModel.find({
+          ownerId: new Types.ObjectId(user.id),
+          purpose: "chatImage",
+          contextId: input.conversationId,
+          publicId: { $in: input.attachments.map((attachment) => attachment.publicId) },
+          status: "linked",
+        }).lean().exec()
+        : [];
+      if (mediaAssets.length !== input.attachments.length || mediaAssets.some((asset) => !asset.url)) {
+        throw new DomainError("forbidden", "Choose confirmed chat images from this conversation.");
+      }
+      const attachments = mediaAssets.map((asset) => ({
+        publicId: asset.publicId,
+        url: env.CLOUDINARY_CLOUD_NAME
+          ? mediaUrl(asset.publicId, { kind: "image", w: 640 }, env.CLOUDINARY_CLOUD_NAME)
+          : asset.url!,
+        kind: "image" as const,
+      }));
+      const textBody = input.body.trim();
+      const message = await MessageModel.create({
+        conversationId: conversation._id,
+        senderId: new Types.ObjectId(user.id),
+        body: textBody,
+        attachments,
+      });
+      const recipientId = conversation.participants.find((participant: Types.ObjectId) => String(participant) !== user.id);
+      const preview = textBody || "[Image]";
+      if (recipientId) {
+        await ConversationModel.updateOne(
+          { _id: conversation._id },
+          {
+            $set: { lastMessageAt: message.createdAt, lastMessagePreview: preview.slice(0, 240) },
+            $inc: { [`unread.${String(recipientId)}`]: 1 },
+          },
+        ).exec();
+      }
+      return { messageId: message._id.toString() };
     },
     write: true,
   }),

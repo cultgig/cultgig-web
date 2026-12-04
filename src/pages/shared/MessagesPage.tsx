@@ -11,6 +11,7 @@ import {
   MagnifyingGlass,
   PaperPlaneRight,
   Prohibit,
+  X,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -20,6 +21,7 @@ import { ProposalCard } from "@/components/messaging/ProposalCard";
 import { ProposalComposer } from "@/components/messaging/ProposalComposer";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { ReportDialog } from "@/components/shared/ReportDialog";
+import { MediaUploader } from "@/components/shared/MediaUploader";
 import { DemoBadge, ToneBadge } from "@/components/shared/StatusBadge";
 import { UserAvatar } from "@/components/shared/primitives";
 import { EmptyState, NotFoundState } from "@/components/shared/states";
@@ -118,6 +120,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
   const { viewer, run, bookings } = useMarketplace();
   const { navigate } = useRouter();
   const [body, setBody] = useState("");
+  const [attachments, setAttachments] = useState<{ publicId: string; url: string; kind: "image" }[]>([]);
   const [composer, setComposer] = useState<{ open: boolean; basis: ProposalVersion | null }>({ open: false, basis: null });
   const [showHistory, setShowHistory] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
@@ -144,10 +147,15 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
   const send = async (e: FormEvent) => {
     e.preventDefault();
     const text = body.trim();
-    if (!text) return;
+    if (!text && attachments.length === 0) return;
+    const pendingAttachments = attachments;
     setBody("");
-    const ok = await run((b) => b.market.sendMessage(thread.id, text).then(() => true));
-    if (!ok) setBody(text);
+    setAttachments([]);
+    const ok = await run((b) => b.market.sendMessage(thread.id, text, pendingAttachments).then(() => true));
+    if (!ok) {
+      setBody(text);
+      setAttachments(pendingAttachments);
+    }
   };
 
   const respond = async (p: ProposalVersion, response: "accept" | "reject") => {
@@ -345,6 +353,15 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
                 <div className={cn("max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:max-w-[70%]", mine ? "rounded-br-md border border-line-subtle bg-brand-subtle text-ink" : "rounded-bl-md border border-line bg-surface text-ink")}>
                   {!mine && <p className="type-label-sm text-ink-secondary">{m.senderName}</p>}
                   <p className="whitespace-pre-wrap break-words type-body">{m.body}</p>
+                  {m.attachments?.map((attachment) => (
+                    <img
+                      key={attachment.publicId}
+                      src={attachment.url}
+                      alt="Image attachment"
+                      loading="lazy"
+                      className="mt-2 max-h-72 max-w-full rounded-lg object-contain"
+                    />
+                  ))}
                   <p className={cn("mt-1 type-metadata", "text-ink-secondary")}>{formatRelative(m.createdAt)}</p>
                 </div>
               </li>
@@ -356,6 +373,37 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
 
       {/* Composer */}
       <div className="border-t border-line bg-surface p-3">
+        {attachments.length > 0 && (
+          <div className="mb-3 flex flex-wrap gap-2" aria-label="Attached images">
+            {attachments.map((attachment) => (
+              <div key={attachment.publicId} className="relative">
+                <img src={attachment.url} alt="Image ready to send" className="size-16 rounded-lg object-cover" />
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="outline"
+                  className="absolute -right-2 -top-2 size-8"
+                  aria-label="Remove attached image"
+                  onClick={() => setAttachments((current) => current.filter((item) => item.publicId !== attachment.publicId))}
+                >
+                  <X aria-hidden />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="mb-3">
+          <MediaUploader
+            purpose="chatImage"
+            contextId={thread.id}
+            currentCount={attachments.length}
+            multiple
+            onUploaded={(media) => setAttachments((current) => [
+              ...current,
+              { publicId: media.publicId, url: media.url, kind: "image" },
+            ])}
+          />
+        </div>
         {!booking && !pending && (
           <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-surface-low p-2.5">
             <p className="flex-1 type-body-sm text-ink-secondary">
@@ -384,7 +432,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
             placeholder={`Message ${otherName}`}
             className="max-h-40 min-h-10 resize-none"
           />
-          <Button type="submit" size="icon" disabled={!body.trim()} aria-label="Send message">
+          <Button type="submit" size="icon" disabled={!body.trim() && attachments.length === 0} aria-label="Send message">
             <PaperPlaneRight weight="fill" aria-hidden />
           </Button>
         </form>

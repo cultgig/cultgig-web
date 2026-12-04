@@ -1,136 +1,110 @@
 import { DomainError } from "@/domain/errors";
-import { appConfig } from "@/config/env";
-import { getClerkSessionToken } from "@/features/auth/sessionToken";
+import {
+  IMAGE_QUALITY,
+  MAX_IMAGE_EDGE,
+  mediaByteLimit,
+  mediaDurationLimit,
+  mediaKindForMime,
+  type MediaKind,
+  type MediaPurpose,
+} from "@/domain/mediaLimits";
+import { parsePortfolioLink } from "@/domain/portfolioLinks";
 
-/**
- * Portfolio media handling.
- * - Validates type and size before anything is read.
- * - Images are downscaled in the browser (max 1600px, JPEG) so demo storage stays small; production
- *   uploads are validated and signed by the API before going to Cloudinary.
- * - Audio and video are linked (https only) rather than uploaded in demo mode.
- */
-
-export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-export const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
-
-export function validateImageFile(file: File): void {
-  if (!ALLOWED_IMAGE_TYPES.includes(file.type)) throw new DomainError("invalid_input", "Use a JPG, PNG or WebP image.");
-  if (file.size > MAX_IMAGE_BYTES) throw new DomainError("invalid_input", "Images must be 10 MB or smaller.");
+export function validateMediaFile(file: File, purpose: MediaPurpose): MediaKind {
+  const kind = mediaKindForMime(file.type);
+  if (!kind || mediaByteLimit(purpose, kind) === 0) {
+    throw new DomainError("invalid_input", "Choose a JPG, PNG, WebP, MP4, MOV, WebM, MP3, M4A or WAV file.");
+  }
+  if (file.size <= 0 || file.size > mediaByteLimit(purpose, kind)) {
+    throw new DomainError("invalid_input", `This file is too large for ${purpose.replace(/[A-Z]/g, " $&").toLowerCase()}.`);
+  }
+  return kind;
 }
 
-export function prepareImage(file: File, maxEdge = 1600, quality = 0.82): Promise<string> {
-  validateImageFile(file);
+export function compressImage(file: File, purpose: MediaPurpose = "portfolioImage"): Promise<Blob> {
+  const kind = mediaKindForMime(file.type);
+  if (kind !== "image") throw new DomainError("invalid_input", "Choose a JPG, PNG or WebP image.");
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
+    const image = new Image();
+    const cleanup = () => URL.revokeObjectURL(url);
+    image.onload = () => {
+      const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(image.width, image.height));
       const canvas = document.createElement("canvas");
-      canvas.width = Math.round(img.width * scale);
-      canvas.height = Math.round(img.height * scale);
-      const ctx = canvas.getContext("2d");
-      URL.revokeObjectURL(url);
-      if (!ctx) return reject(new DomainError("invalid_input", "We couldn't process that image."));
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      resolve(canvas.toDataURL("image/jpeg", quality));
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) {
+        cleanup();
+        reject(new DomainError("invalid_input", "We couldn't process that image."));
+        return;
+      }
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      cleanup();
+      // Re-encoding removes EXIF metadata, including GPS coordinates.
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          reject(new DomainError("invalid_input", "We couldn't process that image."));
+        } else if (blob.size > mediaByteLimit(purpose, "image")) {
+          reject(new DomainError("invalid_input", "The compressed image is still too large. Choose a smaller image."));
+        } else {
+          resolve(blob);
+        }
+      }, "image/jpeg", IMAGE_QUALITY);
     };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
+    image.onerror = () => {
+      cleanup();
       reject(new DomainError("invalid_input", "That file doesn't look like a valid image."));
     };
-    img.src = url;
+    image.src = url;
   });
 }
 
-export interface UploadedImage {
-  publicId: string;
-  url: string;
-  bytes: number;
-}
-
-interface UploadSignatureResponse {
-  ok?: boolean;
-  data?: {
-    apiKey?: string;
-    cloudName?: string;
-    folder?: string;
-    signature?: string;
-    timestamp?: number;
-  };
-}
-
-interface CloudinaryUploadResponse {
-  secure_url?: string;
-  public_id?: string;
-  bytes?: number;
-}
-
-export async function uploadProfileImage(file: File): Promise<UploadedImage> {
-  validateImageFile(file);
-  const token = await getClerkSessionToken();
-  if (!token) throw new DomainError("unauthenticated", "Sign in before uploading a profile image.");
-  if (!appConfig.apiBaseUrl) throw new DomainError("not_configured", "The media upload service is not configured.");
-
-  const signatureResponse = await fetch(`${appConfig.apiBaseUrl.replace(/\/+$/, "")}/media/upload-signature`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  let signatureBody: UploadSignatureResponse | null = null;
+export async function readMediaDuration(file: File, kind: "video" | "audio"): Promise<number> {
+  const url = URL.createObjectURL(file);
+  const element = document.createElement(kind);
+  element.preload = "metadata";
+  element.hidden = true;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
-    signatureBody = await signatureResponse.json() as UploadSignatureResponse;
-  } catch {
-    signatureBody = null;
+    const duration = await new Promise<number>((resolve, reject) => {
+      timeoutId = setTimeout(() => reject(new DomainError("invalid_input", "We couldn't read the media duration.")), 15_000);
+      element.onloadedmetadata = () => {
+        if (timeoutId) clearTimeout(timeoutId);
+        resolve(element.duration);
+      };
+      element.onerror = () => {
+        if (timeoutId) clearTimeout(timeoutId);
+        reject(new DomainError("invalid_input", "We couldn't read the media duration."));
+      };
+      element.src = url;
+      element.load();
+    });
+    if (!Number.isFinite(duration) || duration <= 0) {
+      throw new DomainError("invalid_input", "We couldn't read the media duration.");
+    }
+    return duration;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    element.removeAttribute("src");
+    element.load();
+    URL.revokeObjectURL(url);
   }
-  const signature = signatureBody?.data;
-  if (
-    !signatureResponse.ok
-    || !signature?.apiKey
-    || !signature.cloudName
-    || !signature.folder
-    || !signature.signature
-    || !signature.timestamp
-  ) {
-    throw new DomainError("not_configured", "We couldn't prepare a secure image upload. Please try again.");
-  }
-
-  const form = new FormData();
-  form.append("file", file);
-  form.append("api_key", signature.apiKey);
-  form.append("folder", signature.folder);
-  form.append("timestamp", String(signature.timestamp));
-  form.append("signature", signature.signature);
-  const uploadResponse = await fetch(
-    `https://api.cloudinary.com/v1_1/${encodeURIComponent(signature.cloudName)}/image/upload`,
-    { method: "POST", body: form },
-  );
-  let uploadBody: CloudinaryUploadResponse | null = null;
-  try {
-    uploadBody = await uploadResponse.json() as CloudinaryUploadResponse;
-  } catch {
-    uploadBody = null;
-  }
-  if (
-    !uploadResponse.ok
-    || typeof uploadBody?.secure_url !== "string"
-    || typeof uploadBody.public_id !== "string"
-    || typeof uploadBody.bytes !== "number"
-  ) {
-    throw new DomainError("invalid_input", "We couldn't upload that image. Choose a JPG, PNG or WebP under 10 MB.");
-  }
-  return {
-    publicId: uploadBody.public_id,
-    url: uploadBody.secure_url,
-    bytes: uploadBody.bytes,
-  };
 }
 
-/** Only https links are accepted for linked media, so no javascript:/data: URLs reach the page. */
+export function validateDuration(durationSec: number, purpose: MediaPurpose, kind: MediaKind): void {
+  const maxDuration = mediaDurationLimit(purpose, kind);
+  if (maxDuration !== undefined && durationSec > maxDuration) {
+    if (kind === "video") {
+      throw new DomainError("invalid_input", "Videos can be up to 60 seconds — trim it or add a YouTube link instead.");
+    }
+    throw new DomainError("invalid_input", "Audio can be up to 3 minutes.");
+  }
+}
+
+/** Only https links are accepted for any legacy external-media links. */
 export function validateMediaLink(value: string): string {
-  try {
-    const url = new URL(value.trim());
-    if (url.protocol !== "https:") throw new Error("not https");
-    return url.toString();
-  } catch {
-    throw new DomainError("invalid_input", "Paste a full https:// link to the audio or video.");
-  }
+  const parsed = parsePortfolioLink(value);
+  if (!parsed) throw new DomainError("invalid_input", "Use an https link from YouTube, Vimeo, SoundCloud, Spotify, or Instagram.");
+  return parsed.url;
 }

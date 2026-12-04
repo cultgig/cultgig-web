@@ -1,7 +1,17 @@
 import { DomainError } from "../../domain/errors";
-import { clerkSignOut } from "../../features/auth/sessionToken";
+import {
+  mediaUrl,
+  cloudinaryVideoPosterUrl,
+} from "../../domain/mediaUrl";
+import {
+  type MediaKind,
+  type MediaPurpose,
+} from "../../domain/mediaLimits";
+import { getClerkSessionToken, clerkSignOut } from "../../features/auth/sessionToken";
+import { compressImage, readMediaDuration, validateDuration, validateMediaFile } from "../media";
 import type {
   ArtistOnboardingInput,
+  ArtistProfilePatch,
   AuthApi,
   Backend,
   ClientOnboardingInput,
@@ -9,19 +19,97 @@ import type {
   MarketplaceSnapshot,
   OnboardingCompletion,
   OnboardingProgress,
+  PublicArtistResult,
   SessionProfile,
+  SlugAvailability,
+  UploadedMedia,
 } from "./types";
-import type {
-  ArtistProfile,
-  MarketplaceRole,
-  OnboardingState,
-} from "../../types/marketplace";
+import type { MarketplaceRole, OnboardingState } from "../../types/marketplace";
 import { createRpcClient } from "./serverClient";
 
 export interface ApiBackendOptions {
   baseUrl: string;
   getToken?: () => Promise<string | null>;
   fetch?: typeof globalThis.fetch;
+}
+
+interface UploadSignResponse {
+  cloudName: string;
+  apiKey: string;
+  timestamp: number;
+  signature: string;
+  params: Record<string, string | number | boolean>;
+  uploadUrl: string;
+}
+
+interface MediaSignResponse {
+  ok?: boolean;
+  data?: UploadSignResponse;
+  code?: string;
+  message?: string;
+}
+
+interface CloudinaryUploadResponse {
+  public_id?: string;
+  bytes?: number;
+  error?: { message?: string };
+}
+
+function uploadToCloudinary(
+  uploadUrl: string,
+  upload: Blob,
+  filename: string,
+  sign: UploadSignResponse,
+  onProgress?: (progress: number) => void,
+  signal?: AbortSignal,
+): Promise<CloudinaryUploadResponse> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const form = new FormData();
+    for (const [key, value] of Object.entries(sign.params)) form.append(key, String(value));
+    form.append("api_key", sign.apiKey);
+    form.append("signature", sign.signature);
+    form.append("file", upload, filename);
+    xhr.open("POST", uploadUrl);
+    xhr.timeout = 120_000;
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(Math.round((event.loaded / event.total) * 100));
+    };
+    xhr.onerror = () => reject(new DomainError("not_configured", "We couldn't reach the media upload service."));
+    xhr.ontimeout = () => reject(new DomainError("not_configured", "The media upload took too long. Please try again."));
+    xhr.onabort = () => reject(new DOMException("Upload cancelled.", "AbortError"));
+    xhr.onload = () => {
+      let body: CloudinaryUploadResponse | null = null;
+      try {
+        body = JSON.parse(xhr.responseText) as CloudinaryUploadResponse;
+      } catch {
+        body = null;
+      }
+      if (xhr.status < 200 || xhr.status >= 300 || !body?.public_id || typeof body.bytes !== "number") {
+        const providerMessage = body?.error?.message ?? "";
+        if (/quota|credits|bandwidth/i.test(providerMessage)) {
+          console.warn("Cloudinary upload quota exceeded.");
+          reject(new DomainError("not_configured", "Uploads are paused for a moment — add a link instead."));
+          return;
+        }
+        reject(new DomainError("invalid_input", "We couldn't upload that file. Check its format and size, then try again."));
+        return;
+      }
+      resolve(body);
+    };
+    if (signal?.aborted) {
+      reject(new DOMException("Upload cancelled.", "AbortError"));
+      return;
+    }
+    const abort = () => xhr.abort();
+    signal?.addEventListener("abort", abort, { once: true });
+    xhr.onloadend = () => signal?.removeEventListener("abort", abort);
+    xhr.send(form);
+  });
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
 }
 
 interface ServerAccount {
@@ -48,26 +136,26 @@ function notConfigured(method: string): () => Promise<never> {
   };
 }
 
-function toServerProfilePatch(patch: Partial<Omit<
-  ArtistProfile,
-  "id" | "ownerUserId" | "slug" | "isSample" | "createdAt" | "updatedAt"
->>): Record<string, unknown> {
+function toServerProfilePatch(patch: ArtistProfilePatch): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   const directFields = [
+    "slug",
     "displayName",
     "tagline",
     "bio",
     "primaryCategory",
     "secondaryCategories",
     "city",
+    "state",
+    "socials",
+    "travelRadiusKm",
+    "artistFormat",
     "experienceYears",
     "languages",
     "equipmentNotes",
     "avatarUrl",
-    "avatarAlt",
     "coverUrl",
-    "coverAlt",
-    "published",
+    "tattooHygieneConfirmed",
   ] as const;
   for (const field of directFields) {
     const value = patch[field];
@@ -87,6 +175,8 @@ function toServerGigInput(input: Parameters<MarketplaceApi["saveGig"]>[0]): Reco
 
 export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBackendOptions): Backend {
   const rpc = createRpcClient({ baseUrl, getToken, fetch: fetcher });
+  const fetcherImpl = fetcher ?? globalThis.fetch.bind(globalThis);
+  const tokenProvider = getToken ?? getClerkSessionToken;
   let latestSnapshot: MarketplaceSnapshot | null = null;
   let latestSnapshotVersion: string | null = null;
 
@@ -159,19 +249,28 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc("saveClientOnboarding", { input, complete });
     },
     publishProfile: async () => rpc("publishProfile", {}),
+    unpublishProfile: async () => rpc("unpublishProfile", {}),
+    getMyArtistProfile: async () => rpc("getMyArtistProfile", {}),
+    saveArtistProfile: async (patch) => rpc("saveArtistProfile", toServerProfilePatch(patch)),
+    checkSlug: async (slug) => rpc<SlugAvailability>("checkSlug", { slug }),
+    getPublicArtist: async (slug, cursor) => rpc<PublicArtistResult>("getPublicArtist", {
+      slug,
+      ...(cursor ? { cursor } : {}),
+    }),
     updateArtistProfile: async (patch) => {
-      await rpc("updateArtistProfile", toServerProfilePatch(patch));
+      const editable = { ...patch };
+      delete editable.slug;
+      delete editable.tattooHygieneConfirmed;
+      await rpc("updateArtistProfile", toServerProfilePatch(editable));
     },
-    upsertServicePackage: async (pkg) => {
-      const input: Record<string, unknown> = { ...pkg };
-      if (!/^[a-f\d]{24}$/i.test(pkg.id)) delete input.id;
-      await rpc("upsertServicePackage", input);
-    },
-    deleteServicePackage: async (packageId) => {
-      await rpc("deleteServicePackage", { packageId });
-    },
+    listMyServices: async () => rpc("listMyServices", {}),
+    createService: async (input) => rpc("createService", input),
+    updateService: async (serviceId, patch) => rpc("updateService", { serviceId, patch }),
+    toggleService: async (serviceId, isActive) => rpc("toggleService", { serviceId, isActive }),
+    deleteService: async (serviceId) => rpc("deleteService", { serviceId }),
+    listMyPortfolio: async () => rpc("listMyPortfolio", {}),
     addPortfolioItem: async (item) => {
-      await rpc("addPortfolioItem", item);
+      return rpc("addPortfolioItem", item);
     },
     updatePortfolioItem: async (itemId, patch) => {
       await rpc("updatePortfolioItem", { itemId, patch });
@@ -179,8 +278,11 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     removePortfolioItem: async (itemId) => {
       await rpc("removePortfolioItem", { itemId });
     },
-    reorderPortfolio: async (itemIds) => {
-      await rpc("reorderPortfolio", { itemIds });
+    reorderPortfolio: async (orderedIds) => {
+      await rpc("reorderPortfolio", { orderedIds });
+    },
+    setCoverItem: async (itemId) => {
+      await rpc("setCoverItem", { itemId });
     },
     setUnavailableDates: async (dates) => {
       await rpc("setUnavailableDates", { dates });
@@ -202,8 +304,8 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     },
     openApplicationConversation: async (applicationId) => rpc("openApplicationConversation", { applicationId }),
     startInquiry: async (params) => rpc("startInquiry", params),
-    sendMessage: async (conversationId, body) => {
-      await rpc("sendMessage", { conversationId, body });
+    sendMessage: async (conversationId, body, attachments = []) => {
+      await rpc("sendMessage", { conversationId, body, attachments });
     },
     markConversationRead: async (conversationId) => {
       await rpc("markConversationRead", { conversationId });
@@ -242,5 +344,120 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     subscribe: () => () => undefined,
   };
 
-  return { auth, market };
+  const media: Backend["media"] = {
+    async upload(file: File, purpose: MediaPurpose, onProgress, options) {
+      const originalKind = validateMediaFile(file, purpose);
+      let uploadBlob: Blob = file;
+      let uploadMime = file.type;
+      let durationSec: number | undefined;
+
+      if (originalKind === "image") {
+        uploadBlob = await compressImage(file, purpose);
+        uploadMime = "image/jpeg";
+      } else {
+        durationSec = await readMediaDuration(file, originalKind);
+        validateDuration(durationSec, purpose, originalKind);
+      }
+      if (options?.signal?.aborted) throw new DOMException("Upload cancelled.", "AbortError");
+
+      const token = await tokenProvider();
+      if (!token) throw new DomainError("unauthenticated", "Sign in before uploading media.");
+      const controller = new AbortController();
+      const abortSign = () => controller.abort();
+      const signTimeout = setTimeout(() => controller.abort(), 65_000);
+      options?.signal?.addEventListener("abort", abortSign, { once: true });
+      let signResponse: Response;
+      try {
+        signResponse = await fetcherImpl(`${baseUrl.replace(/\/+$/, "")}/api/media/sign`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            purpose,
+            bytes: uploadBlob.size,
+            mime: uploadMime,
+            ...(options?.contextId ? { contextId: options.contextId } : {}),
+          }),
+          signal: controller.signal,
+        });
+      } catch (error) {
+        if (options?.signal?.aborted) throw new DOMException("Upload cancelled.", "AbortError");
+        if (controller.signal.aborted) {
+          throw new DomainError("not_configured", "The server is taking longer than expected. Please try again.");
+        }
+        if (isAbortError(error)) throw new DOMException("Upload cancelled.", "AbortError");
+        throw new DomainError("not_configured", "We couldn't prepare a secure media upload.");
+      } finally {
+        clearTimeout(signTimeout);
+        options?.signal?.removeEventListener("abort", abortSign);
+      }
+
+      let signBody: MediaSignResponse | null = null;
+      try {
+        signBody = await signResponse.json() as MediaSignResponse;
+      } catch {
+        signBody = null;
+      }
+      if (!signResponse.ok || signBody?.ok !== true || !signBody.data) {
+        const code = signBody?.code;
+        const message = signBody?.message;
+        if (code === "rate_limited") throw new DomainError("rate_limited", message ?? "Too many uploads. Try again shortly.");
+        if (code === "forbidden") throw new DomainError("forbidden", message ?? "You don't have permission to upload this file.");
+        if (code === "invalid_input") throw new DomainError("invalid_input", message ?? "This file isn't allowed.");
+        if (code === "not_found") throw new DomainError("not_found", message ?? "The upload context could not be found.");
+        if (code === "unauthenticated") throw new DomainError("unauthenticated", message ?? "Sign in before uploading media.");
+        throw new DomainError("not_configured", "We couldn't prepare a secure media upload.");
+      }
+
+      const uploadName = originalKind === "image"
+        ? file.name.replace(/\.[^.]+$/, ".jpg")
+        : file.name;
+      const signedPublicId = signBody.data.params.public_id;
+      if (typeof signedPublicId !== "string") {
+        throw new DomainError("internal_error", "The media service returned an invalid upload reservation.");
+      }
+      let uploaded: CloudinaryUploadResponse;
+      try {
+        uploaded = await uploadToCloudinary(
+          signBody.data.uploadUrl,
+          uploadBlob,
+          uploadName,
+          signBody.data,
+          onProgress,
+          options?.signal,
+        );
+        if (uploaded.public_id !== signedPublicId) {
+          throw new DomainError("invalid_input", "The media service returned an unexpected upload ID.");
+        }
+      } catch (error) {
+        await rpc("cancelMedia", { publicId: signedPublicId });
+        throw error;
+      }
+      const confirmed = await rpc<{
+        publicId: string;
+        url: string;
+        format?: string;
+        bytes: number;
+        durationSec?: number;
+      }>("confirmMedia", { publicId: uploaded.public_id });
+      const kind: MediaKind = originalKind;
+      const url = mediaUrl(
+        confirmed.publicId,
+        { kind, ...(kind === "image" ? { w: 1080 as const } : { format: confirmed.format }) },
+        signBody.data.cloudName,
+      );
+      const actualDuration = confirmed.durationSec ?? durationSec;
+      return {
+        publicId: confirmed.publicId,
+        url,
+        ...(kind === "video" ? { posterUrl: cloudinaryVideoPosterUrl(confirmed.publicId, signBody.data.cloudName) } : {}),
+        ...(actualDuration === undefined ? {} : { durationSec: actualDuration }),
+        bytes: confirmed.bytes,
+      };
+    },
+  };
+
+  return { auth, market, media };
 }

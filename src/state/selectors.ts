@@ -1,4 +1,5 @@
 import { isActiveBooking } from "../domain/bookings";
+import { canPublish } from "../domain/canPublish";
 import type {
   ArtistProfile,
   ConversationThread,
@@ -52,20 +53,34 @@ export function activeBookingCount(bookings: { status: Parameters<typeof isActiv
   return bookings.filter((b) => isActiveBooking(b.status)).length;
 }
 
-export function profileCompletion(artist: ArtistProfile | null): { percent: number; missing: string[] } {
-  if (!artist) return { percent: 0, missing: ["Create your artist profile"] };
-  const checks: [boolean, string][] = [
-    [Boolean(artist.avatarUrl), "Add a profile photo"],
-    [artist.bio.trim().length >= 80, "Write a bio of at least 80 characters"],
-    [Boolean(artist.tagline.trim()), "Add a one-line tagline"],
-    [artist.packages.length > 0, "Add at least one service"],
-    [artist.portfolio.length >= 3, "Show at least 3 portfolio items"],
-    [artist.languages.length > 0, "Add the languages you work in"],
-    [artist.travelCities.length > 0 || artist.workingMode === "remote", "Add cities you travel to"],
-    [artist.portfolio.some((p) => p.type !== "image"), "Add an audio or video sample"],
-  ];
-  const done = checks.filter(([ok]) => ok).length;
-  return { percent: Math.round((done / checks.length) * 100), missing: checks.filter(([ok]) => !ok).map(([, label]) => label) };
+export function profileCompletion(artist: ArtistProfile | null): { percent: number; missing: { item: string; screen: string }[] } {
+  if (!artist) return { percent: 0, missing: [{ item: "Create your artist profile", screen: "/artist/profile/edit" }] };
+  const gate = artist.publishGate ?? canPublish({
+    displayName: artist.displayName,
+    primaryCategory: artist.primaryCategory,
+    city: artist.city,
+    avatar: artist.avatarUrl ? { url: artist.avatarUrl } : null,
+    tagline: artist.tagline,
+    bio: artist.bio,
+    activePortfolioItems: artist.portfolio.length,
+    services: artist.packages.map((pkg) => ({
+      isActive: true,
+      basePricePaise: pkg.priceInr === null ? null : Math.round(pkg.priceInr * 100),
+    })),
+    consents: artist.published
+      ? {
+          termsAt: artist.createdAt,
+          privacyAt: artist.createdAt,
+          termsVersion: "accepted",
+          privacyVersion: "accepted",
+        }
+      : { termsAt: null, privacyAt: null, termsVersion: "", privacyVersion: "" },
+    tattooHygieneConfirmedAt: artist.tattooHygieneConfirmedAt ?? null,
+  });
+  return {
+    percent: Math.round(((gate.totalChecks - gate.missing.length) / gate.totalChecks) * 100),
+    missing: gate.missing,
+  };
 }
 
 export function gigMatchesArtist(gig: EventGig, artist: ArtistProfile | null): boolean {

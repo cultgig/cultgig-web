@@ -1,5 +1,6 @@
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
 import type { GigDraftInput } from "../../domain/gigs";
+import type { MediaPurpose } from "../../domain/mediaLimits";
 import type {
   ApplicationStatus,
   ArtistProfile,
@@ -15,6 +16,8 @@ import type {
   MarketplaceRole,
   OnboardingState,
   PortfolioItem,
+  PortfolioMediaType,
+  CategorySlug,
   ReportTargetType,
   Review,
   ReviewRatings,
@@ -152,6 +155,138 @@ export interface OnboardingCompletion {
   missing: { item: string; screen: string }[];
 }
 
+export interface UploadedMedia {
+  publicId: string;
+  url: string;
+  posterUrl?: string;
+  durationSec?: number;
+  bytes: number;
+}
+
+export type ArtistProfilePatch = Partial<Pick<
+  ArtistProfile,
+  | "displayName"
+  | "tagline"
+  | "primaryCategory"
+  | "secondaryCategories"
+  | "city"
+  | "state"
+  | "travelCities"
+  | "travelRadiusKm"
+  | "workingMode"
+  | "artistFormat"
+  | "experienceYears"
+  | "languages"
+  | "bio"
+  | "equipmentNotes"
+  | "avatarUrl"
+  | "coverUrl"
+  | "socials"
+>> & {
+  slug?: string;
+  tattooHygieneConfirmed?: true;
+};
+
+export interface SlugAvailability {
+  slug: string;
+  available: boolean;
+  suggestions: string[];
+  current?: boolean;
+}
+
+export interface PublicArtistReview {
+  id: string;
+  reviewerName: string;
+  rating: number;
+  text: string;
+  createdAt: string;
+}
+
+export type PublicArtistProfile = Omit<
+  ArtistProfile,
+  | "ownerUserId"
+  | "isSample"
+  | "published"
+  | "typicalPriceBand"
+  | "publishGate"
+  | "tattooHygieneConfirmedAt"
+  | "slugChangedAt"
+  | "createdAt"
+  | "updatedAt"
+> & {
+  viewerIsOwner: boolean;
+  ratingAvg: number;
+  ratingCount: number;
+  responseSpeedLabel: string;
+  availableDates: string[];
+};
+
+export interface PublicArtistResult {
+  artist: PublicArtistProfile;
+  reviews: PublicArtistReview[];
+  nextCursor: { createdAt: string; id: string } | null;
+}
+
+export type AddPortfolioItemInput =
+  | {
+      kind: PortfolioMediaType;
+      publicId: string;
+      title: string;
+      caption: string;
+      ownershipConfirmed: true;
+    }
+  | {
+      kind: "link";
+      url: string;
+      title: string;
+      caption: string;
+      ownershipConfirmed: true;
+    };
+
+export interface PortfolioItemPatch {
+  title?: string;
+  caption?: string;
+}
+
+export type ServiceUnit = "per_event" | "per_hour" | "per_day" | "per_piece";
+
+export interface ManagedService {
+  id: string;
+  title: string;
+  description: string;
+  category: CategorySlug;
+  basePricePaise: number;
+  unit: ServiceUnit;
+  minHours?: number;
+  durationMinutes?: number;
+  inclusions: string[];
+  addOns: { title: string; pricePaise: number }[];
+  travelFeePaise: number;
+  isActive: boolean;
+}
+
+export interface ServiceInput {
+  title: string;
+  description: string;
+  category: CategorySlug;
+  basePricePaise: number;
+  unit: ServiceUnit;
+  minHours?: number;
+  durationMinutes?: number;
+  inclusions: string[];
+  addOns: { title: string; pricePaise: number }[];
+  travelFeePaise: number;
+}
+
+export interface MediaApi {
+  upload(
+    file: File,
+    purpose: MediaPurpose,
+    onProgress?: (progress: number) => void,
+    options?: { signal?: AbortSignal; contextId?: string },
+  ): Promise<UploadedMedia>;
+}
+
 export interface ApplicationInput {
   gigId: string;
   message: string;
@@ -185,13 +320,23 @@ export interface MarketplaceApi {
 
   // Artist profile
   publishProfile(): Promise<{ published: true; missing: [] }>;
-  updateArtistProfile(patch: Partial<Omit<ArtistProfile, "id" | "ownerUserId" | "slug" | "isSample" | "createdAt" | "updatedAt">>): Promise<void>;
-  upsertServicePackage(pkg: ServicePackage): Promise<void>;
-  deleteServicePackage(packageId: string): Promise<void>;
-  addPortfolioItem(item: Omit<PortfolioItem, "id">): Promise<void>;
-  updatePortfolioItem(itemId: string, patch: Partial<Omit<PortfolioItem, "id">>): Promise<void>;
+  unpublishProfile(): Promise<{ published: false }>;
+  getMyArtistProfile(): Promise<ArtistProfile>;
+  saveArtistProfile(patch: ArtistProfilePatch): Promise<{ saved: true; publishGate: import("../../domain/canPublish").PublishGateResult }>;
+  updateArtistProfile(patch: ArtistProfilePatch): Promise<void>;
+  checkSlug(slug: string): Promise<SlugAvailability>;
+  getPublicArtist(slug: string, cursor?: { createdAt: string; id: string }): Promise<PublicArtistResult>;
+  listMyServices(): Promise<ManagedService[]>;
+  createService(input: ServiceInput): Promise<ManagedService>;
+  updateService(serviceId: string, patch: Partial<ServiceInput>): Promise<ManagedService>;
+  toggleService(serviceId: string, isActive: boolean): Promise<ManagedService>;
+  deleteService(serviceId: string): Promise<{ deactivated: boolean }>;
+  listMyPortfolio(): Promise<PortfolioItem[]>;
+  addPortfolioItem(item: AddPortfolioItemInput): Promise<PortfolioItem>;
+  updatePortfolioItem(itemId: string, patch: PortfolioItemPatch): Promise<void>;
   removePortfolioItem(itemId: string): Promise<void>;
-  reorderPortfolio(itemIds: string[]): Promise<void>;
+  reorderPortfolio(orderedIds: string[]): Promise<void>;
+  setCoverItem(itemId: string): Promise<void>;
   setUnavailableDates(dates: string[]): Promise<void>;
 
   // Client
@@ -209,7 +354,11 @@ export interface MarketplaceApi {
 
   // Conversations & proposals
   startInquiry(params: { artistProfileId: string; inquiry: InquiryDetails; message: string }): Promise<string>;
-  sendMessage(conversationId: string, body: string): Promise<void>;
+  sendMessage(
+    conversationId: string,
+    body: string,
+    attachments?: { publicId: string; url: string; kind: "image" }[],
+  ): Promise<void>;
   markConversationRead(conversationId: string): Promise<void>;
   sendProposal(conversationId: string, draft: ProposalDraft): Promise<void>;
   respondToProposal(conversationId: string, proposalId: string, expectedVersion: number, response: ProposalResponse): Promise<string | null>;
@@ -240,4 +389,5 @@ export interface MarketplaceApi {
 export interface Backend {
   auth: AuthApi;
   market: MarketplaceApi;
+  media: MediaApi;
 }

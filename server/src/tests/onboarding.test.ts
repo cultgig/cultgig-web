@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import { createApp } from "../app";
-import { ArtistProfileModel, PortfolioItemModel, ReportModel } from "../models/Marketplace";
+import { ArtistProfileModel, MediaAssetModel, PortfolioItemModel, ReportModel } from "../models/Marketplace";
 import { UserModel } from "../models/User";
 import {
   ONBOARDING_CATEGORY_FOLLOW_UPS,
@@ -29,6 +29,24 @@ async function createArtist(clerkUserId: string) {
   return headers;
 }
 
+async function createConfirmedImage(clerkUserId: string, purpose: "avatar" | "cover") {
+  const user = await UserModel.findOne({ clerkUserId }).lean().exec();
+  if (!user) throw new Error("Test user was not bootstrapped.");
+  const publicId = `test/${clerkUserId}/${purpose}`;
+  const url = `https://res.cloudinary.com/test/image/upload/${publicId}.jpg`;
+  await MediaAssetModel.create({
+    ownerId: user._id,
+    publicId,
+    purpose,
+    resourceType: "image",
+    bytes: 100,
+    mime: "image/jpeg",
+    url,
+    status: "linked",
+  });
+  return { publicId, url, bytes: 100 };
+}
+
 const commonAnswers = {
   workStyle: "solo",
   monthlyBookings: "just_starting",
@@ -41,6 +59,8 @@ const commonAnswers = {
 };
 
 async function saveCompleteOnboarding(headers: { Authorization: string }, clerkUserId: string) {
+  const avatar = await createConfirmedImage(clerkUserId, "avatar");
+  const cover = await createConfirmedImage(clerkUserId, "cover");
   expect((await call(headers, "saveOnboardingStep", {
     step: 2,
     data: {
@@ -57,8 +77,8 @@ async function saveCompleteOnboarding(headers: { Authorization: string }, clerkU
   expect((await call(headers, "saveOnboardingStep", {
     step: 4,
     data: {
-      avatar: { publicId: `cultgig/${clerkUserId}/avatar`, url: "https://res.cloudinary.com/test/image/upload/avatar.jpg", bytes: 100 },
-      cover: { publicId: `cultgig/${clerkUserId}/cover`, url: "https://res.cloudinary.com/test/image/upload/cover.jpg", bytes: 100 },
+      avatar,
+      cover,
     },
   })).status).toBe(200);
   expect((await call(headers, "saveOnboardingStep", {
@@ -276,7 +296,9 @@ describe("server-owned artist onboarding", () => {
   });
 
   it("persists valid partial profile data for blur autosave without advancing the step", async () => {
-    const headers = await createArtist("clerk-onboarding-partial-profile");
+    const clerkUserId = "clerk-onboarding-partial-profile";
+    const headers = await createArtist(clerkUserId);
+    const avatar = await createConfirmedImage(clerkUserId, "avatar");
     await call(headers, "saveOnboardingStep", {
       step: 2,
       data: {
@@ -293,11 +315,7 @@ describe("server-owned artist onboarding", () => {
     await call(headers, "saveOnboardingStep", {
       step: 4,
       data: {
-        avatar: {
-          publicId: "cultgig/clerk-onboarding-partial-profile/avatar",
-          url: "https://res.cloudinary.com/test/image/upload/avatar.jpg",
-          bytes: 100,
-        },
+        avatar,
       },
     });
 

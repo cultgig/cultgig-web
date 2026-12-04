@@ -4,6 +4,11 @@ export const IDEMPOTENT_RPC_ACTIONS = [
   "getSessionUser",
   "me",
   "getPublicArtistProfile",
+  "getPublicArtist",
+  "getMyArtistProfile",
+  "listMyPortfolio",
+  "listMyServices",
+  "checkSlug",
   "listOpenGigs",
   "getArtistProfile",
   "getService",
@@ -11,6 +16,7 @@ export const IDEMPOTENT_RPC_ACTIONS = [
   "getBooking",
   "getPayout",
   "getConversationMessages",
+  "cancelMedia",
 ] as const;
 
 const idempotentActions: ReadonlySet<string> = new Set(IDEMPOTENT_RPC_ACTIONS);

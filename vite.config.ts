@@ -44,7 +44,7 @@ function contentSecurityPolicy(env: Record<string, string>): string {
 		"default-src 'self'",
 		`script-src 'self' https://checkout.razorpay.com ${clerkSources} https://challenges.cloudflare.com https://*.protect.clerk.com https://*.posthog.com`,
 		`connect-src 'self'${apiSources} ${clerkSources} https://*.protect.clerk.com:* https://api.cloudinary.com https://res.cloudinary.com https://*.posthog.com https://api.razorpay.com https://lumberjack.razorpay.com`,
-		"img-src 'self' data: blob: https://res.cloudinary.com https://img.clerk.com",
+		"img-src 'self' data: blob: https://res.cloudinary.com https://img.clerk.com https://i.ytimg.com",
 		"media-src 'self' blob: https://res.cloudinary.com",
 		'frame-src https://api.razorpay.com https://checkout.razorpay.com https://challenges.cloudflare.com https://*.protect.clerk.com',
 		"style-src 'self' 'unsafe-inline'",
