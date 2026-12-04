@@ -1,5 +1,8 @@
 /** INR money helpers. Transactional amounts are integer paise. */
 
+export const MAX_AGREED_PAISE = 10_000_000_00;
+export const MAX_DERIVED_PAISE = 11_000_000_00;
+
 export function rupeesToPaise(rupees: number): number {
   if (!Number.isFinite(rupees)) throw new RangeError("Amount must be a finite number");
   return Math.round(rupees * 100);

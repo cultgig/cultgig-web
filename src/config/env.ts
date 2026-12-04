@@ -3,33 +3,36 @@
  *
  * Only public values may be read here: anything prefixed VITE_ is bundled into the browser.
  * Server secrets belong in the Express API environment and must never use a VITE_ prefix.
+ *
+ * Always read each variable by name (`import.meta.env.VITE_X`). Reading `import.meta.env` as an
+ * object or with a computed key makes Vite copy every VITE_* variable into the bundle.
  */
 
 export type AppMode = "demo" | "production";
 
-function readEnv(name: string): string {
-  const value = (import.meta.env as Record<string, string | boolean | undefined>)[name];
-  return typeof value === "string" ? value.trim() : "";
+function clean(value: string | undefined): string {
+  return value?.trim() ?? "";
 }
 
 function resolveMode(): AppMode {
-  const explicit = readEnv("VITE_APP_MODE").toLowerCase();
+  const explicit = clean(import.meta.env.VITE_APP_MODE).toLowerCase();
   if (explicit === "demo" || explicit === "production") return explicit;
   return import.meta.env.DEV ? "demo" : "production";
 }
 
-const paymentsEnabledValue = readEnv("VITE_PAYMENTS_ENABLED");
+const paymentsEnabledValue = clean(import.meta.env.VITE_PAYMENTS_ENABLED);
 
 export const appConfig = {
   mode: resolveMode(),
-  siteUrl: readEnv("VITE_SITE_URL") || "https://www.cultgig.com",
-  apiUrl: readEnv("VITE_API_URL"),
-  clerkPublishableKey: readEnv("VITE_CLERK_PUBLISHABLE_KEY"),
-  cloudinaryCloudName: readEnv("VITE_CLOUDINARY_CLOUD_NAME"),
-  googleOAuthEnabled: readEnv("VITE_GOOGLE_OAUTH_ENABLED") === "true",
+  siteUrl: clean(import.meta.env.VITE_SITE_URL) || "https://www.cultgig.com",
+  apiBaseUrl: clean(import.meta.env.VITE_API_BASE_URL).replace(/\/+$/, ""),
+  clerkPublishableKey: clean(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY),
+  cloudinaryCloudName: clean(import.meta.env.VITE_CLOUDINARY_CLOUD_NAME),
+  razorpayKeyId: clean(import.meta.env.VITE_RAZORPAY_KEY_ID),
   paymentsEnabled: paymentsEnabledValue === "true",
   paymentsEnabledConfigured: paymentsEnabledValue === "true" || paymentsEnabledValue === "false",
-  razorpayKeyId: readEnv("VITE_RAZORPAY_KEY_ID"),
+  posthogKey: clean(import.meta.env.VITE_POSTHOG_KEY),
+  posthogHost: clean(import.meta.env.VITE_POSTHOG_HOST),
 } as const;
 
 export const isDemoMode = appConfig.mode === "demo";
@@ -45,44 +48,40 @@ export interface ReadinessItem {
 /** Developer checklist shown at /system/readiness. Never marks provider features active without config. */
 export function configurationReadiness(): ReadinessItem[] {
   const inDemo = isDemoMode;
-  const items: ReadinessItem[] = [
+  const required = (id: string, label: string, ready: boolean, readyDetail: string, missingDetail: string): ReadinessItem => ({
+    id,
+    label,
+    status: ready ? "ready" : inDemo ? "demo" : "missing",
+    detail: ready ? readyDetail : missingDetail,
+    required: true,
+  });
+  const optional = (id: string, label: string, ready: boolean, readyDetail: string, missingDetail: string): ReadinessItem => ({
+    id,
+    label,
+    status: ready ? "ready" : "blocked",
+    detail: ready ? readyDetail : missingDetail,
+    required: false,
+  });
+  // A secret key (sk_…) must never be accepted here.
+  const clerkKeyValid = /^pk_(test|live)_/.test(appConfig.clerkPublishableKey);
+
+  return [
     {
-      id: "api-url",
-      label: "Express API URL",
-      status: appConfig.apiUrl ? "ready" : inDemo ? "demo" : "missing",
-      detail: appConfig.apiUrl ? "API endpoint configured." : "Set VITE_API_URL.",
-      required: true,
-    },
-    {
-      id: "clerk",
-      label: "Clerk publishable key",
-      status: appConfig.clerkPublishableKey ? "ready" : inDemo ? "demo" : "missing",
-      detail: appConfig.clerkPublishableKey ? "Clerk configured." : "Set VITE_CLERK_PUBLISHABLE_KEY.",
-      required: true,
-    },
-    {
-      id: "cloudinary",
-      label: "Cloudinary cloud name",
-      status: appConfig.cloudinaryCloudName ? "ready" : inDemo ? "demo" : "missing",
-      detail: appConfig.cloudinaryCloudName ? "Cloudinary configured." : "Set VITE_CLOUDINARY_CLOUD_NAME.",
-      required: true,
-    },
-    {
-      id: "email",
-      label: "Transactional email (Resend)",
-      status: "blocked",
-      detail: "Manual check: configure Resend in the API environment and verify delivery.",
+      id: "app-mode",
+      label: "Backend mode",
+      status: inDemo ? "demo" : "ready",
+      detail: inDemo ? "Demo data in this browser (VITE_APP_MODE=demo)." : "Production: the API and Clerk are used.",
       required: false,
     },
-    {
-      id: "google",
-      label: "Google OAuth",
-      status: appConfig.googleOAuthEnabled ? "ready" : "blocked",
-      detail: appConfig.googleOAuthEnabled
-        ? "Google OAuth is enabled; verify the provider in Clerk."
-        : "Optional: enable Google OAuth in Clerk and set VITE_GOOGLE_OAUTH_ENABLED=true.",
-      required: false,
-    },
+    required("api-base-url", "API base URL", Boolean(appConfig.apiBaseUrl), "API endpoint configured.", "Set VITE_API_BASE_URL."),
+    required(
+      "clerk",
+      "Clerk publishable key",
+      clerkKeyValid,
+      "Clerk configured. Verify Google and email sign-in in the Clerk dashboard.",
+      appConfig.clerkPublishableKey ? "VITE_CLERK_PUBLISHABLE_KEY must start with pk_test_ or pk_live_." : "Set VITE_CLERK_PUBLISHABLE_KEY.",
+    ),
+    required("cloudinary", "Cloudinary cloud name", Boolean(appConfig.cloudinaryCloudName), "Cloudinary configured.", "Set VITE_CLOUDINARY_CLOUD_NAME."),
     {
       id: "razorpay-key",
       label: "Razorpay public key",
@@ -107,8 +106,16 @@ export function configurationReadiness(): ReadinessItem[] {
           : "Payments are disabled. Keep disabled until provider approval and server-side controls are ready.",
       required: !inDemo && !appConfig.paymentsEnabledConfigured,
     },
+    optional("posthog-key", "PostHog project key", Boolean(appConfig.posthogKey), "Analytics configured.", "Optional: set VITE_POSTHOG_KEY to enable analytics."),
+    optional("posthog-host", "PostHog host", Boolean(appConfig.posthogHost), "Custom PostHog host configured.", "Optional: VITE_POSTHOG_HOST defaults to https://us.i.posthog.com."),
+    {
+      id: "email",
+      label: "Transactional email (Resend)",
+      status: "blocked",
+      detail: "Manual check: configure Resend in the API environment and verify delivery.",
+      required: false,
+    },
   ];
-  return items;
 }
 
 export function getMissingRequiredConfiguration(): string[] {
@@ -116,3 +123,9 @@ export function getMissingRequiredConfiguration(): string[] {
     .filter((item) => item.required && item.status !== "ready")
     .map((item) => item.label);
 }
+
+/**
+ * True when Clerk runs this session: production mode with complete configuration. Demo mode never
+ * loads Clerk, and incomplete production configuration shows the configuration error screen.
+ */
+export const clerkEnabled = !isDemoMode && getMissingRequiredConfiguration().length === 0;

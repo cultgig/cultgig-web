@@ -1,8 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 
 /**
  * Minimal History-API router (kept from the original codebase, extended with pattern matching,
- * redirects and a stable `query`). Vercel rewrites every path to index.html (vercel.json).
+ * redirects and a stable `query`). Cloudflare Pages rewrites SPA paths to index.html (public/_redirects).
  */
 
 interface RouterContextValue {
@@ -14,6 +14,31 @@ interface RouterContextValue {
 
 const RouterContext = createContext<RouterContextValue | null>(null);
 
+const NAVIGATE_EVENT = "cultgig:navigate";
+
+/**
+ * Navigate from anywhere, including code outside the React tree (Clerk's routerPush/routerReplace).
+ * Same-origin URLs go through the History API; anything else is a normal page load.
+ */
+export function navigateTo(to: string, options?: { replace?: boolean }) {
+  const url = new URL(to, window.location.origin);
+  if (url.origin !== window.location.origin) {
+    if (options?.replace) window.location.replace(url.toString());
+    else window.location.assign(url.toString());
+    return;
+  }
+  const target = `${url.pathname}${url.search}${url.hash}`;
+  if (options?.replace) window.history.replaceState(null, "", target);
+  else window.history.pushState(null, "", target);
+  window.dispatchEvent(new Event(NAVIGATE_EVENT));
+  if (url.hash) {
+    // getElementById, not querySelector: a hash such as "#/step" is not a valid CSS selector.
+    requestAnimationFrame(() => document.getElementById(url.hash.slice(1))?.scrollIntoView({ behavior: "smooth" }));
+  } else {
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }
+}
+
 function currentLocation() {
   return { pathname: window.location.pathname || "/", search: window.location.search || "" };
 }
@@ -22,30 +47,18 @@ export function RouterProvider({ children }: { children: React.ReactNode }) {
   const [location, setLocation] = useState(currentLocation);
 
   useEffect(() => {
-    const onPop = () => setLocation(currentLocation());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-
-  const navigate = useCallback((to: string, options?: { replace?: boolean }) => {
-    const url = new URL(to, window.location.origin);
-    if (url.origin !== window.location.origin) {
-      window.location.assign(url.toString());
-      return;
-    }
-    const target = `${url.pathname}${url.search}${url.hash}`;
-    if (options?.replace) window.history.replaceState(null, "", target);
-    else window.history.pushState(null, "", target);
-    setLocation({ pathname: url.pathname, search: url.search });
-    if (url.hash) {
-      requestAnimationFrame(() => document.querySelector(url.hash)?.scrollIntoView({ behavior: "smooth" }));
-    } else {
-      window.scrollTo({ top: 0, behavior: "auto" });
-    }
+    const sync = () => setLocation(currentLocation());
+    window.addEventListener("popstate", sync);
+    window.addEventListener(NAVIGATE_EVENT, sync);
+    sync(); // catch a navigation that happened before this effect subscribed
+    return () => {
+      window.removeEventListener("popstate", sync);
+      window.removeEventListener(NAVIGATE_EVENT, sync);
+    };
   }, []);
 
   const query = useMemo(() => new URLSearchParams(location.search), [location.search]);
-  const value = useMemo(() => ({ ...location, query, navigate }), [location, query, navigate]);
+  const value = useMemo(() => ({ ...location, query, navigate: navigateTo }), [location, query]);
   return <RouterContext.Provider value={value}>{children}</RouterContext.Provider>;
 }
 
@@ -55,9 +68,13 @@ export function useRouter() {
   return ctx;
 }
 
-/** Match `/messages/:id` style patterns. Returns params or null. */
+/** Match `/messages/:id` and `/sign-in/*` style patterns. Returns params or null. */
 export function matchPath(pattern: string, pathname: string): Record<string, string> | null {
   const clean = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  if (pattern.endsWith("/*")) {
+    const base = pattern.slice(0, -2);
+    return clean === base || clean.startsWith(`${base}/`) ? {} : null;
+  }
   const p = pattern.split("/");
   const s = clean.split("/");
   if (p.length !== s.length) return null;
@@ -83,9 +100,9 @@ export function Navigate({ to, replace = true }: { to: string; replace?: boolean
   return null;
 }
 
-/** Only allow same-origin relative redirects (prevents open-redirect via ?next=). */
+/** Only allow same-origin relative redirects (prevents open-redirect via ?redirect= / ?next=). */
 export function safeNextPath(value: string | null, fallback: string): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return fallback;
+  if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\") || /[\u0000-\u001f]/.test(value)) return fallback;
   return value;
 }
 

@@ -20,7 +20,7 @@ artist workspaces from the account menu.
 6. [Design system](#6-design-system)
 7. [Tests and quality checks](#7-tests-and-quality-checks)
 8. [Configuration and environment variables](#8-configuration-and-environment-variables)
-9. [Deploying to Vercel](#9-deploying-to-vercel)
+9. [Deploying to Cloudflare Pages](#9-deploying-to-cloudflare-pages)
 10. [Going to production](#10-going-to-production)
 11. [All pages and routes](#11-all-pages-and-routes)
 12. [Troubleshooting](#12-troubleshooting)
@@ -59,9 +59,9 @@ Go to **Sign in**. In demo mode you'll see one-click demo accounts:
 | **Aarav Mehta** | Client (family wedding, Jaipur) | A completed booking with a verified review |
 | **Meera Joshi** | Artist *and* client (photographer) | Switching roles, applying to gigs |
 
-You can switch account at any time from the **Demo mode** button, without signing out. You can also
-create your own account on **Sign up**. In demo mode the email verification code is shown on screen,
-because no email is sent.
+You can switch account at any time from the **Demo mode** button, without signing out. Creating your
+own account needs production mode, where Clerk handles Google and email sign-up
+([`docs/MANUAL_QA.md`](docs/MANUAL_QA.md)).
 
 ### Journey A: negotiate and book (about 3 minutes)
 1. Sign in as **Zoe** → the dashboard shows "1 artist has sent you an offer".
@@ -96,7 +96,7 @@ details → a conversation opens. The artist replies with an offer, and you nego
 | Area | Status |
 |---|---|
 | Public marketplace: home, search & filters, categories, artist profiles | ✅ Working |
-| Sign up / sign in / verify email / forgot & reset password | ✅ Working in demo mode · ⏳ Production auth integration pending |
+| Sign up and sign in (Google, email), verification and password reset through Clerk | ✅ Wired · ⏳ Manual check in `docs/MANUAL_QA.md` |
 | Artist and client onboarding (with draft save) | ✅ Working (demo) |
 | Artist workspace: profile, portfolio, services, gigs, applications, proposals, availability, earnings | ✅ Working (demo) |
 | Client workspace: dashboard, saved artists, gig wizard, applicants & comparison, bookings, payments | ✅ Working (demo) |
@@ -219,17 +219,16 @@ production build with the production Content-Security-Policy.
 
 ## 8. Configuration and environment variables
 
-All variables are documented in [`.env.example`](.env.example). The important ones:
+The frontend [`.env.example`](.env.example) contains only values that are safe to ship to browsers.
+Server credentials are documented separately in [`server/.env.example`](server/.env.example).
 
 | Variable | Meaning |
 |---|---|
-| `VITE_APP_MODE` | `demo` (sample data in the browser) or `production` (API). Unset: dev = demo, build = production |
-| `VITE_API_URL` | Public Express API base URL |
+| `VITE_API_BASE_URL` | Public Express API base URL |
 | `VITE_CLERK_PUBLISHABLE_KEY` | Public Clerk browser key |
-| `VITE_GOOGLE_OAUTH_ENABLED` | `true` only after Google OAuth is configured in Clerk |
-| `VITE_PAYMENTS_ENABLED` | Keep `false` until a payment provider is approved and API webhooks are live |
 | `VITE_CLOUDINARY_CLOUD_NAME` | Public Cloudinary cloud name |
-| `VITE_LEGAL_*`, `VITE_SUPPORT_*`, `VITE_GRIEVANCE_*` | Business identity shown on legal pages |
+| `VITE_RAZORPAY_KEY_ID` | Public Razorpay key ID |
+| `VITE_POSTHOG_KEY`, `VITE_POSTHOG_HOST` | Optional public analytics configuration |
 
 ⚠️ Anything starting with `VITE_` is visible to every visitor. **Never** put secrets there.
 
@@ -238,14 +237,15 @@ stand-ins, and what is blocked.
 
 ---
 
-## 9. Deploying to Vercel
+## 9. Deploying to Cloudflare Pages
 
-1. Import the repository in Vercel. Build command `npm run build`, output directory `dist`.
-2. Add environment variables in **Project → Settings → Environment Variables**.
-   - To publish a clickable preview: `VITE_APP_MODE=demo`.
-   - For the real launch: `VITE_APP_MODE=production` plus the API URL and Clerk publishable key.
-3. `vercel.json` already handles deep links (e.g. `/artists/…`) and sets security headers (CSP, HSTS
-   and more) and long-term caching for hashed assets.
+1. Connect the repository in Cloudflare Pages with build command `npm run build` and output directory `dist`.
+2. Set the public frontend build variables in **Settings → Environment variables**. For production,
+   configure `VITE_API_BASE_URL` and `VITE_CLERK_PUBLISHABLE_KEY`; add optional Cloudinary, Razorpay
+   public key, and PostHog values as needed.
+3. Keep all API credentials in the Express server environment. The build renders
+   [`public/_headers`](public/_headers) with the configured API origin and Clerk Frontend API host;
+   [`public/_redirects`](public/_redirects) supplies the SPA fallback.
 
 If a production build has no backend configured, visitors see a friendly "temporarily unavailable"
 page. It never silently shows demo data.
@@ -274,8 +274,7 @@ Follow these, in order:
 `community-guidelines` · `artist-agreement` · `client-agreement` · `grievance` · `cookies` ·
 `payments-and-fees` · `disputes`
 
-**Auth:** `/sign-in` · `/sign-up` · `/verify-email` · `/forgot-password` · `/reset-password` ·
-`/auth/callback` · `/onboarding` · `/onboarding/artist` · `/onboarding/client`
+**Auth:** `/sign-in` · `/sign-up` (Clerk's steps live under these) · `/auth/callback` · `/onboarding` · `/onboarding/artist` · `/onboarding/client`
 
 **Artist workspace:** `/artist/dashboard` · `profile` · `portfolio` · `services` · `gigs` ·
 `gigs/:gigId` · `applications` · `proposals` · `bookings` · `availability` · `earnings`
@@ -297,7 +296,6 @@ locations.
 |---|---|
 | "Cultgig is temporarily unavailable" | You're in production mode without the API configuration. Set `VITE_APP_MODE=demo` for local work |
 | Demo data looks odd after many experiments | **Demo mode → Reset data** |
-| A demo account says "Use the one-click demo sign-in" | Sample accounts have no password. Use the buttons on the sign-in page |
 | Images missing after a deploy | Demo data reseeds automatically when bundled assets change. Reload once |
 | `npx shadcn add` fails with `spawn bun ENOENT` | Install Bun (`npm i -g bun`), because the CLI follows `bun.lock` |
 

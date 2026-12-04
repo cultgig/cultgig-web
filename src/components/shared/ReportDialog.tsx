@@ -42,7 +42,7 @@ export function ReportDialog({ targetType, targetId, targetLabel, trigger }: { t
       open={open}
       onOpenChange={(next) => {
         if (next && !viewer) {
-          navigate(`/sign-in?next=${encodeURIComponent(pathname)}`);
+          navigate(`/sign-in?redirect=${encodeURIComponent(pathname)}`);
           return;
         }
         setOpen(next);

@@ -1,8 +1,10 @@
+import { useCallback } from "react";
 import { Bell, CalendarCheck, ChatCircleText, Checks, CurrencyInr, FileText, HandCoins, Star, UserCheck, type Icon } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shared/primitives";
 import { EmptyState } from "@/components/shared/states";
 import { usePageMeta } from "@/hooks/usePageMeta";
+import { usePolling } from "@/hooks/usePolling";
 import { useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { useMarketplace } from "@/state/MarketplaceContext";
@@ -26,8 +28,12 @@ const kindIcon: Record<NotificationKind, Icon> = {
 
 export default function NotificationsPage() {
   usePageMeta("Notifications");
-  const { notifications, run } = useMarketplace();
+  const { notifications, run, refresh, viewer } = useMarketplace();
   const { navigate } = useRouter();
+  const poll = useCallback(async () => {
+    if (!await refresh()) throw new Error("The notification refresh failed.");
+  }, [refresh]);
+  usePolling(poll, 30_000, { enabled: Boolean(viewer) });
   const unread = notifications.filter((n) => !n.read).length;
 
   return (

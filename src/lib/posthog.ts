@@ -28,14 +28,15 @@ export function capturePostHogPageView(pathname: string, search: string) {
 
 export function identifyPostHogUser(
   userId: string,
-  properties: { email?: string; displayName?: string; roles?: string[]; activeRole?: string },
+  properties: { email?: string; displayName?: string },
 ) {
   if (!posthogKey || !posthog.__loaded) return;
   posthog.identify(userId, properties);
 }
 
 export function resetPostHogUser() {
-  if (!posthogKey || !posthog.__loaded) return;
+  // Only an identified browser needs a reset; anonymous visitors keep their id across page loads.
+  if (!posthogKey || !posthog.__loaded || posthog.get_property("$user_state") !== "identified") return;
   posthog.reset();
 }
 

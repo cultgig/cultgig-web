@@ -1,48 +1,115 @@
 import { Router } from "express";
 import { z } from "zod";
-import { DomainError } from "../lib/errors";
-import { actionRegistry } from "./registry";
-import { getAuthenticatedUserId } from "../middleware/auth";
-import { UserModel } from "../models/User";
+import { DomainError, isDomainError } from "../lib/errors";
+import { HTTP_STATUS_BY_DOMAIN_CODE } from "../lib/http";
+import { logger } from "../lib/logger";
+import { clerkUserDeleter, getAuthenticatedUserId, requireUser } from "../middleware/auth";
+import { actionRegistry, isActionAllowed } from "./registry";
+import type { AuthenticatedUser } from "../middleware/auth";
 
 const requestSchema = z.object({
-  action: z.string().min(1).max(100),
-  payload: z.unknown().optional().default({}),
+  action: z.string().trim().min(1).max(100),
+  input: z.unknown(),
 }).strict();
+
+interface RateWindow {
+  startedAt: number;
+  requests: number;
+  writes: number;
+}
+
+const rateWindows = new Map<string, RateWindow>();
+const WINDOW_MS = 60_000;
+
+function consumeRateLimit(key: string, write: boolean, now = Date.now()): boolean {
+  if (rateWindows.size > 10_000) {
+    for (const [entryKey, window] of rateWindows) {
+      if (now - window.startedAt >= WINDOW_MS) rateWindows.delete(entryKey);
+    }
+  }
+
+  const current = rateWindows.get(key);
+  const window = !current || now - current.startedAt >= WINDOW_MS
+    ? { startedAt: now, requests: 0, writes: 0 }
+    : current;
+  if (window.requests >= 120 || (write && window.writes >= 20)) return false;
+  window.requests += 1;
+  if (write) window.writes += 1;
+  rateWindows.set(key, window);
+  return true;
+}
 
 export const rpcRouter = Router();
 
-rpcRouter.post("/", async (request, _response, next) => {
+rpcRouter.post("/", async (request, response) => {
+  const startedAt = Date.now();
   let actionName = "invalid";
+  let user: AuthenticatedUser | null = null;
+  let outcome = "error";
+  let status = 500;
+  let body: Record<string, unknown> = {
+    ok: false,
+    error: { code: "internal_error", message: "Something went wrong. Please try again." },
+  };
+
   try {
     const parsedRequest = requestSchema.safeParse(request.body);
     if (!parsedRequest.success) throw new DomainError("invalid_input", "The action request is invalid.");
+
     actionName = parsedRequest.data.action;
     const action = actionRegistry[actionName];
     if (!action) throw new DomainError("invalid_input", "Unknown action.");
-    const parsedPayload = action.schema.safeParse(parsedRequest.data.payload);
-    if (!parsedPayload.success) throw new DomainError("invalid_input", "The action payload is invalid.");
 
-    const userId = getAuthenticatedUserId(request);
-    let roles: readonly ("artist" | "client")[] = [];
-    if (action.roles.length > 0) {
-      if (!userId) throw new DomainError("unauthenticated", "Sign in to continue.");
-      const user = await UserModel.findOne({ clerkUserId: userId, status: "active" }).select({ roles: 1 }).lean().exec();
-      if (!user) throw new DomainError("not_found", "Your account could not be found.");
-      const savedRoles: unknown = user.roles;
-      roles = Array.isArray(savedRoles)
-        ? savedRoles.filter((role): role is "artist" | "client" => role === "artist" || role === "client")
-        : [];
-      if (!action.roles.some((role) => roles.includes(role))) {
-        throw new DomainError("forbidden", "You don't have permission to use this action.");
-      }
+    const parsedInput = action.input.safeParse(parsedRequest.data.input);
+    if (!parsedInput.success) throw new DomainError("invalid_input", "The action input is invalid.");
+
+    const clerkUserId = getAuthenticatedUserId(request);
+    if (!action.roles.includes("public") || clerkUserId) {
+      user = await requireUser(request);
+    }
+    if (!isActionAllowed(action, user)) {
+      throw new DomainError("forbidden", "You don't have permission to use this action.");
     }
 
-    const data = await action.handler({ userId, roles }, parsedPayload.data);
-    request.log.info({ action: actionName, outcome: "success" });
-    _response.status(200).json({ ok: true, data });
+    const rateKey = user ? `user:${user.id}` : `ip:${request.ip || "unknown"}`;
+    if (!consumeRateLimit(rateKey, action.write)) {
+      status = 429;
+      outcome = "rate_limited";
+      body = { ok: false, error: { code: "rate_limited", message: "Too many requests. Try again shortly." } };
+    } else {
+      const data = await action.handler({
+        userId: user?.clerkUserId ?? clerkUserId,
+        mongoUserId: user?.id ?? null,
+        roles: user?.roles ?? [],
+        user,
+        deleteClerkUser: clerkUserDeleter(request),
+      }, parsedInput.data);
+      status = 200;
+      outcome = "success";
+      body = { ok: true, data };
+    }
   } catch (error) {
-    request.log.warn({ action: actionName, outcome: "error" });
-    next(error);
+    if (isDomainError(error)) {
+      status = HTTP_STATUS_BY_DOMAIN_CODE[error.code];
+      outcome = error.code === "forbidden" ? "denied" : error.code;
+      body = { ok: false, error: { code: error.code, message: error.message } };
+    } else if (error instanceof z.ZodError) {
+      status = 400;
+      outcome = "invalid_input";
+      body = { ok: false, error: { code: "invalid_input", message: "The action input is invalid." } };
+    } else {
+      status = 500;
+      outcome = "error";
+      body = { ok: false, error: { code: "internal_error", message: "Something went wrong. Please try again." } };
+    }
+  } finally {
+    logger.info({
+      action: actionName,
+      userId: user?.id ?? null,
+      durationMs: Date.now() - startedAt,
+      outcome,
+    });
   }
+
+  response.status(status).json(body);
 });

@@ -11,14 +11,14 @@ Legend: ✅ done and tested · 🧪 done in demo mode (needs the API backend for
 | Public marketplace (home, explore, categories, profiles) | ✅ | URL-synced search, 8 filters, 5 sorts, no-result states |
 | Marketing, FAQ, guides, support, accessibility | ✅ | Copy updated to match real behaviour |
 | Legal & compliance pages (11) | ✅ draft | Every page carries "Draft — requires legal review" |
-| Auth screens + session handling | ✅ demo · ⏳ production integration pending | Email/password, verification, recovery, OAuth callback |
+| Auth screens + session handling | ✅ tested with Clerk mocked · ⏳ manual QA | Clerk sign-in/up (Google, email), role intent, guards, sign-out. Demo mode uses sample accounts only |
 | Artist & client onboarding | 🧪 | Step validation, draft save, preview |
 | Artist workspace (10 screens) | 🧪 | |
 | Client workspace (8 screens incl. gig wizard and comparison) | 🧪 | |
 | Messaging + versioned negotiation | 🧪 | Rules in `src/domain/proposals.ts` (unit-tested) |
 | Booking lifecycle | 🧪 | State machine in `src/domain/bookings.ts` (unit-tested) |
 | Notifications, reviews, reports, blocking, settings | 🧪 | |
-| Express marketplace API + MongoDB | ⏳ | API scaffolded; marketplace actions and production auth are not wired yet |
+| Express marketplace API + MongoDB | ⏳ | Session, role and snapshot calls are wired; marketplace write actions are not implemented |
 | Google OAuth | ⏳ | Configure credentials in Clerk (`docs/INTEGRATIONS.md`) |
 | Transactional email | ⏳ | Configure Resend and test delivery |
 | Razorpay checkout | 🧪 unsafe, being replaced | Existing order and client-side signature flow is not production-safe; replace with server-verified payment state before enabling. |
