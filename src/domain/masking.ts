@@ -52,3 +52,15 @@ export function findContactDetails(text: string): ContactDetailKind[] {
     PATTERNS[kind].some((pattern) => pattern.test(kind === "phone" ? digits : clean)),
   );
 }
+
+export function maskPreBookingMessage(text: string): {
+  body: string;
+  masked: boolean;
+  reasons: ContactDetailKind[];
+} {
+  const body = text.normalize("NFKC").replace(/\u0000/g, "").trim();
+  const reasons = findContactDetails(body);
+  return reasons.length
+    ? { body: "[Contact details hidden until booking confirmation]", masked: true, reasons }
+    : { body, masked: false, reasons: [] };
+}

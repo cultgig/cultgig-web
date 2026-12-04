@@ -18,6 +18,8 @@ import { addCalendarDays, calendarDayDistance, isDateBookable, istDateOnly } fro
 import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
 import { DomainError } from "../../domain/errors";
 import { assertApplicationTransition, assertCanApply, assertGigTransition, validateGigForPublish } from "../../domain/gigs";
+import { INQUIRY_DECLINE_REASONS, INQUIRY_EXPIRY_DAYS, DAILY_INQUIRY_LIMIT, recordReplySample } from "../../domain/inquiries";
+import { maskPreBookingMessage } from "../../domain/masking";
 import { formatPaise } from "../../domain/money";
 import { MEDIA_LIMITS } from "../../domain/mediaLimits";
 import { parsePortfolioLink } from "../../domain/portfolioLinks";
@@ -56,6 +58,7 @@ import type {
   ArtistAvailability,
   ArtistAvailabilityRules,
   ArtistGig,
+  ArtistInquiry,
   ManagedService,
   PublicArtistResult,
   PublicAvailability,
@@ -63,6 +66,8 @@ import type {
   ServiceInput,
   ServiceUnit,
   UploadedMedia,
+  InquiryResponseInput,
+  InquiryResponseResult,
 } from "./types";
 
 export const DEMO_DB_KEY = "cultgig.demo.db";
@@ -1686,7 +1691,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
 
     /* Conversations & proposals ----------------------------------- */
 
-    async startInquiry({ artistProfileId, inquiry, message }) {
+    async createInquiry({ artistProfileId, inquiry, message }) {
       return mutate((db, viewer) => {
         const profile = db.artistProfiles.find((p) => p.id === artistProfileId && p.published);
         if (!profile) throw new DomainError("not_found", "Artist not found.");
@@ -1696,10 +1701,37 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         if (isBlocked(db, artistUserId, viewer.id)) throw new DomainError("forbidden", "This artist isn't accepting messages from you.");
         if (!inquiry.eventTitle.trim()) throw new DomainError("invalid_input", "Add a short title for your event.");
         if (!inquiry.eventDate) throw new DomainError("invalid_input", "Add the event date.");
-        if (inquiry.eventDate < today()) throw new DomainError("invalid_input", "The event date can't be in the past.");
         if (message.trim().length < 10) throw new DomainError("invalid_input", "Write a short message to the artist.");
         ensureRole(viewer, "client");
         const ts = now();
+        const isStillOpen = (thread: ConversationThread) => {
+          if (thread.artistUserId !== artistUserId || thread.clientUserId !== viewer.id || !thread.inquiry) return false;
+          const expiry = Date.parse(thread.createdAt) + INQUIRY_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+          return (thread.inquiryStatus === undefined || thread.inquiryStatus === "open") && expiry > Date.parse(ts);
+        };
+        if (db.conversations.some(isStillOpen)) {
+          throw new DomainError("conflict", "You already have an open inquiry with this artist.");
+        }
+        const clientTodayCount = db.conversations.filter((thread) =>
+          thread.clientUserId === viewer.id
+          && thread.inquiry
+          && istDateOnly(new Date(thread.createdAt)) === istDateOnly(clock()),
+        ).length;
+        if (clientTodayCount >= DAILY_INQUIRY_LIMIT) {
+          throw new DomainError("rate_limited", "You can send up to 5 inquiries per day. Try again tomorrow.");
+        }
+        const dateStatus = isDateBookable({
+          date: inquiry.eventDate,
+          now: clock(),
+          rules: demoAvailabilityRules,
+          blockedDates: profile.unavailableDates.map((date) => ({ date, reason: "manual" as const })),
+          confirmedBookingsOnDate: db.bookings.filter((booking) =>
+            booking.artistUserId === artistUserId && booking.eventDate === inquiry.eventDate
+            && ["awaiting_payment", "confirmed", "in_progress", "completion_pending"].includes(booking.status),
+          ).length,
+        });
+        if (!dateStatus.ok) throw new DomainError("invalid_input", "The artist isn't available on that date. Choose another date.");
+        const masked = maskPreBookingMessage(message);
         const thread: ConversationThread = {
           id: id("conv"),
           isSample: false,
@@ -1715,8 +1747,9 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           gigId: null,
           applicationId: null,
           inquiry: { ...inquiry, requirements: clean(inquiry.requirements, 2000) },
+          inquiryStatus: "open",
           bookingId: null,
-          messages: [{ id: id("msg"), conversationId: "", senderUserId: viewer.id, senderRole: "client", senderName: viewer.displayName, body: clean(message), proposalId: null, createdAt: ts }],
+          messages: [{ id: id("msg"), conversationId: "", senderUserId: viewer.id, senderRole: "client", senderName: viewer.displayName, body: masked.body, proposalId: null, createdAt: ts }],
           proposals: [],
           lastReadAt: { [viewer.id]: ts },
           createdAt: ts,
@@ -1727,6 +1760,128 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         notify(db, artistUserId, "message", `New inquiry from ${viewer.displayName}`, thread.subject, `/messages/${thread.id}`);
         audit(db, viewer.id, "conversation.inquiry_started", "conversation", thread.id);
         return thread.id;
+      });
+    },
+
+    async listMyInquiries() {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      const currentTime = clock().valueOf();
+      return db.conversations.flatMap((thread): ArtistInquiry[] => {
+        if (thread.artistUserId !== viewer.id || !thread.inquiry
+          || (thread.inquiryStatus !== undefined && thread.inquiryStatus !== "open")) return [];
+        const expiryMs = Date.parse(thread.createdAt) + INQUIRY_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+        if (!Number.isFinite(expiryMs) || expiryMs <= currentTime) return [];
+        const firstClientMessage = thread.messages.find((item) => item.senderRole === "client");
+        return [{
+          id: thread.id,
+          conversationId: thread.id,
+          clientDisplayName: thread.clientName,
+          eventTitle: thread.inquiry.eventTitle,
+          eventType: thread.inquiry.eventType,
+          eventDate: thread.inquiry.eventDate,
+          eventTime: thread.inquiry.eventTime,
+          city: thread.inquiry.city,
+          venue: thread.inquiry.venue,
+          duration: thread.inquiry.duration,
+          requirements: thread.inquiry.requirements,
+          budgetPaise: thread.inquiry.estimatedBudgetInr === null ? null : Math.round(thread.inquiry.estimatedBudgetInr * 100),
+          message: firstClientMessage?.body ?? "",
+          createdAt: thread.createdAt,
+          expiresAt: new Date(expiryMs).toISOString(),
+        }];
+      });
+    },
+
+    async respondToInquiry(input: InquiryResponseInput): Promise<InquiryResponseResult> {
+      return mutate((db, viewer) => {
+        ensureRole(viewer, "artist");
+        const thread = db.conversations.find((item) =>
+          item.id === input.inquiryId && item.artistUserId === viewer.id && item.inquiry,
+        );
+        if (!thread) throw new DomainError("not_found", "Inquiry not found.");
+        if (thread.inquiryStatus !== undefined && thread.inquiryStatus !== "open") {
+          throw new DomainError("invalid_transition", "This inquiry is already closed.");
+        }
+        const expiryMs = Date.parse(thread.createdAt) + INQUIRY_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+        if (!Number.isFinite(expiryMs) || expiryMs <= clock().valueOf()) {
+          throw new DomainError("expired", "This inquiry has expired.");
+        }
+        const message = clean(input.message, 2000);
+        if (!message) throw new DomainError("invalid_input", "Add a message before replying.");
+        const masked = maskPreBookingMessage(message);
+        const firstReply = !thread.messages.some((item) => item.senderRole === "artist");
+        const profile = db.artistProfiles.find((item) => item.id === thread.artistProfileId);
+        const updateResponseStats = () => {
+          if (!firstReply || !profile) return;
+          const elapsedMinutes = Math.max(0, (clock().valueOf() - Date.parse(thread.createdAt)) / 60_000);
+          const stats = recordReplySample(profile.responseStats?.recentReplyMinutes ?? [], elapsedMinutes);
+          profile.responseStats = {
+            medianReplyMinutes: stats.medianReplyMinutes,
+            recentReplyMinutes: stats.samples,
+          };
+        };
+        const addReply = (body: string) => {
+          const ts = now();
+          thread.messages.push({
+            id: id("msg"),
+            conversationId: thread.id,
+            senderUserId: viewer.id,
+            senderRole: "artist",
+            senderName: viewer.displayName,
+            body,
+            proposalId: null,
+            createdAt: ts,
+          });
+          thread.updatedAt = ts;
+        };
+
+        if (input.kind === "send_offer") {
+          const proposal = createProposal({
+            thread,
+            actor: actorFor(thread, viewer),
+            draft: {
+              amountPaise: input.amountPaise,
+              eventDate: thread.inquiry!.eventDate,
+              duration: clean(thread.inquiry!.duration || "To be confirmed", 120),
+              deliverables: clean(thread.inquiry!.requirements, 1000),
+              inclusions: [],
+              exclusions: [],
+              travelNotes: "",
+              cancellationTerms: "",
+              validUntil: addCalendarDays(today(), 3),
+            },
+            id: id("prop"),
+            now: now(),
+            today: today(),
+          });
+          thread.proposals = proposal.proposals;
+          thread.inquiryStatus = "offer_sent";
+          systemMessage(thread, `Proposal v${proposal.created.version} sent for ${formatPaise(proposal.created.amountPaise)}.`, proposal.created.id);
+          if (masked.body) addReply(masked.body);
+        } else if (input.kind === "ask_question") {
+          addReply(masked.body);
+        } else {
+          if (!Object.hasOwn(INQUIRY_DECLINE_REASONS, input.declineReason)) {
+            throw new DomainError("invalid_input", "Choose a reason for declining this inquiry.");
+          }
+          thread.inquiryStatus = "declined";
+          systemMessage(thread, `Inquiry declined: ${INQUIRY_DECLINE_REASONS[input.declineReason]}.`);
+          if (masked.body) addReply(masked.body);
+        }
+        updateResponseStats();
+        notify(
+          db,
+          thread.clientUserId,
+          input.kind === "decline" ? "system" : input.kind === "send_offer" ? "proposal" : "message",
+          input.kind === "decline" ? `${viewer.displayName} declined your inquiry`
+            : input.kind === "send_offer" ? `${viewer.displayName} sent you an offer`
+              : `${viewer.displayName} replied to your inquiry`,
+          thread.subject,
+          `/messages/${thread.id}`,
+        );
+        return { kind: input.kind, conversationId: thread.id };
       });
     },
 

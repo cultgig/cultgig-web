@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findContactDetails } from "./masking";
+import { findContactDetails, maskPreBookingMessage } from "./masking";
 
 describe("findContactDetails", () => {
   it.each([
@@ -20,6 +20,24 @@ describe("findContactDetails", () => {
     ["handle", "Find me @riya_music"],
   ] as const)("finds a %s in %j", (kind, text) => {
     expect(findContactDetails(text)).toContain(kind);
+  });
+
+  describe("maskPreBookingMessage", () => {
+    it("replaces a message containing contact information before it is stored or delivered", () => {
+      const result = maskPreBookingMessage("Call me at +91 9876543210 about the event.");
+      expect(result.masked).toBe(true);
+      expect(result.reasons).toContain("phone");
+      expect(result.body).not.toContain("9876543210");
+      expect(result.body).toContain("hidden");
+    });
+
+    it("preserves messages with no contact details", () => {
+      expect(maskPreBookingMessage("We need a two-hour acoustic set.")).toEqual({
+        body: "We need a two-hour acoustic set.",
+        masked: false,
+        reasons: [],
+      });
+    });
   });
 
   it.each([

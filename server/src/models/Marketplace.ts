@@ -56,6 +56,11 @@ const responseStatsSchema = new Schema({
     default: null,
     validate: (value: number | null) => value === null || Number.isInteger(value),
   },
+  recentReplyMinutes: {
+    type: [{ type: Number, min: 0, validate: Number.isInteger }],
+    default: [],
+    validate: { validator: (values: number[]) => values.length <= 20, message: "Keep only the latest 20 reply samples." },
+  },
 }, noIdStrict);
 
 const artistProfileSchema = new Schema({
@@ -274,14 +279,41 @@ const inquirySchema = new Schema({
   artistId: { type: objectId, ref: "ArtistProfile", required: true },
   clientId: { type: objectId, ref: "User", required: true },
   serviceId: { type: objectId, ref: "Service", default: undefined },
+  eventTitle: { type: String, required: true, trim: true, maxlength: 120 },
+  eventType: { type: String, required: true, trim: true, maxlength: 80 },
   eventDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/, validate: isDateOnly },
+  eventTime: { type: String, default: "", match: /^(?:|(?:[01]\d|2[0-3]):[0-5]\d)$/ },
   city: { type: String, required: true, maxlength: 80 },
+  venue: { type: String, default: "", maxlength: 160 },
+  duration: { type: String, default: "", maxlength: 80 },
+  requirements: { type: String, default: "", maxlength: 1_000 },
   budgetPaise: { ...agreedPaiseField, required: false, default: undefined },
   message: { type: String, required: true, maxlength: 2_000 },
-  status: { type: String, required: true, maxlength: 40 },
+  status: { type: String, enum: ["open", "declined", "expired", "offer_sent"], default: "open", required: true },
+  expiresAt: { type: Date, required: true },
+  firstRespondedAt: { type: Date, default: null },
+  declineReason: {
+    type: String,
+    enum: ["date_unavailable", "outside_service_area", "budget_mismatch", "not_a_fit", "other", null],
+    default: null,
+  },
 }, timestamped);
-inquirySchema.index({ artistId: 1, clientId: 1, createdAt: -1 });
+inquirySchema.index(
+  { artistId: 1, clientId: 1 },
+  { unique: true, partialFilterExpression: { status: "open" } },
+);
+inquirySchema.index({ artistId: 1, status: 1, expiresAt: 1, createdAt: -1 });
+inquirySchema.index({ clientId: 1, createdAt: -1 });
 export const InquiryModel = models.Inquiry ?? model("Inquiry", inquirySchema, "inquiries");
+
+const inquiryQuotaSchema = new Schema({
+  clientId: { type: objectId, ref: "User", required: true },
+  day: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+  count: { type: Number, required: true, min: 0, default: 0, validate: Number.isInteger },
+}, timestamped);
+inquiryQuotaSchema.index({ clientId: 1, day: 1 }, { unique: true });
+inquiryQuotaSchema.index({ createdAt: 1 }, { expireAfterSeconds: 3 * 24 * 60 * 60 });
+export const InquiryQuotaModel = models.InquiryQuota ?? model("InquiryQuota", inquiryQuotaSchema, "inquiryQuotas");
 
 const conversationContextSchema = new Schema({
   type: { type: String, enum: ["gig", "inquiry", "booking"], required: true },

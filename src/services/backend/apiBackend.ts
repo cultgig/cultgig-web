@@ -15,6 +15,7 @@ import type {
   ArtistAvailability,
   ArtistAvailabilityRules,
   ArtistGig,
+  ArtistInquiry,
   ArtistProfilePatch,
   AuthApi,
   Backend,
@@ -25,6 +26,8 @@ import type {
   OnboardingProgress,
   OpenGigFilters,
   OpenGigPage,
+  InquiryResponseInput,
+  InquiryResponseResult,
   PublicArtistResult,
   PublicAvailability,
   SessionProfile,
@@ -329,7 +332,9 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc("setApplicationStatus", { applicationId, status });
     },
     openApplicationConversation: async (applicationId) => rpc("openApplicationConversation", { applicationId }),
-    startInquiry: async (params) => rpc("startInquiry", params),
+    listMyInquiries: async () => rpc<ArtistInquiry[]>("listMyInquiries", {}),
+    respondToInquiry: async (input: InquiryResponseInput) => rpc<InquiryResponseResult>("respondToInquiry", input),
+    createInquiry: async (params) => rpc("createInquiry", params),
     sendMessage: async (conversationId, body, attachments = []) => {
       await rpc("sendMessage", { conversationId, body, attachments });
     },

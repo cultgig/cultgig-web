@@ -311,7 +311,7 @@ describe("direct hiring", () => {
 
   it("starts an inquiry and negotiates to a booking", async () => {
     const inquiry = { eventTitle: "Sangeet hosting", eventType: "Sangeet", eventDate: day(30), eventTime: "19:00", city: "Jaipur", venue: "Home", duration: "3 hours", requirements: "Bilingual", estimatedBudgetInr: 20000 };
-    const conversationId = await b.market.startInquiry({ artistProfileId: "artist-rohan", inquiry, message: "Would you be available to host our sangeet?" });
+    const conversationId = await b.market.createInquiry({ artistProfileId: "artist-rohan", inquiry, message: "Would you be available to host our sangeet?" });
     await b.auth.signInAsDemoUser!("demo-artist-rohan");
     await b.market.sendProposal(conversationId, draft(25000));
     await b.auth.signInAsDemoUser!("demo-client-aarav");
@@ -328,6 +328,6 @@ describe("direct hiring", () => {
 
   it("validates inquiries", async () => {
     const bad = { eventTitle: "", eventType: "", eventDate: day(-2), eventTime: "", city: "", venue: "", duration: "", requirements: "", estimatedBudgetInr: null };
-    await expect(b.market.startInquiry({ artistProfileId: "artist-rohan", inquiry: bad, message: "hello there!" })).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(b.market.createInquiry({ artistProfileId: "artist-rohan", inquiry: bad, message: "hello there!" })).rejects.toMatchObject({ code: "invalid_input" });
   });
 });

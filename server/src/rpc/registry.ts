@@ -3,8 +3,10 @@ import { z } from "zod";
 import { ONBOARDING_CATEGORIES } from "../../../src/domain/onboardingQuestions";
 import { mediaUrl, cloudinaryVideoPosterUrl } from "../../../src/domain/mediaUrl";
 import { env } from "../config/env";
+import { INQUIRY_DECLINE_REASON_KEYS } from "../../../src/domain/inquiries";
 import { DomainError } from "../lib/errors";
 import { applyToGig, listMyApplications, withdrawApplication } from "../modules/applications/actions";
+import { createInquiry, listMyInquiries, respondToInquiry } from "../modules/inquiries/actions";
 import { acceptTerms, addRole, deleteAccount, me, setActiveRole } from "../modules/auth/actions";
 import {
   completeOnboarding,
@@ -125,6 +127,40 @@ const acceptTermsInput = actionObject({
   termsVersion: requiredText(40),
   privacyVersion: requiredText(40),
 });
+const createInquiryInput = actionObject({
+  artistProfileId: objectId,
+  inquiry: actionObject({
+    eventTitle: requiredText(120),
+    eventType: requiredText(80),
+    eventDate: z.string().date(),
+    eventTime: z.string().trim().max(5).regex(/^(?:|(?:[01]\d|2[0-3]):[0-5]\d)$/).default(""),
+    city: requiredText(80),
+    venue: text(160).default(""),
+    duration: text(80).default(""),
+    requirements: text(1_000).default(""),
+    estimatedBudgetInr: z.number().int().min(0).max(10_000_000).nullable().default(null),
+  }),
+  message: requiredText(2_000),
+});
+const respondToInquiryInput = z.discriminatedUnion("kind", [
+  actionObject({
+    inquiryId: objectId,
+    kind: z.literal("send_offer"),
+    amountPaise: z.number().int().min(10_000).max(1_000_000_000),
+    message: requiredText(2_000),
+  }),
+  actionObject({
+    inquiryId: objectId,
+    kind: z.literal("ask_question"),
+    message: requiredText(2_000),
+  }),
+  actionObject({
+    inquiryId: objectId,
+    kind: z.literal("decline"),
+    declineReason: z.enum(INQUIRY_DECLINE_REASON_KEYS),
+    message: requiredText(2_000),
+  }),
+]);
 const saveOnboardingStepInput = actionObject({
   step: z.number().int().min(2).max(8),
   data: z.unknown(),
@@ -933,14 +969,29 @@ const actions = [
     write: true,
   }),
   defineAction({
-    name: "startInquiry",
+    name: "createInquiry",
     roles: ["client"],
-    input: actionObject({
-      artistProfileId: objectId,
-      inquiry: noExtraRecord,
-      message: requiredText(2_000),
-    }),
-    handler: unavailable,
+    input: createInquiryInput,
+    async handler(context, input) {
+      return createInquiry(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "listMyInquiries",
+    roles: ["artist"],
+    input: emptyInput,
+    async handler(context) {
+      return listMyInquiries(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "respondToInquiry",
+    roles: ["artist"],
+    input: respondToInquiryInput,
+    async handler(context, input) {
+      return respondToInquiry(requireUser(context), input);
+    },
     write: true,
   }),
   defineAction({

@@ -133,6 +133,8 @@ export interface ArtistProfile {
   eventSpecialtyChips?: string[];
   /** Present only on the owner's snapshot; never included in public profile projections. */
   typicalPriceBand?: string;
+  replySpeed?: "within_1_hour" | "same_day" | "next_day";
+  responseStats?: { medianReplyMinutes: number | null; recentReplyMinutes: number[] };
   city: string;
   state?: string;
   socials?: { instagram: string; youtube: string; website: string };
@@ -316,6 +318,7 @@ export interface ConversationThread {
   gigId: string | null;
   applicationId: string | null;
   inquiry: InquiryDetails | null;
+  inquiryStatus?: "open" | "declined" | "expired" | "offer_sent";
   bookingId: string | null;
   messages: ChatMessage[];
   proposals: ProposalVersion[];

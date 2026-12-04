@@ -3,6 +3,7 @@ import { Router } from "express";
 import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
 import { cleanupMediaAssets } from "../modules/media/actions";
+import { expireInquiries } from "../modules/inquiries/actions";
 import { mediaAdapterForRequest } from "./media";
 
 export const jobsRouter = Router();
@@ -18,7 +19,8 @@ jobsRouter.post("/run", async (request, response, next) => {
   }
   try {
     const removed = await cleanupMediaAssets(mediaAdapterForRequest(request));
-    response.json({ ok: true, data: { mediaAssetsRemoved: removed } });
+    const inquiriesExpired = await expireInquiries();
+    response.json({ ok: true, data: { mediaAssetsRemoved: removed, inquiriesExpired } });
   } catch (error) {
     next(error);
   }

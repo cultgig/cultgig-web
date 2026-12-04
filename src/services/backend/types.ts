@@ -208,6 +208,8 @@ export type PublicArtistProfile = Omit<
   | "isSample"
   | "published"
   | "typicalPriceBand"
+  | "replySpeed"
+  | "responseStats"
   | "publishGate"
   | "tattooHygieneConfirmedAt"
   | "slugChangedAt"
@@ -338,6 +340,35 @@ export interface ApplicationPage {
   counts: Record<ApplicationStatus, number>;
 }
 
+export interface ArtistInquiry {
+  id: string;
+  conversationId: string;
+  clientDisplayName: string;
+  eventTitle: string;
+  eventType: string;
+  eventDate: string;
+  eventTime: string;
+  city: string;
+  venue: string;
+  duration: string;
+  requirements: string;
+  budgetPaise: number | null;
+  message: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export type InquiryResponseInput =
+  | { inquiryId: string; kind: "send_offer"; amountPaise: number; message: string }
+  | { inquiryId: string; kind: "ask_question"; message: string }
+  | { inquiryId: string; kind: "decline"; message: string; declineReason: import("../../domain/inquiries").InquiryDeclineReason };
+
+export interface InquiryResponseResult {
+  kind: InquiryResponseInput["kind"];
+  conversationId: string;
+  bookingId?: string;
+}
+
 export type GigSort = "best_match" | "newest" | "closing_soon" | "highest_budget";
 
 export interface OpenGigFilters {
@@ -432,7 +463,9 @@ export interface MarketplaceApi {
   openApplicationConversation(applicationId: string): Promise<string>;
 
   // Conversations & proposals
-  startInquiry(params: { artistProfileId: string; inquiry: InquiryDetails; message: string }): Promise<string>;
+  listMyInquiries(): Promise<ArtistInquiry[]>;
+  respondToInquiry(input: InquiryResponseInput): Promise<InquiryResponseResult>;
+  createInquiry(params: { artistProfileId: string; inquiry: InquiryDetails; message: string }): Promise<string>;
   sendMessage(
     conversationId: string,
     body: string,

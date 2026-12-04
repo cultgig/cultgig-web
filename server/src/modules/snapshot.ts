@@ -1,5 +1,5 @@
 import { Types } from "mongoose";
-import type { CategorySlug, MarketplaceRole, PortfolioKind, ProposalStatus } from "../../../src/types/marketplace";
+import type { CategorySlug, ConversationThread, MarketplaceRole, PortfolioKind, ProposalStatus } from "../../../src/types/marketplace";
 import type { MarketplaceSnapshot } from "../../../src/services/backend/types";
 import { DomainError } from "../lib/errors";
 import { canPublish } from "../../../src/domain/canPublish";
@@ -149,6 +149,18 @@ function mapArtist(
     ...(isOwner && typeof typicalPriceBand === "string" && (ONBOARDING_QUESTION_OPTIONS.typicalPriceBand as readonly string[]).includes(typicalPriceBand)
       ? { typicalPriceBand }
       : {}),
+    ...(isOwner && ["within_1_hour", "same_day", "next_day"].includes(String(quickAnswers.replySpeed))
+      ? { replySpeed: quickAnswers.replySpeed as "within_1_hour" | "same_day" | "next_day" }
+      : {}),
+    ...(isOwner ? {
+      responseStats: {
+        medianReplyMinutes: typeof asDoc(profile.responseStats).medianReplyMinutes === "number"
+          ? asDoc(profile.responseStats).medianReplyMinutes as number
+          : null,
+        recentReplyMinutes: arrayOf(asDoc(profile.responseStats).recentReplyMinutes)
+          .filter((minutes): minutes is number => typeof minutes === "number"),
+      },
+    } : {}),
     city: stringOf(profile.city),
     travelCities: arrayOf(profile.serviceCities).filter((city): city is string => typeof city === "string"),
     travelRadiusKm: numberOf(profile.travelRadiusKm),
@@ -440,6 +452,13 @@ export async function buildSnapshot(
   const contextGigDocs = contextGigs.map(asDoc);
   const contextInquiryDocs = contextInquiries.map(asDoc);
   const contextBookingDocs = contextBookings.map(asDoc);
+  const linkedInquiryIds = contextBookingDocs
+    .map((booking) => objectId(idOf(booking.inquiryId)))
+    .filter((id): id is Types.ObjectId => id !== null);
+  if (linkedInquiryIds.length) {
+    const linkedInquiries = await InquiryModel.find({ _id: { $in: linkedInquiryIds } }).lean().exec();
+    contextInquiryDocs.push(...linkedInquiries.map(asDoc));
+  }
   // Booking threads take their subject, city and category from the booking's gig.
   const bookingGigIds = [...bookingDocs, ...contextBookingDocs]
     .map((booking) => objectId(idOf(booking.gigId))).filter((id): id is Types.ObjectId => id !== null);
@@ -575,6 +594,7 @@ export async function buildSnapshot(
     const gig = gigById.get(context.type === "booking" ? idOf(bookingById.get(contextId)?.gigId) : contextId) ?? {};
     const inquiry = inquiryById.get(contextId) ?? {};
     const booking = bookingById.get(contextId) ?? {};
+    const linkedInquiry = context.type === "booking" ? inquiryById.get(idOf(booking.inquiryId)) : undefined;
     const participantIds = arrayOf(conversation.participants).map(idOf);
     const contextClientId = context.type === "gig" ? idOf(gig.clientId)
       : context.type === "inquiry" ? idOf(inquiry.clientId)
@@ -627,13 +647,13 @@ export async function buildSnapshot(
       respondedAt: offer.status === "pending" ? null : iso(offer.updatedAt),
     }));
     const eventGig = context.type === "inquiry" ? {} : gig;
-    const eventInquiry = context.type === "inquiry" ? inquiry : {};
+    const eventInquiry = context.type === "inquiry" ? inquiry : linkedInquiry ?? {};
     const eventBooking = context.type === "booking" ? booking : {};
     const conversationArtistProfile = artistProfile ?? {};
     return {
       id: conversationId,
       isSample: false,
-      subject: stringOf(eventGig.title, stringOf(eventInquiry.message, "Booking conversation")),
+      subject: stringOf(eventGig.title, stringOf(eventInquiry.eventTitle, stringOf(eventInquiry.message, "Booking conversation"))),
       clientUserId: stringOf(clientUser.clerkUserId),
       clientName: stringOf(clientUser.name),
       artistUserId: stringOf(artistUser.clerkUserId),
@@ -644,17 +664,20 @@ export async function buildSnapshot(
       city: stringOf(eventGig.city ?? eventInquiry.city ?? eventBooking.city),
       gigId: context.type === "gig" ? contextId : idOf(booking.gigId) || null,
       applicationId: idOf(booking.applicationId) || null,
-      inquiry: context.type === "inquiry" ? {
-        eventTitle: stringOf(eventInquiry.message),
-        eventType: "",
+      inquiry: Object.keys(eventInquiry).length ? {
+        eventTitle: stringOf(eventInquiry.eventTitle, stringOf(eventInquiry.message)),
+        eventType: stringOf(eventInquiry.eventType),
         eventDate: dateOnly(eventInquiry.eventDate),
-        eventTime: "",
+        eventTime: stringOf(eventInquiry.eventTime),
         city: stringOf(eventInquiry.city),
-        venue: "",
-        duration: "",
-        requirements: stringOf(eventInquiry.message),
+        venue: stringOf(eventInquiry.venue),
+        duration: stringOf(eventInquiry.duration),
+        requirements: stringOf(eventInquiry.requirements),
         estimatedBudgetInr: eventInquiry.budgetPaise == null ? null : paiseToRupees(eventInquiry.budgetPaise),
       } : null,
+      ...(Object.keys(eventInquiry).length
+        ? { inquiryStatus: String(eventInquiry.status ?? "open") as ConversationThread["inquiryStatus"] }
+        : {}),
       bookingId: bookingRef || null,
       messages,
       proposals,

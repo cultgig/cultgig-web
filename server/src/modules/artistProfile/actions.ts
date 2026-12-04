@@ -450,9 +450,10 @@ export async function unpublishArtistProfile(user: AuthenticatedUser) {
 
 function responseSpeedLabel(medianReplyMinutes: number | null): string {
   if (medianReplyMinutes === null) return "Response time not yet available";
-  if (medianReplyMinutes <= 60) return "Usually replies within an hour";
-  if (medianReplyMinutes <= 1_440) return "Usually replies the same day";
-  return "Usually replies within a day";
+  if (medianReplyMinutes <= 60) return "Replies within an hour";
+  if (medianReplyMinutes <= 240) return "Replies within a few hours";
+  if (medianReplyMinutes <= 1_440) return "Replies the same day";
+  return "Replies within a day";
 }
 
 export async function getPublicArtist(
