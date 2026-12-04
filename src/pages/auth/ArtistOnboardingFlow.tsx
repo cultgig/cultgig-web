@@ -727,6 +727,7 @@ export function ArtistOnboardingFlow() {
                 <MediaUploader
                   purpose="avatar"
                   currentCount={profile.avatar.publicId ? 1 : 0}
+                  disabled={mediaBusy}
                   onBusyChange={setMediaBusy}
                   onUploaded={(image) => {
                     setProfile((current) => ({
@@ -743,6 +744,7 @@ export function ArtistOnboardingFlow() {
                 <MediaUploader
                   purpose="cover"
                   currentCount={profile.cover.publicId ? 1 : 0}
+                  disabled={mediaBusy}
                   onBusyChange={setMediaBusy}
                   onUploaded={(image) => {
                     setProfile((current) => ({

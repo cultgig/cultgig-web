@@ -63,18 +63,28 @@ export async function readMediaDuration(file: File, kind: "video" | "audio"): Pr
   const url = URL.createObjectURL(file);
   const element = document.createElement(kind);
   element.preload = "metadata";
-  element.src = url;
   element.hidden = true;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
     const duration = await new Promise<number>((resolve, reject) => {
-      element.onloadedmetadata = () => resolve(element.duration);
-      element.onerror = () => reject(new DomainError("invalid_input", "We couldn't read the media duration."));
+      timeoutId = setTimeout(() => reject(new DomainError("invalid_input", "We couldn't read the media duration.")), 15_000);
+      element.onloadedmetadata = () => {
+        if (timeoutId) clearTimeout(timeoutId);
+        resolve(element.duration);
+      };
+      element.onerror = () => {
+        if (timeoutId) clearTimeout(timeoutId);
+        reject(new DomainError("invalid_input", "We couldn't read the media duration."));
+      };
+      element.src = url;
+      element.load();
     });
     if (!Number.isFinite(duration) || duration <= 0) {
       throw new DomainError("invalid_input", "We couldn't read the media duration.");
     }
     return duration;
   } finally {
+    if (timeoutId) clearTimeout(timeoutId);
     element.removeAttribute("src");
     element.load();
     URL.revokeObjectURL(url);

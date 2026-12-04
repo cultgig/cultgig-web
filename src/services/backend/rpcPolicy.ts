@@ -11,6 +11,7 @@ export const IDEMPOTENT_RPC_ACTIONS = [
   "getBooking",
   "getPayout",
   "getConversationMessages",
+  "cancelMedia",
 ] as const;
 
 const idempotentActions: ReadonlySet<string> = new Set(IDEMPOTENT_RPC_ACTIONS);

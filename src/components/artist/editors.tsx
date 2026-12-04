@@ -371,11 +371,29 @@ export function PortfolioGrid({
           <div className="relative">
             {item.type === "image" ? (
               <SafeImage src={item.mediaUrl} alt={item.title} className="aspect-[4/3] w-full object-cover" />
-            ) : (
-              <div className="flex aspect-[4/3] flex-col items-center justify-center gap-1 bg-surface-container text-ink-secondary">
-                {item.type === "audio" ? <MusicNotes size={28} aria-hidden /> : <VideoCamera size={28} aria-hidden />}
-                <span className="type-caption">{item.type === "audio" ? "Audio link" : "Video link"}</span>
+            ) : item.type === "video" && item.mediaUrl.startsWith("https://res.cloudinary.com/") ? (
+              <video
+                src={item.mediaUrl}
+                poster={item.posterUrl}
+                controls
+                preload="none"
+                className="aspect-[4/3] w-full bg-surface-low object-contain"
+                aria-label={item.title}
+              />
+            ) : item.type === "audio" && item.mediaUrl.startsWith("https://res.cloudinary.com/") ? (
+              <div className="flex aspect-[4/3] items-center justify-center bg-surface-low p-4">
+                <audio src={item.mediaUrl} controls preload="none" className="w-full" aria-label={item.title} />
               </div>
+            ) : (
+              <a
+                href={item.mediaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex aspect-[4/3] flex-col items-center justify-center gap-1 bg-surface-container text-ink-secondary underline"
+              >
+                {item.type === "audio" ? <MusicNotes size={28} aria-hidden /> : <VideoCamera size={28} aria-hidden />}
+                <span className="type-caption">Open {item.type === "audio" ? "audio" : "video"} link</span>
+              </a>
             )}
             {item.featured && (
               <span className="absolute left-2 top-2 inline-flex items-center gap-1 rounded-full bg-brand-light px-2 py-0.5 type-label-sm text-ink">

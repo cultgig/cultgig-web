@@ -403,16 +403,26 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       const uploadName = originalKind === "image"
         ? file.name.replace(/\.[^.]+$/, ".jpg")
         : file.name;
-      const uploaded = await uploadToCloudinary(
-        signBody.data.uploadUrl,
-        uploadBlob,
-        uploadName,
-        signBody.data,
-        onProgress,
-        options?.signal,
-      );
-      if (uploaded.public_id !== signBody.data.params.public_id) {
-        throw new DomainError("invalid_input", "The media service returned an unexpected upload ID.");
+      const signedPublicId = signBody.data.params.public_id;
+      if (typeof signedPublicId !== "string") {
+        throw new DomainError("internal_error", "The media service returned an invalid upload reservation.");
+      }
+      let uploaded: CloudinaryUploadResponse;
+      try {
+        uploaded = await uploadToCloudinary(
+          signBody.data.uploadUrl,
+          uploadBlob,
+          uploadName,
+          signBody.data,
+          onProgress,
+          options?.signal,
+        );
+        if (uploaded.public_id !== signedPublicId) {
+          throw new DomainError("invalid_input", "The media service returned an unexpected upload ID.");
+        }
+      } catch (error) {
+        await rpc("cancelMedia", { publicId: signedPublicId });
+        throw error;
       }
       const confirmed = await rpc<{
         publicId: string;

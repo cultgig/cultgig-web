@@ -100,6 +100,10 @@ function mapArtist(
       title: stringOf(item.title),
       caption: stringOf(item.caption),
       mediaUrl: stringOf(item.url),
+      ...(isOwner && typeof item.publicId === "string" && item.publicId ? { publicId: item.publicId } : {}),
+      ...(typeof item.posterUrl === "string" && item.posterUrl ? { posterUrl: item.posterUrl } : {}),
+      ...(typeof item.durationSec === "number" ? { durationSec: item.durationSec } : {}),
+      ...(isOwner && typeof item.bytes === "number" ? { bytes: item.bytes } : {}),
       featured: item.isCover === true,
       ownershipConfirmed: false,
     }));

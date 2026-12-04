@@ -219,6 +219,12 @@ export async function signMediaUpload(
     use_filename: false,
   };
   const uploadPreset = configuredUploadPreset();
+  if (!uploadPreset && env.NODE_ENV !== "test") {
+    throw new DomainError(
+      "not_configured",
+      "Cloudinary uploads require a signed upload preset with allowed formats and a 50 MB maximum file size.",
+    );
+  }
   if (uploadPreset) params.upload_preset = uploadPreset;
   const resourceType = kind === "image" ? "image" : "video";
   const cloudinaryAdapter = adapter ?? configuredCloudinary();

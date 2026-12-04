@@ -8,6 +8,7 @@ import {
   GigModel,
   MessageModel,
   NotificationModel,
+  PortfolioItemModel,
   ReviewModel,
 } from "../models/Marketplace";
 import { buildSnapshot, getSnapshot } from "../modules/snapshot";
@@ -81,6 +82,17 @@ describe("marketplace snapshot visibility", () => {
     });
     const profileAId = artistA._id;
     const profileBId = artistB._id;
+    await PortfolioItemModel.create({
+      artistId: profileAId,
+      kind: "video",
+      publicId: "cultgig/test/artist-a/video",
+      url: "https://res.cloudinary.com/test/video/upload/cultgig/test/artist-a/video.mp4",
+      posterUrl: "https://res.cloudinary.com/test/video/upload/so_0,f_jpg,w_640/cultgig/test/artist-a/video.jpg",
+      durationSec: 20,
+      bytes: 1_000_000,
+      title: "Recent performance",
+      status: "active",
+    });
     await Promise.all([
       ApplicationModel.create({
         gigId: privateGig._id,
@@ -179,6 +191,12 @@ describe("marketplace snapshot visibility", () => {
     expect(snapshot.conversations[0]?.messages.map((message) => message.body)).toEqual(["Artist A message"]);
     expect(snapshot.bookings.map((booking) => booking.artistUserId)).toEqual(["artist-a"]);
     expect(snapshot.notifications.map((notification) => notification.title)).toEqual(["For A"]);
+    expect(snapshot.artists.find((artist) => artist.displayName === "Artist A")?.portfolio[0]).toMatchObject({
+      publicId: "cultgig/test/artist-a/video",
+      posterUrl: "https://res.cloudinary.com/test/video/upload/so_0,f_jpg,w_640/cultgig/test/artist-a/video.jpg",
+      durationSec: 20,
+      bytes: 1_000_000,
+    });
 
     const serialized = JSON.stringify(snapshot);
     expect(serialized).not.toContain("artist-b@example.test");
@@ -199,6 +217,12 @@ describe("marketplace snapshot visibility", () => {
     expect(snapshot.conversations).toEqual([]);
     expect(snapshot.bookings).toEqual([]);
     expect(snapshot.notifications).toEqual([]);
+    expect(snapshot.artists.find((artist) => artist.displayName === "Artist A")?.portfolio[0]).toMatchObject({
+      posterUrl: "https://res.cloudinary.com/test/video/upload/so_0,f_jpg,w_640/cultgig/test/artist-a/video.jpg",
+      durationSec: 20,
+    });
+    expect(snapshot.artists.find((artist) => artist.displayName === "Artist A")?.portfolio[0]).not.toHaveProperty("publicId");
+    expect(snapshot.artists.find((artist) => artist.displayName === "Artist A")?.portfolio[0]).not.toHaveProperty("bytes");
 
     const serialized = JSON.stringify(snapshot);
     expect(serialized).not.toContain("artist-a@example.test");

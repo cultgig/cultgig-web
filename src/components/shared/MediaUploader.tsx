@@ -19,6 +19,7 @@ interface MediaUploaderProps {
   currentCount?: number;
   contextId?: string;
   multiple?: boolean;
+  disabled?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onUploaded: (media: UploadedMedia, file: File) => void | Promise<void>;
 }
@@ -42,6 +43,7 @@ export function MediaUploader({
   currentCount = 0,
   contextId,
   multiple = false,
+  disabled = false,
   onBusyChange,
   onUploaded,
 }: MediaUploaderProps) {
@@ -126,7 +128,7 @@ export function MediaUploader({
   const onDrop = (event: DragEvent<HTMLLabelElement>) => {
     event.preventDefault();
     setDragging(false);
-    if (event.dataTransfer.files) addFiles(event.dataTransfer.files);
+    if (!disabled && event.dataTransfer.files) addFiles(event.dataTransfer.files);
   };
 
   const cancel = (row: UploadRow) => {
@@ -141,12 +143,12 @@ export function MediaUploader({
     <div className="space-y-3">
       <label
         htmlFor={`media-upload-${purpose}`}
-        onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+        onDragOver={(event) => { event.preventDefault(); if (!disabled) setDragging(true); }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        className={`flex min-h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
-          dragging ? "border-brand bg-brand-subtle" : "border-line hover:bg-surface-low"
-        }`}
+        className={`flex min-h-28 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
+          disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+        } ${dragging ? "border-brand bg-brand-subtle" : "border-line hover:bg-surface-low"}`}
       >
         <CloudArrowUp size={24} aria-hidden />
         <span className="type-label text-ink">Drop {PURPOSE_LABELS[purpose]} here or choose files</span>
@@ -159,6 +161,7 @@ export function MediaUploader({
           type="file"
           accept={accept}
           multiple={multiple}
+          disabled={disabled}
           onChange={onInputChange}
           className="sr-only"
           aria-label={`Choose ${PURPOSE_LABELS[purpose]}`}

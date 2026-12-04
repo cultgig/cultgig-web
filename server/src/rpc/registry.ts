@@ -297,6 +297,26 @@ async function unavailable(): Promise<never> {
 
 const actions = [
   defineAction({
+    name: "cancelMedia",
+    roles: ["artist", "client"],
+    input: actionObject({ publicId: requiredText(256) }),
+    async handler(context, input) {
+      const user = requireUser(context);
+      const asset = await MediaAssetModel.findOne({
+        ownerId: new Types.ObjectId(user.id),
+        publicId: input.publicId,
+      }).exec();
+      if (!asset) notFound();
+      if (asset.status === "pending") {
+        asset.status = "orphan";
+        await asset.save();
+        return { cancelled: true };
+      }
+      return { cancelled: false };
+    },
+    write: true,
+  }),
+  defineAction({
     name: "confirmMedia",
     roles: ["artist", "client"],
     input: actionObject({ publicId: requiredText(256) }),
