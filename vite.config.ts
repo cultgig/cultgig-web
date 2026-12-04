@@ -1,11 +1,92 @@
+import { writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import posthog from '@posthog/rollup-plugin';
 import { fileURLToPath, URL } from 'node:url';
 
+const productionClerkFrontendApi = 'clerk.cultgig.com';
+
+function frontendApiHost(publishableKey: string | undefined): string | undefined {
+	if (!publishableKey) return undefined;
+	const match = publishableKey.match(/^pk_(?:test|live)_(.+)\$$/);
+	if (!match) throw new Error('VITE_CLERK_PUBLISHABLE_KEY is not a valid Clerk publishable key.');
+	const host = Buffer.from(match[1], 'base64').toString('utf8').replace(/\$$/, '').toLowerCase();
+	if (!/^(?:[a-z0-9-]+\.)*[a-z0-9-]+$/.test(host)) {
+		throw new Error('Could not determine the Clerk Frontend API host from VITE_CLERK_PUBLISHABLE_KEY.');
+	}
+	return host;
+}
+
+function apiOrigin(apiBaseUrl: string | undefined): string | undefined {
+	if (!apiBaseUrl) return undefined;
+	let url: URL;
+	try {
+		url = new URL(apiBaseUrl);
+	} catch {
+		throw new Error('VITE_API_BASE_URL must be an absolute URL so it can be added to the CSP.');
+	}
+	if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname))) {
+		throw new Error('VITE_API_BASE_URL must use HTTPS except for localhost development.');
+	}
+	return url.origin;
+}
+
+function contentSecurityPolicy(env: Record<string, string>): string {
+	const clerkHosts = new Set([productionClerkFrontendApi]);
+	const activeClerkHost = frontendApiHost(env.VITE_CLERK_PUBLISHABLE_KEY);
+	if (activeClerkHost) clerkHosts.add(activeClerkHost);
+	const clerkSources = [...clerkHosts].map((host) => `https://${host}`).join(' ');
+	const apiSource = apiOrigin(env.VITE_API_BASE_URL);
+	const apiSources = apiSource ? ` ${apiSource}` : '';
+
+	return [
+		"default-src 'self'",
+		`script-src 'self' https://checkout.razorpay.com ${clerkSources} https://challenges.cloudflare.com https://*.protect.clerk.com https://*.posthog.com`,
+		`connect-src 'self'${apiSources} ${clerkSources} https://*.protect.clerk.com:* https://api.cloudinary.com https://res.cloudinary.com https://*.posthog.com https://api.razorpay.com https://lumberjack.razorpay.com`,
+		"img-src 'self' data: blob: https://res.cloudinary.com https://img.clerk.com",
+		"media-src 'self' blob: https://res.cloudinary.com",
+		'frame-src https://api.razorpay.com https://checkout.razorpay.com https://challenges.cloudflare.com https://*.protect.clerk.com',
+		"style-src 'self' 'unsafe-inline'",
+		"font-src 'self' data:",
+		"worker-src 'self' blob: data:",
+		"object-src 'none'",
+		"base-uri 'self'",
+		"form-action 'self'",
+		"frame-ancestors 'none'",
+	].join('; ');
+}
+
+function cloudflareHeadersPlugin(env: Record<string, string>) {
+	const csp = contentSecurityPolicy(env);
+	return {
+		name: 'cultgig-cloudflare-headers',
+		async closeBundle() {
+			const headersPath = resolve(fileURLToPath(new URL('.', import.meta.url)), 'dist/_headers');
+			const headers = [
+				'/*',
+				`  Content-Security-Policy: ${csp}`,
+				'  X-Content-Type-Options: nosniff',
+				'  Referrer-Policy: strict-origin-when-cross-origin',
+				'  Permissions-Policy: camera=(), microphone=(), geolocation=()',
+				'  Strict-Transport-Security: max-age=31536000',
+				'',
+				'/assets/*',
+				'  Cache-Control: public, max-age=31536000, immutable',
+				'',
+				'/index.html',
+				'  Cache-Control: no-cache',
+				'',
+			].join('\n');
+			await writeFile(headersPath, headers);
+		},
+	};
+}
+
 export default defineConfig(({ mode }) => {
 	const env = loadEnv(mode, process.cwd(), '');
-	const plugins = [react()];
+	const plugins = [react(), cloudflareHeadersPlugin(env)];
+	const csp = contentSecurityPolicy(env);
 
 	if (env.POSTHOG_API_KEY && env.POSTHOG_PROJECT_ID) {
 		plugins.push(posthog({
@@ -29,6 +110,15 @@ export default defineConfig(({ mode }) => {
 		},
 		build: {
 			sourcemap: 'hidden',
+		},
+		preview: {
+			headers: {
+				'Content-Security-Policy': csp,
+				'X-Content-Type-Options': 'nosniff',
+				'Referrer-Policy': 'strict-origin-when-cross-origin',
+				'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+				'Strict-Transport-Security': 'max-age=31536000',
+			},
 		},
 		resolve: {
 			alias: {

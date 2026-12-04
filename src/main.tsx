@@ -1,7 +1,6 @@
 import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { ClerkProvider } from "@clerk/clerk-react";
-import { SpeedInsights } from "@vercel/speed-insights/react";
 import App from "./app/App";
 import { appConfig, clerkEnabled } from "./config/env";
 import { buildClerkAppearance, clerkLocalization } from "./features/auth/clerkTheme";
@@ -45,6 +44,5 @@ const app = clerkEnabled ? (
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     {app}
-    <SpeedInsights />
   </StrictMode>
 );

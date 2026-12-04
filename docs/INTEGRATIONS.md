@@ -6,9 +6,9 @@ does not send email or collect real payments.
 ## API and database
 
 The API is a Node.js/Express service in `server/`, authenticated with Clerk and backed by MongoDB.
-Set the server-only variables from `.env.example` in the API environment. The production frontend
-adapter covers sign-in, roles and the marketplace snapshot only; other actions report that they are
-not available yet, so keep `VITE_APP_MODE=demo` for normal local use.
+Set the server-only variables from `server/.env.example` in the API environment. The production
+frontend adapter covers sign-in, roles and the marketplace snapshot only; other actions report that
+they are not available yet, so keep demo mode for normal local use.
 
 ## Clerk and Google OAuth
 
@@ -36,12 +36,11 @@ environment. The browser may use the cloud name; upload authorization must be ge
 ### Status: disabled
 
 Cultgig is a multi-vendor marketplace and needs written provider approval, seller verification, and
-legal review before live transactions. Keep `PAYMENTS_ENABLED=false` and `VITE_PAYMENTS_ENABLED=false`.
+legal review before live transactions. Keep payments disabled.
 
-The existing Vercel order and verification routes are an unsafe integration prototype: they do not
-reconcile trusted booking state or verify the full server-side payment lifecycle. Do not deploy them
-for real booking collection. Production payment creation and webhook handling must live in Express,
-use server-calculated integer paise, verify Razorpay's raw-body signature, and be idempotent.
+The former Vercel order and verification routes have been removed. Production payment creation and
+webhook handling must live in Express, use server-calculated integer paise, verify Razorpay's
+raw-body signature, and be idempotent before payments can be enabled.
 
 Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in the API
 environment. `VITE_RAZORPAY_KEY_ID` is public and must never be treated as a secret.

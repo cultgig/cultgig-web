@@ -20,7 +20,7 @@ The API uses the verified Clerk session from `clerkMiddleware` with `authorizedP
 
 - `VITE_CLERK_PUBLISHABLE_KEY` is required in production mode. The browser uses `@clerk/clerk-react` (Clerk Core 2; npm marks it deprecated in favour of `@clerk/react`).
 - Theme and heading overrides live in `src/features/auth/clerkTheme.ts`.
-- `vercel.json` allows scripts and connections for development instances and for `clerk.cultgig.com`. If the production Frontend API domain differs, update the Content Security Policy.
+- `public/_headers` is rendered during the Vite build with the active Clerk Frontend API host and API origin. The production Frontend API host currently configured by this project is `clerk.cultgig.com`; update `vite.config.ts` if that domain changes.
 - Manual checks: [`MANUAL_QA.md`](MANUAL_QA.md).
 
 ## Required server configuration

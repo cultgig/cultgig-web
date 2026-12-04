@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useState } from "
 
 /**
  * Minimal History-API router (kept from the original codebase, extended with pattern matching,
- * redirects and a stable `query`). Vercel rewrites every path to index.html (vercel.json).
+ * redirects and a stable `query`). Cloudflare Pages rewrites SPA paths to index.html (public/_redirects).
  */
 
 interface RouterContextValue {

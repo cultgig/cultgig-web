@@ -38,10 +38,10 @@ Email the address in `VITE_SUPPORT_EMAIL` with steps to reproduce. Please don't 
 - `?next=` redirects accept same-site paths only (`safeNextPath`) — no open redirects.
 - External links get `rel="noopener noreferrer"`.
 - User input is trimmed, length-limited and stripped of null bytes server-side.
-- Security headers in `vercel.json`: strict Content-Security-Policy (`script-src 'self'`,
-  `object-src 'none'`, `frame-ancestors 'none'`), HSTS, `X-Content-Type-Options`, `Referrer-Policy`,
-  `X-Frame-Options`, `Cross-Origin-Opener-Policy`, and a restrictive `Permissions-Policy`. The full
-  app was tested end-to-end under this CSP with zero violations.
+- Cloudflare Pages headers are configured in `public/_headers` and rendered at build time with the
+  configured API origin and Clerk Frontend API host. The policy restricts script, connection,
+  image, media and frame sources, and sets HSTS, `X-Content-Type-Options`, `Referrer-Policy`, and a
+  restrictive `Permissions-Policy`.
 
 ### Secrets
 - Only public identifiers use `VITE_*` variables. `.env` is git-ignored. No API keys, SMTP passwords,
@@ -73,6 +73,7 @@ labelled. Never use demo mode for real users or real data.
 - [ ] SMTP domain authentication (SPF, DKIM, DMARC) verified.
 - [ ] Payment provider approval, idempotent orders and HMAC webhook verification
       (`docs/INTEGRATIONS.md`).
-- [ ] If you add third-party scripts or API hosts, update the CSP in `vercel.json`.
+- [ ] If you add third-party scripts or API hosts, update the CSP rendered from `public/_headers`
+      in `vite.config.ts`.
 - [ ] Legal pages reviewed by Indian counsel (DPDP Act 2023, Consumer Protection (E-Commerce) Rules
       2020, IT Rules 2021) and grievance officer details published.

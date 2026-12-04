@@ -94,8 +94,8 @@ A page you were sent away from (`/sign-in?redirect=…`) wins over the last two 
 
 ## Always check
 
-- [ ] No Content Security Policy errors in the Console (repeat on a Vercel preview, where the headers
-      in `vercel.json` apply).
+- [ ] No Content Security Policy errors in the Console on the built Cloudflare Pages preview
+      (headers are generated from `public/_headers` during `npm run build`).
 - [ ] Local storage holds no roles or onboarding flags. Clerk and PostHog keep their own keys.
 - [ ] In the Clerk dashboard, the test users have no roles in public, private or unsafe metadata.
 

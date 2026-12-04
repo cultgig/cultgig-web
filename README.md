@@ -20,7 +20,7 @@ artist workspaces from the account menu.
 6. [Design system](#6-design-system)
 7. [Tests and quality checks](#7-tests-and-quality-checks)
 8. [Configuration and environment variables](#8-configuration-and-environment-variables)
-9. [Deploying to Vercel](#9-deploying-to-vercel)
+9. [Deploying to Cloudflare Pages](#9-deploying-to-cloudflare-pages)
 10. [Going to production](#10-going-to-production)
 11. [All pages and routes](#11-all-pages-and-routes)
 12. [Troubleshooting](#12-troubleshooting)
@@ -219,18 +219,16 @@ production build with the production Content-Security-Policy.
 
 ## 8. Configuration and environment variables
 
-All variables are documented in [`.env.example`](.env.example). The important ones:
+The frontend [`.env.example`](.env.example) contains only values that are safe to ship to browsers.
+Server credentials are documented separately in [`server/.env.example`](server/.env.example).
 
 | Variable | Meaning |
 |---|---|
-| `VITE_APP_MODE` | `demo` (sample data in the browser) or `production` (API). Unset: dev = demo, build = production |
 | `VITE_API_BASE_URL` | Public Express API base URL |
 | `VITE_CLERK_PUBLISHABLE_KEY` | Public Clerk browser key |
-| `VITE_PAYMENTS_ENABLED` | Keep `false` until a payment provider is approved and API webhooks are live |
 | `VITE_CLOUDINARY_CLOUD_NAME` | Public Cloudinary cloud name |
-| `VITE_RAZORPAY_KEY_ID` | Public Razorpay key ID. Required only when payments are enabled |
-| `VITE_POSTHOG_KEY`, `VITE_POSTHOG_HOST` | Optional analytics |
-| `VITE_LEGAL_*`, `VITE_SUPPORT_*`, `VITE_GRIEVANCE_*` | Business identity shown on legal pages |
+| `VITE_RAZORPAY_KEY_ID` | Public Razorpay key ID |
+| `VITE_POSTHOG_KEY`, `VITE_POSTHOG_HOST` | Optional public analytics configuration |
 
 ⚠️ Anything starting with `VITE_` is visible to every visitor. **Never** put secrets there.
 
@@ -239,15 +237,15 @@ stand-ins, and what is blocked.
 
 ---
 
-## 9. Deploying to Vercel
+## 9. Deploying to Cloudflare Pages
 
-1. Import the repository in Vercel. Build command `npm run build`, output directory `dist`.
-2. Add environment variables in **Project → Settings → Environment Variables**.
-   - To publish a clickable preview: `VITE_APP_MODE=demo`.
-   - For the real launch: `VITE_APP_MODE=production` plus `VITE_API_BASE_URL`, `VITE_CLERK_PUBLISHABLE_KEY`,
-     `VITE_CLOUDINARY_CLOUD_NAME` and `VITE_PAYMENTS_ENABLED`.
-3. `vercel.json` already handles deep links (e.g. `/artists/…`) and sets security headers (CSP, HSTS
-   and more) and long-term caching for hashed assets.
+1. Connect the repository in Cloudflare Pages with build command `npm run build` and output directory `dist`.
+2. Set the public frontend build variables in **Settings → Environment variables**. For production,
+   configure `VITE_API_BASE_URL` and `VITE_CLERK_PUBLISHABLE_KEY`; add optional Cloudinary, Razorpay
+   public key, and PostHog values as needed.
+3. Keep all API credentials in the Express server environment. The build renders
+   [`public/_headers`](public/_headers) with the configured API origin and Clerk Frontend API host;
+   [`public/_redirects`](public/_redirects) supplies the SPA fallback.
 
 If a production build has no backend configured, visitors see a friendly "temporarily unavailable"
 page. It never silently shows demo data.
