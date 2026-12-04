@@ -39,7 +39,7 @@ import type {
   UploadedMedia,
 } from "./types";
 import type { ChatMessage, MarketplaceRole, OnboardingState } from "../../types/marketplace";
-import { createRpcClient } from "./serverClient";
+import { createRpcClient, postApi } from "./serverClient";
 
 export interface ApiBackendOptions {
   baseUrl: string;
@@ -391,6 +391,7 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     },
     confirmBookingWithoutPayment: notConfigured("Demo-only booking confirmation"),
     createPaymentOrder: async (bookingId) => rpc("createPaymentOrder", { bookingId }),
+    verifyPayment: async (response) => postApi("/payments/verify", response),
     listNotifications: async () => rpc("listNotifications", {}),
     markNotificationRead: async (notificationId) => {
       await rpc("markNotificationRead", { notificationId });

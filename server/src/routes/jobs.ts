@@ -4,6 +4,7 @@ import rateLimit from "express-rate-limit";
 import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
 import { runDueJobs } from "../modules/jobs";
+import { paymentGatewayForRequest } from "../modules/payments/gateway";
 import { mediaAdapterForRequest } from "./media";
 
 /** Compare digests so the comparison is constant-time whatever length was sent. */
@@ -28,7 +29,10 @@ export function createJobsRouter(run: typeof runDueJobs = runDueJobs): Router {
       return;
     }
     try {
-      const summary = await run(new Date(), { media: mediaAdapterForRequest(request) });
+      const summary = await run(new Date(), {
+        media: mediaAdapterForRequest(request),
+        payments: paymentGatewayForRequest(request),
+      });
       response.json({ ok: true, data: summary ?? { skipped: true } });
     } catch (error) {
       next(error);

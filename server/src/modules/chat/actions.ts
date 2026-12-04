@@ -348,8 +348,8 @@ export async function blockConversation(user: AuthenticatedUser, conversationId:
 }
 
 /** Called by booking confirmation flows; unlock and system message commit together. */
-export async function unlockContactsForConfirmedBooking(bookingId: string): Promise<boolean> {
-  return inTransaction(async (session) => {
+export async function unlockContactsForConfirmedBooking(bookingId: string, joined?: ClientSession): Promise<boolean> {
+  const unlock = async (session: ClientSession): Promise<boolean> => {
     const booking = await BookingModel.findOne({
       _id: new Types.ObjectId(bookingId),
       status: "confirmed",
@@ -383,7 +383,8 @@ export async function unlockContactsForConfirmedBooking(bookingId: string): Prom
     }
     await conversation.save({ session });
     return true;
-  });
+  };
+  return joined ? unlock(joined) : inTransaction(unlock);
 }
 
 export function resetChatSendRateLimitsForTests(): void {

@@ -33,17 +33,22 @@ environment. The browser may use the cloud name; upload authorization must be ge
 
 ## Payments
 
-### Status: disabled
+### Status: built for test mode; live payments off
 
 Cultgig is a multi-vendor marketplace and needs written provider approval, seller verification, and
-legal review before live transactions. Keep payments disabled.
+legal review before live transactions. The API refuses live (`rzp_live_`) keys for new payments
+unless `PAYMENTS_ENABLED=true`. Leave it unset until then.
 
-The former Vercel order and verification routes have been removed. Production payment creation and
-webhook handling must live in Express, use server-calculated integer paise, verify Razorpay's
-raw-body signature, and be idempotent before payments can be enabled.
+The API creates Razorpay orders from stored fees, confirms bookings only from signed webhooks (or
+the reconcile job reading the same facts from Razorpay), and refunds money that arrives too late.
+Payouts to artists are recorded but not sent.
 
 Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in the API
-environment. `VITE_RAZORPAY_KEY_ID` is public and must never be treated as a secret.
+environment. Checkout receives the public key id from the API. To switch checkout on in the web app,
+set `VITE_PAYMENTS_ENABLED=true` (the readiness rules then also expect `VITE_RAZORPAY_KEY_ID`, which
+is public and must never be treated as a secret).
+
+Setup and manual testing: [`PAYMENTS_TEST.md`](PAYMENTS_TEST.md).
 
 ## Free-tier deployment
 

@@ -2322,6 +2322,10 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       );
     },
 
+    async verifyPayment() {
+      throw new DomainError("not_configured", "The demo never takes payments, so there's nothing to check.");
+    },
+
     /* Notifications ------------------------------------------------ */
 
     async markNotificationRead(notificationId) {

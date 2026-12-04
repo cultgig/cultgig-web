@@ -7,6 +7,8 @@ import { applyToGig, listMyApplications, withdrawApplication } from "../modules/
 import { createInquiry, listMyInquiries, respondToInquiry } from "../modules/inquiries/actions";
 import { markEventCompleted, markEventStarted, reportProblem, transitionBooking } from "../modules/bookings/actions";
 import { getBooking, listMyBookings } from "../modules/bookings/queries";
+import type { RazorpayGateway } from "../modules/payments/gateway";
+import { createPaymentOrder } from "../modules/payments/orders";
 import {
   acceptOffer,
   declineOffer,
@@ -109,6 +111,7 @@ export interface RpcContext {
   user: AuthenticatedUser | null;
   deleteClerkUser: (clerkUserId: string) => Promise<void>;
   confirmMedia: (publicId: string) => Promise<unknown>;
+  paymentGateway: RazorpayGateway | null;
 }
 
 export interface RpcAction {
@@ -1208,10 +1211,10 @@ const actions = [
   defineAction({
     name: "createPaymentOrder",
     roles: ["client"],
+    // Strict, with no amount field: the server decides what is owed.
     input: actionObject({ bookingId: objectId }),
     async handler(context, input) {
-      await assertOwnsBooking(input.bookingId, requireUser(context), true);
-      return unavailable();
+      return createPaymentOrder(requireUser(context), input.bookingId, context.paymentGateway);
     },
     write: true,
   }),
@@ -1339,6 +1342,8 @@ export const explicitlyDeferred = [
   "resetPassword",
   "signInAsDemoUser",
   "confirmBookingWithoutPayment",
+  // A REST route, not an RPC action: POST /payments/verify.
+  "verifyPayment",
   "resetDemoData",
   "subscribe",
 ] as const;

@@ -78,7 +78,7 @@ export async function cancelUnpaidBookings(now = new Date()): Promise<number> {
   const candidates = await BookingModel.find(overdue).limit(BATCH).distinct("_id").exec();
   const withMoney = await PaymentModel.find({
     bookingId: { $in: candidates },
-    status: { $in: ["authorized", "captured"] },
+    status: { $in: ["authorized", "captured", "paid"] },
   }).distinct("bookingId").exec();
 
   return eachBooking(

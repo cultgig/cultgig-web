@@ -58,7 +58,7 @@ const ClientPayments = lazy(() => import("@/pages/client/ClientPaymentsPage"));
 
 const Messages = lazy(() => import("@/pages/shared/MessagesPage"));
 const BookingsList = lazy(() => import("@/pages/shared/BookingsPages").then((m) => ({ default: m.BookingsListPage })));
-const BookingDetail = lazy(() => import("@/pages/shared/BookingsPages").then((m) => ({ default: m.BookingDetailPage })));
+const BookingDetail = lazy(() => import("@/pages/shared/BookingDetailPage").then((m) => ({ default: m.BookingDetailPage })));
 const Notifications = lazy(() => import("@/pages/shared/NotificationsPage"));
 const Settings = lazy(() => import("@/pages/shared/SettingsPage"));
 const Checkout = lazy(() => import("@/pages/shared/CheckoutPages").then((m) => ({ default: m.CheckoutPage })));

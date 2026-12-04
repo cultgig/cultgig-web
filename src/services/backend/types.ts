@@ -474,6 +474,20 @@ export interface OpenGigPage {
   nextCursor: string | null;
 }
 
+export interface PaymentOrder {
+  orderId: string;
+  amountPaise: number;
+  currency: "INR";
+  /** Razorpay's public key id. */
+  keyId: string;
+}
+
+export interface PaymentVerification {
+  bookingId: string;
+  bookingStatus: BookingLifecycleStatus;
+  paymentStatus: PaymentStatus;
+}
+
 export interface MarketplaceApi {
   readonly provider: "demo" | "clerk";
   snapshot(): Promise<MarketplaceSnapshot>;
@@ -565,7 +579,10 @@ export interface MarketplaceApi {
   transitionBooking(bookingId: string, to: BookingLifecycleStatus, reason?: string): Promise<void>;
   /** Demo mode only: confirm without collecting money. Production confirmation comes from a verified payment webhook. */
   confirmBookingWithoutPayment(bookingId: string): Promise<void>;
-  createPaymentOrder(bookingId: string): Promise<{ orderId: string; amountPaise: number }>;
+  /** The server works out the amount; production confirmation then arrives by webhook. */
+  createPaymentOrder(bookingId: string): Promise<PaymentOrder>;
+  /** Checks a checkout response and reports where the booking stands. Changes nothing. */
+  verifyPayment(response: { orderId: string; paymentId: string; signature: string }): Promise<PaymentVerification>;
 
   // Notifications
   updateNotificationPrefs(patch: { eventReminderEmail: boolean }): Promise<void>;

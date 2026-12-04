@@ -34,6 +34,8 @@ const environmentSchema = z.object({
   RAZORPAY_KEY_ID: optionalText,
   RAZORPAY_KEY_SECRET: optionalText,
   RAZORPAY_WEBHOOK_SECRET: optionalText,
+  /** Only "true" lets live (rzp_live_) keys take money. */
+  PAYMENTS_ENABLED: optionalText,
   PAYOUT_MODE: z.enum(["route", "manual"]).default("manual"),
   RESEND_API_KEY: optionalText,
   EMAIL_FROM: optionalText,
