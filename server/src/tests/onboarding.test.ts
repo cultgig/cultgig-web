@@ -169,7 +169,6 @@ describe("server-owned artist onboarding", () => {
   });
 
   it("accepts every shared category question definition and persists partial quick-question pages", async () => {
-    const headers = await createArtist("clerk-onboarding-all-config");
     const validAnswer = (question: (typeof ONBOARDING_CORE_QUESTIONS)[number]) => (
       question.kind === "single"
         ? question.options[0]
@@ -179,6 +178,7 @@ describe("server-owned artist onboarding", () => {
     );
 
     for (const [index, category] of ONBOARDING_CATEGORIES.entries()) {
+      const headers = await createArtist(`clerk-onboarding-config-${index}`);
       await call(headers, "saveOnboardingStep", {
         step: 2,
         data: {
@@ -210,20 +210,20 @@ describe("server-owned artist onboarding", () => {
       step: 2,
       data: {
         displayName: "Partial Question Artist",
-        primaryCategory: "photography-and-videography",
+        primaryCategory: "other-creative-professionals",
         city: "Mumbai",
         state: "Maharashtra",
       },
     });
     const partial = await call(partialHeaders, "saveOnboardingStep", {
       step: 3,
-      data: { workStyle: "solo", monthlyBookings: "1_to_3" },
+      data: { workStyle: "solo", monthlyBookings: "1_to_3", other: "unfinished" },
     });
     const resumed = await call(fakeAuth.authenticate("clerk-onboarding-partial-questions"), "getOnboarding");
 
     expect(partial.status).toBe(200);
     expect(partial.body.data.step).toBe(3);
-    expect(resumed.body.data.profile.quickAnswers).toMatchObject({ workStyle: "solo", monthlyBookings: "1_to_3" });
+    expect(resumed.body.data.profile.quickAnswers).toMatchObject({ workStyle: "solo", monthlyBookings: "1_to_3", other: "unfinished" });
     expect(resumed.body.data.step).toBe(3);
   });
 
@@ -355,27 +355,27 @@ describe("server-owned artist onboarding", () => {
       published: false,
       missing: [{ item: "At least 3 active portfolio items", screen: "/artist/portfolio" }],
     });
-
-    it("returns public specialty chips without exposing quick-answer internals or the owner's price band", async () => {
-      const headers = await createArtist("clerk-onboarding-public-chips");
-      await saveCompleteOnboarding(headers, "clerk-onboarding-public-chips");
-      const user = await UserModel.findOne({ clerkUserId: "clerk-onboarding-public-chips" }).lean().exec();
-      const profile = await ArtistProfileModel.findOne({ userId: user?._id }).exec();
-      expect(profile).toBeTruthy();
-      if (!profile) return;
-      profile.status = "published";
-      await profile.save();
-
-      const response = await call(headers, "getPublicArtistProfile", { profileId: profile.slug });
-
-      expect(response.status).toBe(200);
-      expect(response.body.data.specialties).toEqual(expect.arrayContaining(["Wedding", "Candid"]));
-      expect(response.body.data.eventSpecialtyChips).toEqual(["Wedding"]);
-      expect(response.body.data.quickAnswers).toBeUndefined();
-      expect(response.body.data.typicalPriceBand).toBeUndefined();
-    });
     expect(user?.onboarding.artist.completedAt).toBeTruthy();
     expect(profile?.status).toBe("draft");
+  });
+
+  it("returns public specialty chips without exposing quick-answer internals or the owner's price band", async () => {
+    const headers = await createArtist("clerk-onboarding-public-chips");
+    await saveCompleteOnboarding(headers, "clerk-onboarding-public-chips");
+    const user = await UserModel.findOne({ clerkUserId: "clerk-onboarding-public-chips" }).lean().exec();
+    const profile = await ArtistProfileModel.findOne({ userId: user?._id }).exec();
+    expect(profile).toBeTruthy();
+    if (!profile) return;
+    profile.status = "published";
+    await profile.save();
+
+    const response = await call(headers, "getPublicArtistProfile", { profileId: profile.slug });
+
+    expect(response.status).toBe(200);
+    expect(response.body.data.specialties).toEqual(expect.arrayContaining(["Wedding", "Candid"]));
+    expect(response.body.data.eventSpecialtyChips).toEqual(["Wedding"]);
+    expect(response.body.data.quickAnswers).toBeUndefined();
+    expect(response.body.data.typicalPriceBand).toBeUndefined();
   });
 
   it("publishes automatically at completion when the gate passes", async () => {

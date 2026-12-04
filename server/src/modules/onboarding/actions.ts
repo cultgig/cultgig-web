@@ -41,11 +41,13 @@ function questionSchema(question: (typeof ONBOARDING_CORE_QUESTIONS)[number], pa
     schema = z.enum(question.options as [string, ...string[]]);
   } else if (question.kind === "multi") {
     schema = z.array(z.enum(question.options as [string, ...string[]]))
-      .min(1)
+      .min(partial ? 0 : 1)
       .max(question.maxSelections ?? question.options.length)
       .refine((items) => new Set(items).size === items.length);
   } else {
-    schema = requiredText(question.maxLength, question.minLength)
+    schema = (partial
+      ? z.string().trim().max(question.maxLength)
+      : requiredText(question.maxLength, question.minLength))
       .refine((value) => !question.plainText || !/[<>]/.test(value), "Use plain text only.");
   }
   return partial ? schema.optional() : schema;

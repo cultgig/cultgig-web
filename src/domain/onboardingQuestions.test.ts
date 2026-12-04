@@ -21,15 +21,18 @@ describe("onboarding question config", () => {
       ...Object.values(ONBOARDING_CATEGORY_FOLLOW_UPS).flat(),
     ];
     for (const question of definitions) {
-      const answer = question.kind === "single"
-        ? question.options[0]
-        : question.kind === "multi"
-          ? [question.options[0]]
-          : "A creative professional describing original work";
-      expect(isOnboardingQuestionAnswered(question, answer), question.key).toBe(true);
-      if (question.kind !== "text") {
+      if (question.kind === "single") {
+        for (const option of question.options) {
+          expect(isOnboardingQuestionAnswered(question, option), `${question.key}: ${option}`).toBe(true);
+        }
         expect(isOnboardingQuestionAnswered(question, "not-an-option"), question.key).toBe(false);
+      } else if (question.kind === "multi") {
+        for (const option of question.options) {
+          expect(isOnboardingQuestionAnswered(question, [option]), `${question.key}: ${option}`).toBe(true);
+        }
+        expect(isOnboardingQuestionAnswered(question, ["not-an-option"]), question.key).toBe(false);
       } else {
+        expect(isOnboardingQuestionAnswered(question, "A creative professional describing original work"), question.key).toBe(true);
         expect(isOnboardingQuestionAnswered(question, "<script>unsafe</script>"), question.key).toBe(false);
       }
       expect(question.blocking).toBe(true);

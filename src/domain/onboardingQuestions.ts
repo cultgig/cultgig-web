@@ -355,7 +355,7 @@ export function getPublicSpecialtyChips(answers: unknown, category: string): str
   const categoryQuestions = ONBOARDING_CATEGORY_FOLLOW_UPS[category as OnboardingCategory];
   const chipQuestions = [
     ONBOARDING_CORE_QUESTIONS.find((question) => question.key === "eventSpecialties"),
-    ...categoryQuestions.filter((question) => question.publicChip),
+    ...categoryQuestions.filter((question) => question.kind !== "text" && question.publicChip),
   ].filter((question): question is OnboardingQuestionDefinition => Boolean(question));
   const chips = new Set<string>();
   for (const question of chipQuestions) {

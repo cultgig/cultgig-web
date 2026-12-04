@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle, UserCircle } from "@phosphor-icons/react";
 import { LabeledCheckboxGroup } from "@/components/artist/editors";
 import { Button } from "@/components/ui/button";
@@ -11,8 +11,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { Field, StepProgress, UserAvatar } from "@/components/shared/primitives";
 import { categoryLabel, creativeCategories, indianCities } from "@/data/categories";
 import {
+  ONBOARDING_CATEGORY_FOLLOW_UPS,
   ONBOARDING_CATEGORIES,
   ONBOARDING_CORE_QUESTIONS,
+  ONBOARDING_QUESTION_OPTIONS,
   ONBOARDING_TATTOO_HYGIENE,
   getOnboardingQuestionPages,
   isOnboardingQuestionAnswered,
@@ -300,6 +302,15 @@ export function ArtistOnboardingFlow() {
         if (!Number.isInteger(profile.experienceYears) || profile.experienceYears < 0 || profile.experienceYears > 80) {
           delete data.experienceYears;
         }
+        const validSocials = {
+          ...(validSocialUrl(profile.socials.instagram, ["instagram.com", "www.instagram.com"])
+            ? { instagram: profile.socials.instagram } : {}),
+          ...(validSocialUrl(profile.socials.youtube, ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"])
+            ? { youtube: profile.socials.youtube } : {}),
+          ...(validSocialUrl(profile.socials.website) ? { website: profile.socials.website } : {}),
+        };
+        if (Object.keys(validSocials).length > 0) data.socials = validSocials;
+        else delete data.socials;
       }
       return data;
     }
@@ -460,16 +471,32 @@ export function ArtistOnboardingFlow() {
     setSaved(false);
   };
 
-  const validateOnBlur = (forStep: number) => {
+  const validateOnBlur = (forStep: number, autosave = false) => {
     const validationErrors = validateStep(forStep);
     setErrorsState(validationErrors);
     setShowErrors(true);
-    if (forStep === 5) void persistStep(forStep, true);
+    if (forStep === 5 && autosave) void persistStep(forStep, true);
+  };
+
+  const validateQuestionGroupOnBlur = (event: FocusEvent<HTMLFieldSetElement>) => {
+    if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+      validateOnBlur(3);
+    }
   };
 
   const setCategory = (category: string) => {
-    if (category !== profile.primaryCategory && Object.keys(profile.quickAnswers).length > 0) {
-      if (!window.confirm("Changing your category clears the quick-question answers. Continue?")) return;
+    const currentCategory = ONBOARDING_CATEGORIES.includes(profile.primaryCategory as OnboardingCategory)
+      ? profile.primaryCategory as OnboardingCategory
+      : null;
+    const followUpKeys = currentCategory
+      ? [
+        ...ONBOARDING_CATEGORY_FOLLOW_UPS[currentCategory].map((question) => question.key),
+        ...(currentCategory === "tattoo-artists" ? ONBOARDING_TATTOO_HYGIENE.map(({ key }) => key) : []),
+      ]
+      : [];
+    const hasFollowUpAnswers = followUpKeys.some((key) => profile.quickAnswers[key] !== undefined);
+    if (category !== profile.primaryCategory && hasFollowUpAnswers) {
+      if (!window.confirm("Changing your category clears category-specific answers. Continue?")) return;
       const commonAnswers = Object.fromEntries(
         ONBOARDING_CORE_QUESTIONS.map((question) => [question.key, profile.quickAnswers[question.key]])
           .filter(([, answer]) => answer !== undefined),
@@ -554,7 +581,7 @@ export function ArtistOnboardingFlow() {
     if (question.kind === "multi") {
       const selected = multiAnswer(profile.quickAnswers[question.key]);
       return (
-        <fieldset key={question.key} className="space-y-2" aria-describedby={error ? `${id}-error` : undefined}>
+        <fieldset key={question.key} className="space-y-2" aria-describedby={error ? `${id}-error` : undefined} onBlur={validateQuestionGroupOnBlur}>
           <legend className="type-label text-ink">{question.label}</legend>
           <div className="grid gap-2 sm:grid-cols-2">
             {question.options.map((value) => {
@@ -591,12 +618,11 @@ export function ArtistOnboardingFlow() {
     }
 
     return (
-      <fieldset key={question.key} className="space-y-2" aria-describedby={error ? `${id}-error` : undefined}>
+      <fieldset key={question.key} className="space-y-2" aria-describedby={error ? `${id}-error` : undefined} onBlur={validateQuestionGroupOnBlur}>
         <legend className="type-label text-ink">{question.label}</legend>
         <RadioGroup
           value={singleAnswer(profile.quickAnswers[question.key])}
           onValueChange={(value) => setAnswer(question.key, value)}
-          onBlur={() => validateOnBlur(3)}
           aria-label={question.label}
           aria-invalid={Boolean(error)}
           className="grid gap-2 sm:grid-cols-2"
@@ -686,7 +712,7 @@ export function ArtistOnboardingFlow() {
               {questionPages[quickPage].map(renderQuickQuestion)}
             </div>
             {quickPage === 2 && profile.primaryCategory === "tattoo-artists" && (
-              <fieldset className="space-y-3 rounded-xl border border-line p-4">
+              <fieldset className="space-y-3 rounded-xl border border-line p-4" onBlur={validateQuestionGroupOnBlur}>
                 <legend className="type-label text-ink">Tattoo hygiene and age requirements</legend>
                 {ONBOARDING_TATTOO_HYGIENE.map(({ key, label }) => (
                   <div key={key} className="space-y-1">
@@ -740,16 +766,16 @@ export function ArtistOnboardingFlow() {
               <p className="type-body-sm text-ink-secondary">Share your style, experience and the languages you work in.</p>
             </header>
             <Field id="ob-tagline" label="Tagline" required error={showErrors ? errors.tagline : undefined}>
-              <Input id="ob-tagline" maxLength={90} value={profile.tagline} onChange={(event) => setProfileField("tagline", event.target.value)} onBlur={() => validateOnBlur(5)} placeholder="A short line about your work" />
+              <Input id="ob-tagline" maxLength={90} value={profile.tagline} onChange={(event) => setProfileField("tagline", event.target.value)} onBlur={() => validateOnBlur(5, true)} placeholder="A short line about your work" />
             </Field>
             <Field id="ob-bio" label="Profile bio" required error={showErrors ? errors.bio : undefined} hint="At least 80 characters are required to publish.">
-              <Textarea id="ob-bio" rows={6} maxLength={1_500} value={profile.bio} onChange={(event) => setProfileField("bio", event.target.value)} onBlur={() => validateOnBlur(5)} />
+              <Textarea id="ob-bio" rows={6} maxLength={1_500} value={profile.bio} onChange={(event) => setProfileField("bio", event.target.value)} onBlur={() => validateOnBlur(5, true)} />
               <p className="text-right type-caption text-ink-secondary">{profile.bio.length}/1,500</p>
             </Field>
             <div className="space-y-1">
               <LabeledCheckboxGroup
                 legend="Languages"
-                options={options.languages.map((language) => ({ value: language, label: language }))}
+                options={ONBOARDING_QUESTION_OPTIONS.languages.map((language) => ({ value: language, label: language }))}
                 value={profile.languages}
                 onChange={(languages) => {
                   setProfileField("languages", languages);
