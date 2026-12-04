@@ -171,6 +171,21 @@ export function createRpcClient(options: RpcClientOptions): <T>(action: string, 
   };
 }
 
+/** For the few routes that aren't RPC actions. One attempt, no retry. */
+export async function postApi<T>(path: string, input: unknown): Promise<T> {
+  if (!appConfig.apiBaseUrl) throw new DomainError("not_configured", "The API base URL is not configured.");
+  const token = await getClerkSessionToken();
+  const response = await fetch(`${appConfig.apiBaseUrl.replace(/\/+$/, "")}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: JSON.stringify(input),
+    signal: AbortSignal.timeout(DEFAULT_REQUEST_TIMEOUT_MS),
+  });
+  const body = await response.json().catch(() => null) as RpcResponse<T> | null;
+  if (response.ok && body?.ok === true && "data" in body) return body.data as T;
+  throw responseError(response.status, body);
+}
+
 const defaultRpc = createRpcClient({
   baseUrl: appConfig.apiBaseUrl,
 });
