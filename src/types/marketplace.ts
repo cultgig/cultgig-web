@@ -327,6 +327,7 @@ export interface ConversationThread {
   bookingId: string | null;
   messages: ChatMessage[];
   proposals: ProposalVersion[];
+  unreadCountByUser?: Record<string, number>;
   /** Last time each participant opened the thread (userId → ISO). */
   lastReadAt: Record<string, string>;
   createdAt: string;

@@ -1,12 +1,11 @@
 import { Types } from "mongoose";
 import { z } from "zod";
 import { ONBOARDING_CATEGORIES } from "../../../src/domain/onboardingQuestions";
-import { mediaUrl, cloudinaryVideoPosterUrl } from "../../../src/domain/mediaUrl";
-import { env } from "../config/env";
 import { INQUIRY_DECLINE_REASON_KEYS } from "../../../src/domain/inquiries";
 import { DomainError } from "../lib/errors";
 import { applyToGig, listMyApplications, withdrawApplication } from "../modules/applications/actions";
 import { createInquiry, listMyInquiries, respondToInquiry } from "../modules/inquiries/actions";
+import { transitionBooking } from "../modules/bookings/actions";
 import {
   blockConversation,
   getMessages,
@@ -80,7 +79,6 @@ import {
   ConversationModel,
   GigModel,
   MediaAssetModel,
-  MessageModel,
   NotificationModel,
   PayoutModel,
   ServiceModel,
@@ -208,7 +206,6 @@ const noExtraRecord = z.record(z.string().trim().min(1).max(80), z.unknown()).re
 
 const accountPatchInput = actionObject({
   displayName: text(120).optional(),
-  phone: text(32).optional(),
   city: text(80).optional(),
   avatarUrl: text(2_048).optional(),
   contactPhone: text(32).refine((value) => !value || /^\+?[0-9][0-9 ()-]{6,24}$/.test(value), "Enter a valid contact phone number.").optional(),
@@ -1097,8 +1094,9 @@ const actions = [
       reason: text(500).optional(),
     }),
     async handler(context, input) {
-      await assertOwnsBooking(input.bookingId, requireUser(context));
-      return unavailable();
+      const user = requireUser(context);
+      await assertOwnsBooking(input.bookingId, user);
+      return transitionBooking(user, input.bookingId, input.to, input.reason);
     },
     write: true,
   }),

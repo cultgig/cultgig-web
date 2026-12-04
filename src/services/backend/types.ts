@@ -422,7 +422,7 @@ export interface MarketplaceApi {
 
   // Account & roles
   me(): Promise<SessionProfile>;
-  updateAccount(patch: Partial<Pick<UserAccount, "displayName" | "phone" | "contactPhone" | "city" | "avatarUrl">>): Promise<void>;
+  updateAccount(patch: Partial<Pick<UserAccount, "displayName" | "contactPhone" | "city" | "avatarUrl">>): Promise<void>;
   setActiveRole(role: MarketplaceRole): Promise<void>;
   addRole(role: MarketplaceRole): Promise<void>;
   updateSettings(patch: Partial<Omit<UserSettings, "userId">>): Promise<void>;

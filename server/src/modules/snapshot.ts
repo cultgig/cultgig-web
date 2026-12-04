@@ -18,6 +18,9 @@ const asDoc = (value: unknown): Doc => (value && typeof value === "object" ? val
 const idOf = (value: unknown): string => value == null ? "" : String(value);
 const stringOf = (value: unknown, fallback = ""): string => typeof value === "string" ? value : fallback;
 const numberOf = (value: unknown, fallback = 0): number => typeof value === "number" && Number.isFinite(value) ? value : fallback;
+const mapNumber = (value: unknown, key: string): number => value instanceof Map
+  ? numberOf(value.get(key))
+  : numberOf(asDoc(value)[key]);
 const arrayOf = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const dateOf = (value: unknown): Date | null => {
   const date = value instanceof Date ? value : typeof value === "string" ? new Date(value) : null;
@@ -48,6 +51,7 @@ function mapViewer(user: Doc): MarketplaceSnapshot["viewer"] {
     email: stringOf(user.email),
     displayName: stringOf(user.name),
     phone: "",
+    contactPhone: stringOf(user.contactPhone) || undefined,
     city: "",
     avatarUrl: stringOf(user.avatarUrl),
     emailVerified: false,
@@ -564,16 +568,15 @@ export async function buildSnapshot(
   const conversationObjectIds = conversationDocs
     .map((conversation) => objectId(idOf(conversation._id)))
     .filter((id): id is Types.ObjectId => id !== null);
-  const groupedMessages: Array<{ _id: Types.ObjectId; messages: unknown[] }> = conversationObjectIds.length
+  const groupedMessages: Array<{ _id: Types.ObjectId; message: unknown }> = conversationObjectIds.length
     ? await MessageModel.aggregate([
       { $match: { conversationId: { $in: conversationObjectIds } } },
       { $sort: { conversationId: 1, createdAt: -1, _id: -1 } },
-      { $group: { _id: "$conversationId", messages: { $push: "$$ROOT" } } },
-      { $project: { messages: { $slice: ["$messages", 200] } } },
+      { $group: { _id: "$conversationId", message: { $first: "$$ROOT" } } },
     ]).exec()
     : [];
   for (const group of groupedMessages) {
-    messagesByConversation.set(idOf(group._id), group.messages.map(asDoc).reverse());
+    messagesByConversation.set(idOf(group._id), [asDoc(group.message)]);
   }
   const offerBookingIds = [...new Set(bookingContextIds.map(String))].map(objectId).filter((id): id is Types.ObjectId => id !== null);
   const offers = offerBookingIds.length ? await OfferModel.find({ bookingId: { $in: offerBookingIds } }).sort({ bookingId: 1, version: 1 }).limit(10_000).lean().exec() : [];
@@ -677,6 +680,14 @@ export async function buildSnapshot(
       } : null,
       ...(Object.keys(eventInquiry).length
         ? { inquiryStatus: String(eventInquiry.status ?? "open") as ConversationThread["inquiryStatus"] }
+        : {}),
+      contactsUnlocked: conversation.contactsUnlocked === true,
+      unreadCountByUser: {
+        [stringOf(clientUser.clerkUserId)]: mapNumber(conversation.unread, clientMongoId),
+        [stringOf(artistUser.clerkUserId)]: mapNumber(conversation.unread, artistMongoId),
+      },
+      ...(conversation.contactsUnlocked === true && (clientMongoId === idOf(viewer._id) ? artistUser.contactPhone : clientUser.contactPhone)
+        ? { otherContactPhone: stringOf(clientMongoId === idOf(viewer._id) ? artistUser.contactPhone : clientUser.contactPhone) }
         : {}),
       bookingId: bookingRef || null,
       messages,

@@ -47,6 +47,7 @@ export default function SettingsPage() {
   const { navigate, query } = useRouter();
   const [name, setName] = useState(viewer?.displayName ?? "");
   const [city, setCity] = useState(viewer?.city ?? "");
+  const [contactPhone, setContactPhone] = useState(viewer?.contactPhone ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const signOut = useSignOut();
   if (!viewer || !settings) return null;
@@ -56,7 +57,7 @@ export default function SettingsPage() {
     if (!name.trim()) e.name = "Your name can't be empty.";
     setErrors(e);
     if (Object.keys(e).length) return;
-    await run((b) => b.market.updateAccount({ displayName: name, city }), { success: "Account details saved" });
+    await run((b) => b.market.updateAccount({ displayName: name, city, contactPhone }), { success: "Account details saved" });
   };
 
   const setNotif = (key: keyof NotificationPreferences, value: boolean) => void run((b) => b.market.updateSettings({ notifications: { ...settings.notifications, [key]: value } }), { success: "Preferences saved" });
@@ -89,6 +90,15 @@ export default function SettingsPage() {
               </Field>
               <Field id="st-city" label="City">
                 <Input id="st-city" value={city} onChange={(e) => setCity(e.target.value)} />
+              </Field>
+              <Field id="st-contact-phone" label="Optional contact phone" hint="Shared only with conversation participants after a booking is confirmed. Never used to sign in.">
+                <Input
+                  id="st-contact-phone"
+                  type="tel"
+                  autoComplete="tel"
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value)}
+                />
               </Field>
             </div>
             <Button className="mt-4" onClick={() => void saveAccount()}>

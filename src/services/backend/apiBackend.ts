@@ -21,7 +21,6 @@ import type {
   Backend,
   ChatConversationListItem,
   ChatMessagePage,
-  ChatMessage,
   ClientOnboardingInput,
   MarketplaceApi,
   MarketplaceSnapshot,
@@ -37,7 +36,7 @@ import type {
   SlugAvailability,
   UploadedMedia,
 } from "./types";
-import type { MarketplaceRole, OnboardingState } from "../../types/marketplace";
+import type { ChatMessage, MarketplaceRole, OnboardingState } from "../../types/marketplace";
 import { createRpcClient } from "./serverClient";
 
 export interface ApiBackendOptions {
@@ -351,6 +350,9 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     }),
     markConversationRead: async (conversationId) => {
       await rpc("markConversationRead", { conversationId });
+    },
+    blockConversation: async (conversationId) => {
+      await rpc("blockConversation", { conversationId });
     },
     sendProposal: async (conversationId, draft) => {
       await rpc("sendProposal", { conversationId, draft });

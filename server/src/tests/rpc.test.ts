@@ -187,8 +187,9 @@ describe("RPC ownership and public projections", () => {
 
     for (const [action, input] of calls) {
       const response = await request(app).post("/api/rpc").set(headers).send({ action, input });
-      expect(response.status, action).toBe(403);
-      expect(response.body.error.code, action).toBe("forbidden");
+      const concealedResource = action === "getConversationMessages" || action === "sendMessage";
+      expect(response.status, action).toBe(concealedResource ? 404 : 403);
+      expect(response.body.error.code, action).toBe(concealedResource ? "not_found" : "forbidden");
     }
 
     const attemptedEdit = await request(app).post("/api/rpc").set(headers).send({
@@ -284,7 +285,7 @@ describe("RPC ownership and public projections", () => {
       }));
     }
 
-    expect(responses.slice(0, 20).every((response) => response.status === 503)).toBe(true);
+    expect(responses.slice(0, 20).every((response) => response.status === 200)).toBe(true);
     expect(responses[20]?.status).toBe(429);
     expect(responses[20]?.body.error.code).toBe("rate_limited");
   });

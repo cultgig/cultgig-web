@@ -147,6 +147,9 @@ describe("direct artist inquiries", () => {
     });
     expect(await OfferModel.findOne().lean()).toMatchObject({ version: 1, fromRole: "artist", amountPaise: 2_500_000 });
     expect(await ConversationModel.findById(conversationId).lean()).toMatchObject({ context: { type: "booking" } });
+    expect(await MessageModel.findOne({ conversationId, kind: "system" }).lean()).toMatchObject({
+      body: expect.stringContaining("Artist sent an offer"),
+    });
     expect((await ArtistProfileModel.findById(artist.profile._id).lean())!.responseStats).toMatchObject({
       medianReplyMinutes: expect.any(Number),
       recentReplyMinutes: [expect.any(Number)],

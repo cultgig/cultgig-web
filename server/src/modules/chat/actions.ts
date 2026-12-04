@@ -103,14 +103,14 @@ export async function listConversations(user: AuthenticatedUser): Promise<ChatCo
     .lean()
     .exec();
   const otherIds = conversations.flatMap((conversation) =>
-    conversation.participants.filter((participant) => String(participant) !== user.id),
+    conversation.participants.filter((participant: Types.ObjectId) => String(participant) !== user.id),
   );
   const users = otherIds.length
     ? await UserModel.find({ _id: { $in: otherIds } }).select("_id name avatarUrl contactPhone").lean().exec()
     : [];
   const usersById = new Map(users.map((other) => [String(other._id), other]));
   return conversations.flatMap((conversation): ChatConversationListItem[] => {
-    const otherId = conversation.participants.find((participant) => String(participant) !== user.id);
+    const otherId = conversation.participants.find((participant: Types.ObjectId) => String(participant) !== user.id);
     if (!otherId) return [];
     const other = usersById.get(String(otherId));
     const context = conversation.context;
@@ -220,7 +220,7 @@ export async function sendMessage(
   if (conversation.blockedBy.length) {
     throw new DomainError("forbidden", "This conversation is blocked.");
   }
-  const ownCooldown = conversation.sendCooldowns.find((cooldown) => String(cooldown.userId) === user.id);
+  const ownCooldown = conversation.sendCooldowns.find((cooldown: { userId: Types.ObjectId; until: Date }) => String(cooldown.userId) === user.id);
   if (ownCooldown && ownCooldown.until > now) {
     throw new DomainError("rate_limited", "Messaging is paused in this conversation. Try again after the cooldown.");
   }
@@ -257,14 +257,13 @@ export async function sendMessage(
     if (current.blockedBy.length) {
       throw new DomainError("forbidden", "This conversation is blocked.");
     }
-    const cooldown = current.sendCooldowns.find((item) => String(item.userId) === user.id);
+    const cooldown = current.sendCooldowns.find((item: { userId: Types.ObjectId; until: Date }) => String(item.userId) === user.id);
     if (cooldown && cooldown.until > now) {
       throw new DomainError("rate_limited", "Messaging is paused in this conversation. Try again after the cooldown.");
     }
     const cutoff = new Date(now.valueOf() - MASK_WINDOW_MS);
     const priorStrikes = masked.flags.length && original
       ? await MessageModel.countDocuments({
-        conversationId: current._id,
         senderId: userId,
         "flags.masked": true,
         createdAt: { $gte: cutoff },
@@ -278,11 +277,11 @@ export async function sendMessage(
       flags: { masked: Boolean(masked.flags.length && original), reason: masked.flags },
       attachments,
     }], { session });
-    if (masked.flags.length && original) {
+    if (original) {
       await MessageOriginalModel.create([{ messageId: message!._id, body: original }], { session });
     }
 
-    const recipientId = current.participants.find((participant) => String(participant) !== user.id);
+    const recipientId = current.participants.find((participant: Types.ObjectId) => String(participant) !== user.id);
     if (!recipientId) throw new DomainError("not_found", "Conversation recipient not found.");
     const update: Record<string, unknown> = {
       lastMessageAt: message!.createdAt,
@@ -292,7 +291,7 @@ export async function sendMessage(
     const cooldownUntil = new Date(now.valueOf() + COOLDOWN_MS);
     if (shouldCooldown) {
       update.sendCooldowns = [
-        ...current.sendCooldowns.filter((item) => String(item.userId) !== user.id),
+        ...current.sendCooldowns.filter((item: { userId: Types.ObjectId; until: Date }) => String(item.userId) !== user.id),
         { userId, until: cooldownUntil },
       ];
     }

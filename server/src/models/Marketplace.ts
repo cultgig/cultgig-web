@@ -379,7 +379,7 @@ const messageSchema = new Schema({
 }, timestamped);
 messageSchema.index({ conversationId: 1, createdAt: 1 });
 messageSchema.index({ conversationId: 1, _id: 1 });
-messageSchema.index({ conversationId: 1, senderId: 1, "flags.masked": 1, createdAt: -1 });
+messageSchema.index({ senderId: 1, "flags.masked": 1, createdAt: -1 });
 export const MessageModel = models.Message ?? model("Message", messageSchema, "messages");
 
 const messageOriginalSchema = new Schema({

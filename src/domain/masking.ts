@@ -15,13 +15,15 @@ const DIGIT_WORDS: Record<string, string> = {
 
 const CONTACT_PHONE = /(?<!\d)(?:(?:\+?91|0091)[\s()._-]*|0)?[6-9](?:[\s()._-]*\d){9}(?!\d)/;
 const CONTACT_PHONE_GLOBAL = new RegExp(CONTACT_PHONE.source, "g");
-const EMAIL = /\b[a-z0-9._%+-]+\s*(?:@|\bat\b)\s*[a-z0-9-]+(?:\s*(?:\.|\bdot\b)\s*[a-z0-9-]+)*\s*(?:\.|\bdot\b)\s*[a-z]{2,}\b/i;
-const URL = /\b(?:https?:\/\/|www\.)[^\s<>{}]+|\b(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+(?:com|in|org|net|io|co|me|ly|app|dev|info|biz|uk|us|ca|au)\b/i;
-const DOTTED_DOMAIN = /\b[a-z0-9][a-z0-9-]{1,}\s+(?:dot|\.)\s*(?:com|in|org|net|io|co|me|ly|app|dev|info|biz)\b/i;
+const EMAIL = /\b[a-z0-9._%+-]+\s*@\s*[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/i;
+const OBFUSCATED_EMAIL = /\b([a-z0-9._%+-]+)\s+at\s+[a-z0-9-]+(?:\s+dot\s+[a-z0-9-]+)+\b/gi;
+const EMAIL_PREFIX_STOPWORDS = new Set(["call", "contact", "find", "follow", "he", "here", "it", "look", "me", "message", "on", "open", "our", "page", "reach", "see", "she", "that", "the", "they", "there", "this", "to", "visit", "watch", "we", "you"]);
+const URL = /\b(?:https?:\/\/|www\.)[^\s<>{}]+|(?<![@\w.-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}\b/i;
+const DOTTED_DOMAIN = /\b[a-z0-9][a-z0-9-]{1,}\s+(?:dot|\.)\s*[a-z]{2,63}\b/i;
 const HANDLE = /(?<![\w.+-])@[a-z][a-z0-9_.-]{1,30}\b/i;
 const SOCIAL_HINT = /(?:\b(?:dm|message|text|call|contact|reach|find|ping|chat)\b[^.!?\n]{0,40}\b(?:insta(?:gram)?|ig|whats\s?app|wa\.me|telegram|t\.me)\b|\b(?:insta(?:gram)?|ig|whats\s?app|wa\.me|telegram|t\.me)\b[^.!?\n]{0,40}\b(?:me|id|handle|number|@)\b)/i;
 const UPI = /\b[a-z0-9][a-z0-9._-]{1,}@(?!gmail\b|yahoo\b|outlook\b|hotmail\b|icloud\b|protonmail\b)[a-z][a-z0-9-]{1,}\b(?!\.[a-z])/i;
-const PAYMENT_DIVERSION = /\b(?:pay\s+me\s+(?:directly|outside(?:\s+the\s+app)?|personally)|gpay|google\s*pay|phonepe|paytm|cash|outside\s+(?:of\s+)?the\s+app|take\s+(?:the\s+)?payment\s+off(?:line)?|pay\s+outside\s+cultgig)\b/i;
+const PAYMENT_DIVERSION = /\b(?:pay\s+me\s+(?:directly|outside(?:\s+the\s+app)?|personally)|gpay|google\s*pay|phonepe|paytm|cash(?!\s+(?:prize|award|competition|contest))|outside\s+(?:of\s+)?the\s+app|take\s+(?:the\s+)?payment\s+off(?:line)?|pay\s+outside\s+cultgig)\b/i;
 
 function normalizedText(text: string): string {
   return text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/\u0000/g, "");
@@ -31,11 +33,18 @@ function digitsWithSpelledNumbers(text: string): string {
   const words = Object.keys(DIGIT_WORDS).join("|");
   return text
     .replace(/[०-९]/g, (digit) => String(digit.charCodeAt(0) - 0x0966))
-    .replace(new RegExp(`\\b(${words})\\b`, "gi"), (word) => DIGIT_WORDS[word.toLowerCase()] ?? word);
+    .replace(new RegExp(`(?<![a-z])(${words})(?![a-z])`, "gi"), (word) => DIGIT_WORDS[word.toLowerCase()] ?? word);
 }
 
 function detectedFlags(text: string): ChatMaskFlag[] {
   const clean = normalizedText(text);
+  const obfuscatedEmails = [...clean.matchAll(OBFUSCATED_EMAIL)];
+  const hasObfuscatedEmail = obfuscatedEmails.some((match) => !EMAIL_PREFIX_STOPWORDS.has((match[1] ?? "").toLowerCase()));
+  const withoutEmails = clean
+    .replace(new RegExp(EMAIL.source, "gi"), " ")
+    .replace(OBFUSCATED_EMAIL, (match, username: string) =>
+      EMAIL_PREFIX_STOPWORDS.has(username.toLowerCase()) ? match : " ",
+    );
   const digits = digitsWithSpelledNumbers(clean);
   const flags: ChatMaskFlag[] = [];
   const hasPhone = [...digits.matchAll(CONTACT_PHONE_GLOBAL)].some((match) => {
@@ -43,8 +52,8 @@ function detectedFlags(text: string): ChatMaskFlag[] {
     return !/(?:₹|rs\.?|inr)\s*$/i.test(prefix);
   });
   if (hasPhone) flags.push("phone");
-  if (EMAIL.test(clean)) flags.push("email");
-  if (URL.test(clean) || DOTTED_DOMAIN.test(clean)) flags.push("url");
+  if (EMAIL.test(clean) || hasObfuscatedEmail) flags.push("email");
+  if (URL.test(withoutEmails) || DOTTED_DOMAIN.test(withoutEmails)) flags.push("url");
   if (HANDLE.test(clean) || SOCIAL_HINT.test(clean)) flags.push("social");
   if (UPI.test(clean)) flags.push("upi");
   if (PAYMENT_DIVERSION.test(clean)) flags.push("payment_diversion");

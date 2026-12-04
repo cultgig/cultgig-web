@@ -83,6 +83,7 @@ async function postMessage(
   const [message] = await MessageModel.create([{
     conversationId,
     senderId,
+    kind: "user",
     body: text,
     flags: { masked: masked.masked, reason: masked.reasons },
   }], { session });
@@ -98,6 +99,28 @@ async function postMessage(
     { session },
   ).exec();
   return message!;
+}
+
+async function postSystemMessage(
+  conversationId: Types.ObjectId,
+  recipientId: Types.ObjectId,
+  body: string,
+  session: ClientSession,
+) {
+  const [message] = await MessageModel.create([{
+    conversationId,
+    kind: "system",
+    system: true,
+    body,
+  }], { session });
+  await ConversationModel.updateOne(
+    { _id: conversationId },
+    {
+      $set: { lastMessageAt: message!.createdAt, lastMessagePreview: body.slice(0, 240) },
+      $inc: { [`unread.${String(recipientId)}`]: 1 },
+    },
+    { session },
+  ).exec();
 }
 
 export async function createInquiry(user: AuthenticatedUser, input: CreateInquiryInput, now = new Date()): Promise<string> {
@@ -393,6 +416,14 @@ export async function respondToInquiry(
     }
     await currentInquiry.save({ session });
     await currentConversation.save({ session });
+    if (input.kind === "send_offer") {
+      await postSystemMessage(
+        currentConversation._id,
+        currentInquiry.clientId,
+        `Artist sent an offer for ${formatPaise(input.amountPaise)}.`,
+        session,
+      );
+    }
     const posted = await postMessage(
       currentConversation._id,
       artistUserId,

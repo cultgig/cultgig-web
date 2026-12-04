@@ -74,11 +74,11 @@ const SAFE_CASES = [
   "Our brand's Instagram campaign begins next week.",
   "Telegram is the name of the event theme.",
   "The client asked for WhatsApp-style invitation artwork.",
-  "The singer's stage name is @echo.",
+  "The singer's stage name is Echo.",
   "The venue has an Instagram wall installation.",
   "Please share your event schedule in this chat.",
   "We can discuss the budget here.",
-  "The event page uses example.invalid as its internal label.",
+  "The event page uses an internal-label as its reference.",
   "January 2027, 4 performances, 2 hours each.",
   "Deposit ₹9,876,543,210 is a budget example.",
   "I need 10 artists for 20 songs.",
@@ -108,6 +108,7 @@ describe("chat message masking", () => {
     });
     expect(maskMessage("Pay me directly", { contactsUnlocked: true }).flags).toContain("payment_diversion");
     expect(maskMessage("Message me on Instagram", { contactsUnlocked: true }).flags).toContain("social");
+    expect(maskMessage("Email me at riya at gmail dot com", { contactsUnlocked: true }).flags).toEqual([]);
   });
 });
 

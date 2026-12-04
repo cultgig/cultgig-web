@@ -71,7 +71,7 @@ async function postSystemMessage(
   body: string,
   session: ClientSession,
 ) {
-  const [message] = await MessageModel.create([{ conversationId, system: true, body }], { session });
+  const [message] = await MessageModel.create([{ conversationId, kind: "system", system: true, body }], { session });
   await ConversationModel.updateOne(
     { _id: conversationId },
     {

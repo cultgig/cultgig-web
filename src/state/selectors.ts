@@ -14,6 +14,8 @@ import type {
 /** Pure derivations over snapshot data. Keep components free of business calculations. */
 
 export function unreadCount(thread: ConversationThread, viewerId: string): number {
+  const storedCount = thread.unreadCountByUser?.[viewerId];
+  if (typeof storedCount === "number") return storedCount;
   const lastRead = thread.lastReadAt[viewerId] ?? "";
   return thread.messages.filter((m) => m.senderUserId !== viewerId && m.createdAt > lastRead).length;
 }

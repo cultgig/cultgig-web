@@ -714,7 +714,12 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           if (!patch.displayName.trim()) throw new DomainError("invalid_input", "Your name can't be empty.");
           viewer.displayName = clean(patch.displayName, 80);
         }
-        if (patch.phone !== undefined) viewer.phone = clean(patch.phone, 20);
+        if (patch.contactPhone !== undefined) {
+          if (patch.contactPhone && !/^\+?[0-9][0-9 ()-]{6,24}$/.test(patch.contactPhone)) {
+            throw new DomainError("invalid_input", "Enter a valid contact phone number.");
+          }
+          viewer.contactPhone = patch.contactPhone.trim();
+        }
         if (patch.city !== undefined) viewer.city = clean(patch.city, 60);
         if (patch.avatarUrl !== undefined) viewer.avatarUrl = patch.avatarUrl;
         audit(db, viewer.id, "account.updated", "user", viewer.id);
@@ -1899,14 +1904,15 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         }
         const role = participantRole(thread, viewer.id)!;
         const ts = now();
+        const masked = text ? maskMessage(text, { contactsUnlocked: thread.contactsUnlocked === true }) : null;
         const result: ChatMessage = {
           id: id("msg"),
           conversationId,
           senderUserId: viewer.id,
           senderRole: role,
           senderName: viewer.displayName,
-          body: text ? maskMessage(text, { contactsUnlocked: thread.contactsUnlocked === true }).masked : "[Image]",
-          flags: { masked: Boolean(text && maskMessage(text, { contactsUnlocked: thread.contactsUnlocked === true }).flags.length), reason: text ? maskMessage(text, { contactsUnlocked: thread.contactsUnlocked === true }).flags : [] },
+          body: masked?.masked ?? "[Image]",
+          flags: { masked: Boolean(masked?.flags.length), reason: masked?.flags ?? [] },
           kind: "user",
           ...(attachments.length ? { attachments } : {}),
           proposalId: null,
@@ -1945,7 +1951,10 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
             subject: thread.subject,
             lastMessagePreview: last?.body ?? "",
             lastMessageAt: last?.createdAt ?? null,
-            unreadCount: unreadCount(thread, viewer.id),
+            unreadCount: thread.messages.filter((message) =>
+              message.senderUserId !== viewer.id
+              && (!thread.lastReadAt[viewer.id] || message.createdAt > thread.lastReadAt[viewer.id]),
+            ).length,
             otherParticipant: { id: otherId, name: other?.displayName ?? "Cultgig user", avatarUrl: other?.avatarUrl ?? "" },
             contactsUnlocked: thread.contactsUnlocked === true,
             ...(thread.contactsUnlocked && other?.contactPhone ? { otherContactPhone: other.contactPhone } : {}),
@@ -2140,7 +2149,10 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         booking.updatedAt = ts;
         booking.timeline.push({ id: id("tl"), status: "confirmed", actorUserId: viewer.id, actorName: viewer.displayName, note: "Confirmed in demo mode. No payment was collected.", createdAt: ts });
         const thread = db.conversations.find((c) => c.id === booking.conversationId);
-        if (thread) systemMessage(thread, `${viewer.displayName} confirmed the booking in demo mode. No payment was collected.`);
+        if (thread) {
+          thread.contactsUnlocked = true;
+          systemMessage(thread, `${viewer.displayName} confirmed the booking in demo mode. No payment was collected. Contact details are now unlocked.`);
+        }
         notify(db, booking.artistUserId, "booking", "Booking confirmed (demo, unpaid)", booking.title, `/bookings/${booking.id}`);
         audit(db, viewer.id, "booking.confirmed_demo", "booking", booking.id);
       });
