@@ -31,6 +31,7 @@ export interface PublishMissingItem {
 export interface PublishGateResult {
   canPublish: boolean;
   missing: PublishMissingItem[];
+  totalChecks: number;
 }
 
 function hasValue(value: unknown): boolean {
@@ -46,20 +47,20 @@ export function canPublish(profile: PublishProfile): PublishGateResult {
   const missing: PublishMissingItem[] = [];
   const addMissing = (item: string, screen: string) => missing.push({ item, screen });
 
-  if (!hasValue(profile.displayName)) addMissing("Artist or team name", "/onboarding/artist?edit=1&step=2");
-  if (!hasValue(profile.primaryCategory)) addMissing("Primary category", "/onboarding/artist?edit=1&step=2");
-  if (!hasValue(profile.city)) addMissing("City", "/onboarding/artist?edit=1&step=2");
-  if (!hasValue(profile.avatar?.url)) addMissing("Profile photo", "/onboarding/artist?edit=1&step=4");
-  if (!hasValue(profile.tagline)) addMissing("Tagline", "/onboarding/artist?edit=1&step=5");
-  if (profile.bio.trim().length < 80) addMissing("Bio of at least 80 characters", "/onboarding/artist?edit=1&step=5");
+  if (!hasValue(profile.displayName)) addMissing("Artist or team name", "/artist/profile/edit#identity");
+  if (!hasValue(profile.primaryCategory)) addMissing("Primary category", "/artist/profile/edit#identity");
+  if (!hasValue(profile.city)) addMissing("City", "/artist/profile/edit#location");
+  if (!hasValue(profile.avatar?.url)) addMissing("Profile photo", "/artist/profile/edit#photo");
+  if (!hasValue(profile.tagline)) addMissing("Tagline", "/artist/profile/edit#tagline");
+  if (profile.bio.trim().length < 80) addMissing("Bio of at least 80 characters", "/artist/profile/edit#bio");
   if (profile.activePortfolioItems < 3) addMissing("At least 3 active portfolio items", "/artist/portfolio");
   if (!profile.services.some((service) => (
     service.isActive
     && typeof service.basePricePaise === "number"
     && Number.isInteger(service.basePricePaise)
-    && service.basePricePaise >= 0
+    && service.basePricePaise > 0
   ))) {
-    addMissing("At least 1 active service with a price", "/onboarding/artist?edit=1&step=6");
+    addMissing("At least 1 active service with a price", "/artist/services");
   }
   if (
     !hasTimestamp(profile.consents.termsAt)
@@ -67,14 +68,18 @@ export function canPublish(profile: PublishProfile): PublishGateResult {
     || !hasValue(profile.consents.termsVersion)
     || !hasValue(profile.consents.privacyVersion)
   ) {
-    addMissing("Terms and privacy acceptance", "/onboarding/artist?edit=1&step=8");
+    addMissing("Terms and privacy acceptance", "/artist/profile/edit#terms");
   }
   if (
     profile.primaryCategory === "tattoo-artists"
     && !hasTimestamp(profile.tattooHygieneConfirmedAt)
   ) {
-    addMissing("Tattoo hygiene and age confirmations", "/onboarding/artist?edit=1&step=3");
+    addMissing("Tattoo hygiene and age confirmations", "/artist/profile/edit#hygiene");
   }
 
-  return { canPublish: missing.length === 0, missing };
+  return {
+    canPublish: missing.length === 0,
+    missing,
+    totalChecks: profile.primaryCategory === "tattoo-artists" ? 10 : 9,
+  };
 }

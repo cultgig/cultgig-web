@@ -1,9 +1,5 @@
 import { Types } from "mongoose";
 import { z } from "zod";
-import {
-  getPublicEventSpecialtyChips,
-  getPublicSpecialtyChips,
-} from "../../../src/domain/onboardingQuestions";
 import { mediaUrl, cloudinaryVideoPosterUrl } from "../../../src/domain/mediaUrl";
 import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
@@ -11,9 +7,20 @@ import { acceptTerms, addRole, deleteAccount, me, setActiveRole } from "../modul
 import {
   completeOnboarding,
   getOnboarding,
-  publishProfile,
   saveOnboardingStep,
 } from "../modules/onboarding/actions";
+import {
+  checkArtistSlug,
+  getMyArtistProfile,
+  legacyProfilePatchSchema,
+  getPublicArtist,
+  profilePatchSchema,
+  publicArtistInputSchema,
+  publishArtistProfile,
+  saveArtistProfile,
+  slugCheckInputSchema,
+  unpublishArtistProfile,
+} from "../modules/artistProfile/actions";
 import { getSnapshot } from "../modules/snapshot";
 import {
   ApplicationModel,
@@ -94,30 +101,6 @@ const accountPatchInput = actionObject({
   city: text(80).optional(),
   avatarUrl: text(2_048).optional(),
 }).refine((value) => Object.keys(value).length > 0, "Provide at least one account field.");
-
-const profilePatchInput = actionObject({
-  displayName: text(120).optional(),
-  tagline: text(90).optional(),
-  bio: text(1_500).optional(),
-  primaryCategory: text(80).optional(),
-  secondaryCategories: z.array(text(80)).max(3).optional(),
-  city: text(80).optional(),
-  state: text(80).optional(),
-  serviceCities: z.array(text(80)).max(100).optional(),
-  travel: z.enum(["local", "regional", "nationwide", "remote", "flexible"]).optional(),
-  languages: z.array(text(60)).max(50).optional(),
-  experienceYears: z.number().int().min(0).max(80).optional(),
-  equipmentNotes: text(1_000).optional(),
-  travelCities: z.array(text(80)).max(100).optional(),
-  travelRadiusKm: z.number().int().min(0).max(20_000).optional(),
-  workingMode: z.enum(["on_site", "remote", "both"]).optional(),
-  artistFormat: z.enum(["solo", "duo", "band", "team"]).optional(),
-  avatarUrl: text(2_048).optional(),
-  avatarAlt: text(200).optional(),
-  coverUrl: text(2_048).optional(),
-  coverAlt: text(200).optional(),
-  published: z.boolean().optional(),
-});
 
 const serviceInput = actionObject({
   id: z.union([z.literal(""), objectId]).optional(),
@@ -402,82 +385,25 @@ const actions = [
     write: true,
   }),
   defineAction({
+    name: "getPublicArtist",
+    roles: ["public"],
+    input: publicArtistInputSchema,
+    async handler(context, input) {
+      return getPublicArtist(context.user, input);
+    },
+  }),
+  defineAction({
     name: "getPublicArtistProfile",
     roles: ["public"],
     input: actionObject({ profileId: requiredText(40) }),
-    async handler(_context, input) {
-      const lookup = Types.ObjectId.isValid(input.profileId)
-        ? { $or: [{ _id: new Types.ObjectId(input.profileId) }, { slug: input.profileId }] }
-        : { slug: input.profileId };
-      const profile = await ArtistProfileModel.findOne({ ...lookup, status: "published" }).lean().exec();
+    async handler(context, input) {
+      const profile = await ArtistProfileModel.findOne(
+        Types.ObjectId.isValid(input.profileId)
+          ? { _id: new Types.ObjectId(input.profileId) }
+          : { slug: input.profileId },
+      ).select("slug").lean().exec();
       if (!profile) notFound();
-      const owner = await UserModel.findOne({ _id: profile.userId, status: "active" }).select("_id").lean().exec();
-      if (!owner) notFound();
-      const [services, portfolio, blockedDates] = await Promise.all([
-        ServiceModel.find({ artistId: profile._id, isActive: true })
-          .select("title category description basePricePaise unit minHours durationMinutes inclusions addOns travelFeePaise")
-          .sort({ createdAt: 1 }).limit(50).lean().exec(),
-        PortfolioItemModel.find({ artistId: profile._id, status: "active" })
-          .select("kind url posterUrl durationSec title caption order isCover")
-          .sort({ order: 1 }).limit(50).lean().exec(),
-        BlockedDateModel.find({
-          artistId: profile._id,
-          date: { $gte: new Date(new Date().toISOString().slice(0, 10)) },
-        }).select("date").sort({ date: 1 }).limit(100).lean().exec(),
-      ]);
-      const avatar = profile.avatar as { url?: string } | undefined;
-      const cover = profile.cover as { url?: string } | undefined;
-      return {
-        id: String(profile._id),
-        slug: profile.slug,
-        displayName: profile.displayName,
-        tagline: profile.tagline,
-        bio: profile.bio,
-        primaryCategory: profile.primaryCategory,
-        secondaryCategories: profile.secondaryCategories,
-        specialties: getPublicSpecialtyChips(profile.quickAnswers, profile.primaryCategory),
-        eventSpecialtyChips: getPublicEventSpecialtyChips(profile.quickAnswers),
-        city: profile.city,
-        state: profile.state,
-        serviceCities: profile.serviceCities,
-        travel: profile.travel,
-        languages: profile.languages,
-        experienceYears: profile.experienceYears,
-        socials: profile.socials,
-        avatarUrl: avatar?.url ?? "",
-        coverUrl: cover?.url ?? "",
-        status: profile.status,
-        publishedAt: profile.publishedAt,
-        ratingAvg: profile.ratingAvg,
-        ratingCount: profile.ratingCount,
-        completedBookings: profile.completedBookings,
-        responseStats: profile.responseStats,
-        services: services.map((service) => ({
-          id: String(service._id),
-          title: service.title,
-          category: service.category,
-          description: service.description,
-          basePricePaise: service.basePricePaise,
-          unit: service.unit,
-          minHours: service.minHours,
-          durationMinutes: service.durationMinutes,
-          inclusions: service.inclusions,
-          addOns: service.addOns,
-          travelFeePaise: service.travelFeePaise,
-        })),
-        portfolio: portfolio.map((item) => ({
-          id: String(item._id),
-          kind: item.kind,
-          url: item.url,
-          posterUrl: item.posterUrl,
-          durationSec: item.durationSec,
-          title: item.title,
-          caption: item.caption,
-          order: item.order,
-          isCover: item.isCover,
-        })),
-        unavailableDates: blockedDates.map((item) => item.date.toISOString().slice(0, 10)),
-      };
+      return (await getPublicArtist(context.user, { slug: profile.slug })).artist;
     },
   }),
   defineAction({
@@ -676,7 +602,41 @@ const actions = [
     roles: ["artist"],
     input: emptyInput,
     handler(context) {
-      return publishProfile(requireUser(context));
+      return publishArtistProfile(requireUser(context));
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "unpublishProfile",
+    roles: ["artist"],
+    input: emptyInput,
+    handler(context) {
+      return unpublishArtistProfile(requireUser(context));
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "getMyArtistProfile",
+    roles: ["artist"],
+    input: emptyInput,
+    handler(context) {
+      return getMyArtistProfile(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "checkSlug",
+    roles: ["artist"],
+    input: slugCheckInputSchema,
+    handler(context, input) {
+      return checkArtistSlug(requireUser(context), input);
+    },
+  }),
+  defineAction({
+    name: "saveArtistProfile",
+    roles: ["artist"],
+    input: profilePatchSchema,
+    handler(context, input) {
+      return saveArtistProfile(requireUser(context), input);
     },
     write: true,
   }),
@@ -690,10 +650,9 @@ const actions = [
   defineAction({
     name: "updateArtistProfile",
     roles: ["artist"],
-    input: profilePatchInput,
-    async handler(context) {
-      await ownedProfile(requireUser(context));
-      return unavailable();
+    input: legacyProfilePatchSchema,
+    async handler(context, input) {
+      return saveArtistProfile(requireUser(context), input);
     },
     write: true,
   }),

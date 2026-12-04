@@ -21,7 +21,7 @@ const publishableProfile = (): PublishProfile => ({
 
 describe("canPublish", () => {
   it("allows a profile meeting every publishing requirement", () => {
-    expect(canPublish(publishableProfile())).toEqual({ canPublish: true, missing: [] });
+    expect(canPublish(publishableProfile())).toEqual({ canPublish: true, missing: [], totalChecks: 9 });
   });
 
   it("returns the route that fixes each missing portfolio and priced-service requirement", () => {
@@ -35,7 +35,7 @@ describe("canPublish", () => {
     });
     expect(canPublish(profile).missing).toContainEqual({
       item: "At least 1 active service with a price",
-      screen: "/onboarding/artist?edit=1&step=6",
+      screen: "/artist/services",
     });
   });
 
@@ -46,8 +46,8 @@ describe("canPublish", () => {
     profile.consents.termsVersion = "";
 
     const missing = canPublish(profile).missing;
-    expect(missing).toContainEqual({ item: "Bio of at least 80 characters", screen: "/onboarding/artist?edit=1&step=5" });
-    expect(missing).toContainEqual({ item: "Terms and privacy acceptance", screen: "/onboarding/artist?edit=1&step=8" });
+    expect(missing).toContainEqual({ item: "Bio of at least 80 characters", screen: "/artist/profile/edit#bio" });
+    expect(missing).toContainEqual({ item: "Terms and privacy acceptance", screen: "/artist/profile/edit#terms" });
   });
 
   it("requires tattoo hygiene confirmations only for tattoo profiles", () => {
@@ -56,9 +56,34 @@ describe("canPublish", () => {
 
     expect(canPublish(profile).missing).toContainEqual({
       item: "Tattoo hygiene and age confirmations",
-      screen: "/onboarding/artist?edit=1&step=3",
+      screen: "/artist/profile/edit#hygiene",
     });
     profile.tattooHygieneConfirmedAt = "2026-12-01T10:00:00.000Z";
     expect(canPublish(profile).canPublish).toBe(true);
+  });
+
+  it("reports every missing publish requirement with its edit destination", () => {
+    const profile = publishableProfile();
+    profile.displayName = "";
+    profile.primaryCategory = "";
+    profile.city = "";
+    profile.avatar = null;
+    profile.tagline = "";
+    profile.bio = "short";
+    profile.activePortfolioItems = 2;
+    profile.services = [{ isActive: true, basePricePaise: 0 }];
+    profile.consents.termsAt = null;
+
+    expect(canPublish(profile).missing).toEqual([
+      { item: "Artist or team name", screen: "/artist/profile/edit#identity" },
+      { item: "Primary category", screen: "/artist/profile/edit#identity" },
+      { item: "City", screen: "/artist/profile/edit#location" },
+      { item: "Profile photo", screen: "/artist/profile/edit#photo" },
+      { item: "Tagline", screen: "/artist/profile/edit#tagline" },
+      { item: "Bio of at least 80 characters", screen: "/artist/profile/edit#bio" },
+      { item: "At least 3 active portfolio items", screen: "/artist/portfolio" },
+      { item: "At least 1 active service with a price", screen: "/artist/services" },
+      { item: "Terms and privacy acceptance", screen: "/artist/profile/edit#terms" },
+    ]);
   });
 });

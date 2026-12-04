@@ -36,7 +36,7 @@ export function InquiryDialog({ artist, trigger, mode = "contact" }: { artist: A
     message: "",
   });
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }));
-  const isOwn = viewer?.id === artist.ownerUserId;
+  const isOwn = artist.viewerIsOwner ?? (Boolean(viewer?.id && artist.ownerUserId && viewer.id === artist.ownerUserId));
 
   const validate = (): Errors => {
     const e: Errors = {};

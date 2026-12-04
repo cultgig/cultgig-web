@@ -49,3 +49,9 @@ environment. `VITE_RAZORPAY_KEY_ID` is public and must never be treated as a sec
 
 Use free plans only: a MongoDB Atlas free cluster, a free API service, and a static frontend host.
 Avoid paid database tiers, add-ons, or provider features until explicitly approved.
+
+## Post-launch: rich social previews
+
+The public artist profile currently sets browser title and description after the frontend loads.
+Add server-side rendering for `/artists/:slug` after launch so crawlers and social platforms receive
+profile-specific Open Graph metadata in the initial HTML response.

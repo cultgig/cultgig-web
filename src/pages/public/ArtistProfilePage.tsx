@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   CalendarCheck,
   ChatCircleText,
@@ -25,17 +25,41 @@ import { DemoBadge } from "@/components/shared/StatusBadge";
 import { RatingStars, UserAvatar } from "@/components/shared/primitives";
 import { ReportDialog } from "@/components/shared/ReportDialog";
 import { SafeImage } from "@/components/shared/SafeImage";
-import { EmptyState, NotFoundState, PageSkeleton } from "@/components/shared/states";
+import { EmptyState, ErrorState, NotFoundState, PageSkeleton } from "@/components/shared/states";
 import { categoryLabel } from "@/data/categories";
 import { formatInr } from "@/domain/money";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
-import { artistRating, averageRatings } from "@/state/selectors";
+import { DomainError, toUserMessage } from "@/domain/errors";
+import type { PublicArtistResult } from "@/services/backend/types";
 import type { PortfolioItem } from "@/types/marketplace";
-import { formatDate, parseDateOnly, toDateOnly } from "@/utils/format";
+import { formatDate, toDateOnly } from "@/utils/format";
 
 const workingModeLabel = { on_site: "On-site", remote: "Remote", both: "On-site and remote" } as const;
+
+function socialHref(value: string | undefined, hosts: string[], baseUrl?: string): string | null {
+  if (!value?.trim()) return null;
+  const raw = value.trim();
+  if (baseUrl && !/^https:\/\//i.test(raw)) {
+    return `${baseUrl}${encodeURIComponent(raw.replace(/^@/, ""))}`;
+  }
+  try {
+    const url = new URL(raw);
+    const hostname = url.hostname.toLowerCase();
+    const isIpAddress = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) || hostname.includes(":");
+    if (
+      url.protocol !== "https:"
+      || (hosts.length > 0 && !hosts.includes(hostname))
+      || (hosts.length === 0 && (!hostname.includes(".") || hostname === "localhost" || isIpAddress))
+      || url.username
+      || url.password
+    ) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
 
 function PortfolioTile({ item, onOpen }: { item: PortfolioItem; onOpen: () => void }) {
   return (
@@ -57,24 +81,76 @@ function PortfolioTile({ item, onOpen }: { item: PortfolioItem; onOpen: () => vo
 }
 
 export function ArtistProfilePage({ slug }: { slug: string }) {
-  const { artists, reviews, viewer, loading } = useMarketplace();
-  const artist = artists.find((a) => a.slug === slug);
+  const { artists, backend } = useMarketplace();
+  const [result, setResult] = useState<PublicArtistResult | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<"not_found" | string | null>(null);
+  const [retry, setRetry] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setLoadError(null);
+    setResult(null);
+    void backend.market.getPublicArtist(slug).then((response) => {
+      if (active) setResult(response);
+    }).catch((error: unknown) => {
+      if (!active) return;
+      setLoadError(error instanceof DomainError && error.code === "not_found"
+        ? "not_found"
+        : toUserMessage(error, "We couldn't load this artist profile."));
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [backend, retry, slug]);
+
+  const publicProfile = result?.artist;
+  const artist = publicProfile
+    ? { ...publicProfile, isSample: false, published: true, createdAt: "", updatedAt: "" }
+    : undefined;
   usePageMeta(artist ? `${artist.displayName}, ${categoryLabel(artist.primaryCategory)}` : "Artist not found", artist?.tagline);
   const [lightbox, setLightbox] = useState<PortfolioItem | null>(null);
 
   if (loading) return <PageSkeleton rows={1} />;
+  if (loadError && loadError !== "not_found") {
+    return <ErrorState description={loadError} onRetry={() => setRetry((value) => value + 1)} />;
+  }
   if (!artist) {
     return <NotFoundState title="This artist profile isn't available" description="The artist may have hidden their profile or changed its address. Explore other artists in the same category." backTo="/explore" backLabel="Explore artists" />;
   }
 
-  const isOwner = viewer?.id === artist.ownerUserId;
-  const artistReviews = reviews.filter((r) => r.artistProfileId === artist.id && r.status === "published");
-  const rating = artistRating(reviews, artist.id);
-  const breakdown = averageRatings(artistReviews);
+  const isOwner = artist.viewerIsOwner === true;
+  const artistReviews = result?.reviews ?? [];
+  const rating = artist.ratingCount > 0 ? { average: artist.ratingAvg, count: artist.ratingCount } : null;
   const similar = artists.filter((a) => a.id !== artist.id && a.published && (a.primaryCategory === artist.primaryCategory || a.city === artist.city)).slice(0, 3);
-  const unavailable = artist.unavailableDates.map(parseDateOnly);
+  const availableDates = new Set(artist.availableDates);
+  const socials = [
+    { label: "Instagram", href: socialHref(artist.socials?.instagram, ["instagram.com", "www.instagram.com"], "https://www.instagram.com/") },
+    { label: "YouTube", href: socialHref(artist.socials?.youtube, ["youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"], "https://www.youtube.com/") },
+    { label: "Website", href: socialHref(artist.socials?.website, [], undefined) },
+  ].filter((social): social is { label: string; href: string } => social.href !== null);
   const today = new Date();
   today.setHours(0, 0, 0, 0);
+
+  async function loadMoreReviews() {
+    if (!result?.nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    setReviewError(null);
+    try {
+      const next = await backend.market.getPublicArtist(slug, result.nextCursor);
+      setResult((current) => current ? {
+        ...next,
+        reviews: [...current.reviews, ...next.reviews],
+      } : next);
+    } catch (error) {
+      setReviewError(toUserMessage(error, "Couldn't load more reviews."));
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   const ctas = (
     <div className="flex flex-col gap-2">
@@ -103,6 +179,12 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
   return (
     <main id="main-content" className="pb-24 lg:pb-14">
       <div className="page-container">
+        {isOwner && (
+          <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand-soft px-4 py-3">
+            <p className="type-label text-ink">This is how clients see you</p>
+            <Button asChild size="sm" variant="outline"><Link to="/artist/profile/edit">Edit profile</Link></Button>
+          </div>
+        )}
         <Breadcrumb className="py-4">
           <BreadcrumbList>
             <BreadcrumbItem>
@@ -188,6 +270,21 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
                   <h2 className="type-h3 text-ink">About</h2>
                   <p className="whitespace-pre-line type-body text-ink-secondary">{artist.bio || "This artist hasn't written a bio yet."}</p>
                 </section>
+                {socials.length > 0 && (
+                  <section className="flex flex-wrap gap-3" aria-label="Artist social links">
+                    {socials.map((social) => (
+                      <a
+                        key={social.label}
+                        href={social.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-11 items-center rounded-full border border-line px-4 type-label text-ink hover:border-brand hover:text-brand"
+                      >
+                        {social.label}
+                      </a>
+                    ))}
+                  </section>
+                )}
                 {artist.specialties && artist.specialties.length > 0 && (
                   <section className="space-y-2">
                     <h2 className="type-h4 text-ink">Specialities</h2>
@@ -290,14 +387,9 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
               </TabsContent>
 
               <TabsContent value="reviews" className="space-y-4 pt-4">
-                {breakdown && (
-                  <div className="grid gap-2 rounded-xl border border-line bg-surface-low p-4 sm:grid-cols-5">
-                    {(["overall", "professionalism", "communication", "quality", "punctuality"] as const).map((k) => (
-                      <div key={k}>
-                        <p className="type-caption capitalize text-ink-secondary">{k}</p>
-                        <p className="type-h4 text-ink">{breakdown[k].toFixed(1)}</p>
-                      </div>
-                    ))}
+                {rating && (
+                  <div className="rounded-xl border border-line bg-surface-low p-4">
+                    <RatingStars value={rating.average} count={rating.count} size={20} />
                   </div>
                 )}
                 {artistReviews.length ? (
@@ -305,12 +397,11 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
                     <article key={r.id} className="rounded-xl border border-line p-4">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <RatingStars value={r.ratings.overall} />
+                          <RatingStars value={r.rating} />
                           <span className="type-label text-ink">{r.reviewerName}</span>
                           <span className="inline-flex items-center gap-1 type-caption text-status-success">
                             <CalendarCheck size={14} aria-hidden /> Verified booking
                           </span>
-                          {r.isSample && <DemoBadge />}
                         </div>
                         <ReportDialog targetType="review" targetId={r.id} targetLabel="this review" trigger={<Button variant="ghost" size="sm">Report</Button>} />
                       </div>
@@ -320,6 +411,12 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
                   ))
                 ) : (
                   <EmptyState compact title="No reviews yet" description="Reviews come only from clients with a completed booking, so new artists start with none." />
+                )}
+                {reviewError && <p role="alert" className="type-body-sm text-status-error">{reviewError}</p>}
+                {result?.nextCursor && (
+                  <Button variant="outline" disabled={loadingMore} onClick={() => void loadMoreReviews()}>
+                    {loadingMore ? "Loading…" : "Load more reviews"}
+                  </Button>
                 )}
               </TabsContent>
             </Tabs>
@@ -338,11 +435,11 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
                 <Calendar
                   mode="multiple"
                   selected={[]}
-                  disabled={(d) => d < today || unavailable.some((u) => toDateOnly(u) === toDateOnly(d))}
+                  disabled={(d) => d < today || !availableDates.has(toDateOnly(d))}
                   className="rounded-lg border border-line p-2"
                   aria-label="Availability calendar. Unavailable dates are disabled."
                 />
-                <p className="mt-2 type-caption text-ink-secondary">Greyed-out dates are unavailable. Confirm your date in the inquiry.</p>
+                <p className="mt-2 type-caption text-ink-secondary">Only available dates are selectable. Confirm your date in the inquiry.</p>
               </div>
             </div>
           </aside>

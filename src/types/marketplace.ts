@@ -108,7 +108,9 @@ export interface PortfolioItem {
 export interface ArtistProfile {
   id: string;
   /** Account that owns and may edit this profile. */
-  ownerUserId: string;
+  ownerUserId?: string;
+  /** Present on the isolated public-profile response; does not expose the owner's ID. */
+  viewerIsOwner?: boolean;
   slug: string;
   isSample: boolean;
   published: boolean;
@@ -123,6 +125,8 @@ export interface ArtistProfile {
   /** Present only on the owner's snapshot; never included in public profile projections. */
   typicalPriceBand?: string;
   city: string;
+  state?: string;
+  socials?: { instagram: string; youtube: string; website: string };
   travelCities: string[];
   travelRadiusKm: number;
   workingMode: WorkingMode;
@@ -142,6 +146,10 @@ export interface ArtistProfile {
   coverAlt: string;
   portfolio: PortfolioItem[];
   packages: ServicePackage[];
+  /** Private owner-only summary computed from the same server publish gate. */
+  publishGate?: import("../domain/canPublish").PublishGateResult;
+  tattooHygieneConfirmedAt?: string | null;
+  slugChangedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

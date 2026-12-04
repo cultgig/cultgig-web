@@ -57,8 +57,10 @@ export default function ArtistDashboardPage() {
           </div>
           {completion.missing.length ? (
             <ul className="mt-3 grid gap-1.5 sm:grid-cols-2">
-              {completion.missing.slice(0, 4).map((m) => (
-                <li key={m} className="type-body-sm text-ink-secondary">• {m}</li>
+              {completion.missing.slice(0, 4).map((missing) => (
+                <li key={missing.item} className="type-body-sm text-ink-secondary">
+                  <Link to={missing.screen} className="hover:text-brand hover:underline">• {missing.item}</Link>
+                </li>
               ))}
             </ul>
           ) : (

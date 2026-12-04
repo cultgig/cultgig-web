@@ -11,6 +11,7 @@ import { getClerkSessionToken, clerkSignOut } from "../../features/auth/sessionT
 import { compressImage, readMediaDuration, validateDuration, validateMediaFile } from "../media";
 import type {
   ArtistOnboardingInput,
+  ArtistProfilePatch,
   AuthApi,
   Backend,
   ClientOnboardingInput,
@@ -18,14 +19,12 @@ import type {
   MarketplaceSnapshot,
   OnboardingCompletion,
   OnboardingProgress,
+  PublicArtistResult,
   SessionProfile,
+  SlugAvailability,
   UploadedMedia,
 } from "./types";
-import type {
-  ArtistProfile,
-  MarketplaceRole,
-  OnboardingState,
-} from "../../types/marketplace";
+import type { MarketplaceRole, OnboardingState } from "../../types/marketplace";
 import { createRpcClient } from "./serverClient";
 
 export interface ApiBackendOptions {
@@ -137,26 +136,26 @@ function notConfigured(method: string): () => Promise<never> {
   };
 }
 
-function toServerProfilePatch(patch: Partial<Omit<
-  ArtistProfile,
-  "id" | "ownerUserId" | "slug" | "isSample" | "createdAt" | "updatedAt"
->>): Record<string, unknown> {
+function toServerProfilePatch(patch: ArtistProfilePatch): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   const directFields = [
+    "slug",
     "displayName",
     "tagline",
     "bio",
     "primaryCategory",
     "secondaryCategories",
     "city",
+    "state",
+    "socials",
+    "travelRadiusKm",
+    "artistFormat",
     "experienceYears",
     "languages",
     "equipmentNotes",
     "avatarUrl",
-    "avatarAlt",
     "coverUrl",
-    "coverAlt",
-    "published",
+    "tattooHygieneConfirmed",
   ] as const;
   for (const field of directFields) {
     const value = patch[field];
@@ -250,8 +249,19 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc("saveClientOnboarding", { input, complete });
     },
     publishProfile: async () => rpc("publishProfile", {}),
+    unpublishProfile: async () => rpc("unpublishProfile", {}),
+    getMyArtistProfile: async () => rpc("getMyArtistProfile", {}),
+    saveArtistProfile: async (patch) => rpc("saveArtistProfile", toServerProfilePatch(patch)),
+    checkSlug: async (slug) => rpc<SlugAvailability>("checkSlug", { slug }),
+    getPublicArtist: async (slug, cursor) => rpc<PublicArtistResult>("getPublicArtist", {
+      slug,
+      ...(cursor ? { cursor } : {}),
+    }),
     updateArtistProfile: async (patch) => {
-      await rpc("updateArtistProfile", toServerProfilePatch(patch));
+      const editable = { ...patch };
+      delete editable.slug;
+      delete editable.tattooHygieneConfirmed;
+      await rpc("updateArtistProfile", toServerProfilePatch(editable));
     },
     upsertServicePackage: async (pkg) => {
       const input: Record<string, unknown> = { ...pkg };

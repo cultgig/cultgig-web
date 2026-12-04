@@ -161,6 +161,70 @@ export interface UploadedMedia {
   bytes: number;
 }
 
+export type ArtistProfilePatch = Partial<Pick<
+  ArtistProfile,
+  | "displayName"
+  | "tagline"
+  | "primaryCategory"
+  | "secondaryCategories"
+  | "city"
+  | "state"
+  | "travelCities"
+  | "travelRadiusKm"
+  | "workingMode"
+  | "artistFormat"
+  | "experienceYears"
+  | "languages"
+  | "bio"
+  | "equipmentNotes"
+  | "avatarUrl"
+  | "coverUrl"
+  | "socials"
+>> & {
+  slug?: string;
+  tattooHygieneConfirmed?: true;
+};
+
+export interface SlugAvailability {
+  slug: string;
+  available: boolean;
+  suggestions: string[];
+  current?: boolean;
+}
+
+export interface PublicArtistReview {
+  id: string;
+  reviewerName: string;
+  rating: number;
+  text: string;
+  createdAt: string;
+}
+
+export type PublicArtistProfile = Omit<
+  ArtistProfile,
+  | "ownerUserId"
+  | "isSample"
+  | "published"
+  | "typicalPriceBand"
+  | "publishGate"
+  | "tattooHygieneConfirmedAt"
+  | "slugChangedAt"
+  | "createdAt"
+  | "updatedAt"
+> & {
+  viewerIsOwner: boolean;
+  ratingAvg: number;
+  ratingCount: number;
+  responseSpeedLabel: string;
+  availableDates: string[];
+};
+
+export interface PublicArtistResult {
+  artist: PublicArtistProfile;
+  reviews: PublicArtistReview[];
+  nextCursor: { createdAt: string; id: string } | null;
+}
+
 export interface MediaApi {
   upload(
     file: File,
@@ -203,7 +267,12 @@ export interface MarketplaceApi {
 
   // Artist profile
   publishProfile(): Promise<{ published: true; missing: [] }>;
-  updateArtistProfile(patch: Partial<Omit<ArtistProfile, "id" | "ownerUserId" | "slug" | "isSample" | "createdAt" | "updatedAt">>): Promise<void>;
+  unpublishProfile(): Promise<{ published: false }>;
+  getMyArtistProfile(): Promise<ArtistProfile>;
+  saveArtistProfile(patch: ArtistProfilePatch): Promise<{ saved: true; publishGate: import("../../domain/canPublish").PublishGateResult }>;
+  updateArtistProfile(patch: ArtistProfilePatch): Promise<void>;
+  checkSlug(slug: string): Promise<SlugAvailability>;
+  getPublicArtist(slug: string, cursor?: { createdAt: string; id: string }): Promise<PublicArtistResult>;
   upsertServicePackage(pkg: ServicePackage): Promise<void>;
   deleteServicePackage(packageId: string): Promise<void>;
   addPortfolioItem(item: Omit<PortfolioItem, "id">): Promise<void>;
