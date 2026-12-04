@@ -19,6 +19,8 @@ import type {
   ArtistProfilePatch,
   AuthApi,
   Backend,
+  BookingDetails,
+  BookingPage,
   ChatConversationListItem,
   ChatMessagePage,
   ClientOnboardingInput,
@@ -375,6 +377,15 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     withdrawProposal: async (_conversationId, proposalId) => {
       await rpc("withdrawOffer", { offerId: proposalId });
     },
+    listMyBookings: async (filters = {}) => rpc<BookingPage>("listMyBookings", filters),
+    getBooking: async (id) => rpc<BookingDetails>("getBooking", { id }),
+    markEventStarted: async (id) => {
+      await rpc("markEventStarted", { id });
+    },
+    markEventCompleted: async (id) => {
+      await rpc("markEventCompleted", { id });
+    },
+    reportProblem: async (id, reason) => rpc<{ disputed: boolean }>("reportProblem", { id, reason }),
     transitionBooking: async (bookingId, to, reason) => {
       await rpc("transitionBooking", { bookingId, to, reason });
     },

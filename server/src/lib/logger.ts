@@ -8,6 +8,7 @@ export const logger = pino({
       "req.headers.cookie",
       "req.headers.x-clerk-signature",
       "req.headers.x-razorpay-signature",
+      "req.headers['x-cron-secret']",
       "req.headers.svix-signature",
       "headers.authorization",
     ],

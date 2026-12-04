@@ -313,10 +313,24 @@ export async function acceptOffer(user: AuthenticatedUser, input: OfferActionInp
     ).exec();
 
     booking.status = "offer_accepted";
+    booking.statusHistory.push({
+      status: "offer_accepted",
+      actorId: new Types.ObjectId(user.id),
+      actorRole: role,
+      note: `Accepted offer v${offer.version} (${formatPaise(offer.amountPaise)}).`,
+      at: now,
+    });
     booking.agreedPaise = offer.amountPaise;
     booking.feeSnapshot = fees;
     await booking.save({ session });
     booking.status = "awaiting_payment";
+    booking.statusHistory.push({
+      status: "awaiting_payment",
+      actorId: null,
+      actorRole: "system",
+      note: `Payment is due within ${AWAITING_PAYMENT_HOURS} hours.`,
+      at: now,
+    });
     booking.awaitingPaymentUntil = new Date(now.valueOf() + AWAITING_PAYMENT_HOURS * 60 * 60 * 1_000);
     booking.version += 1;
     await booking.save({ session });
@@ -479,4 +493,13 @@ export async function withdrawOffer(user: AuthenticatedUser, offerId: string): P
   });
   if (expired) throw new DomainError("expired", "This offer has expired.");
   return { withdrawn: true };
+}
+
+/** Scheduled job: offers nobody answered in time. Safe to run repeatedly. */
+export async function expirePendingOffers(now = new Date()): Promise<number> {
+  const result = await OfferModel.updateMany(
+    { status: "pending", expiresAt: { $lte: now } },
+    { $set: { status: "expired" } },
+  ).exec();
+  return result.modifiedCount;
 }

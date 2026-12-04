@@ -199,6 +199,7 @@ const blockedDateSchema = new Schema({
   bookingId: { type: objectId, ref: "Booking", default: undefined },
 }, timestamped);
 blockedDateSchema.index({ artistId: 1, date: 1, reason: 1, bookingId: 1 }, { unique: true });
+blockedDateSchema.index({ bookingId: 1 }, { sparse: true });
 export const BlockedDateModel = models.BlockedDate ?? model("BlockedDate", blockedDateSchema, "blockedDates");
 
 const gigSchema = new Schema({
@@ -305,6 +306,7 @@ inquirySchema.index(
 );
 inquirySchema.index({ artistId: 1, status: 1, expiresAt: 1, createdAt: -1 });
 inquirySchema.index({ clientId: 1, createdAt: -1 });
+inquirySchema.index({ status: 1, expiresAt: 1 });
 export const InquiryModel = models.Inquiry ?? model("Inquiry", inquirySchema, "inquiries");
 
 const inquiryQuotaSchema = new Schema({
@@ -415,6 +417,7 @@ const offerSchema = new Schema({
 }, timestamped);
 offerSchema.index({ bookingId: 1, version: 1 }, { unique: true });
 offerSchema.index({ bookingId: 1 }, { unique: true, partialFilterExpression: { status: "pending" } });
+offerSchema.index({ status: 1, expiresAt: 1 });
 export const OfferModel = models.Offer ?? model("Offer", offerSchema, "offers");
 
 const feeSnapshotSchema = new Schema({
@@ -424,6 +427,14 @@ const feeSnapshotSchema = new Schema({
   artistCommissionPaise: derivedPaiseField,
   artistPayoutPaise: derivedPaiseField,
   cultgigRevenuePaise: derivedPaiseField,
+}, noIdStrict);
+
+const bookingStatusChangeSchema = new Schema({
+  status: { type: String, required: true, maxlength: 40 },
+  actorId: { type: objectId, ref: "User", default: null },
+  actorRole: { type: String, enum: ["artist", "client", "system", "admin"], required: true },
+  note: { type: String, default: "", maxlength: 600 },
+  at: { type: Date, required: true },
 }, noIdStrict);
 
 const bookingSchema = new Schema({
@@ -442,6 +453,10 @@ const bookingSchema = new Schema({
   feeSnapshot: { type: feeSnapshotSchema, required: true },
   awaitingPaymentUntil: { type: Date, default: null },
   completionDueAt: { type: Date, default: null },
+  completedAt: { type: Date, default: null },
+  /** Set once the payout hold has passed, so the release job never picks the booking up again. */
+  payoutReleasableAt: { type: Date, default: null },
+  statusHistory: { type: [bookingStatusChangeSchema], default: [] },
   cancelledBy: { type: String, enum: ["artist", "client", "system"], default: null },
   cancelReason: { type: String, default: "", maxlength: 600 },
   paymentStatus: { type: String, enum: ["provider_unavailable", "not_collected_demo", "pending", "paid", "failed", "refund_pending", "refunded"], default: "provider_unavailable" },
@@ -456,6 +471,10 @@ bookingSchema.index({ clientId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ artistId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ gigId: 1 });
 bookingSchema.index({ applicationId: 1 });
+bookingSchema.index({ status: 1, awaitingPaymentUntil: 1 });
+bookingSchema.index({ status: 1, eventStartsAt: 1 });
+bookingSchema.index({ status: 1, completionDueAt: 1 });
+bookingSchema.index({ status: 1, paymentStatus: 1, payoutReleasableAt: 1, completedAt: 1 });
 export const BookingModel = models.Booking ?? model("Booking", bookingSchema, "bookings");
 
 const paymentSchema = new Schema({
@@ -560,6 +579,7 @@ const reportSchema = new Schema({
   resolvedBy: { type: objectId, ref: "User", default: null },
 }, timestamped);
 reportSchema.index({ status: 1, createdAt: -1 });
+reportSchema.index({ targetType: 1, targetId: 1, status: 1 });
 export const ReportModel = models.Report ?? model("Report", reportSchema, "reports");
 
 const mediaAssetSchema = new Schema({
@@ -612,6 +632,7 @@ export const EmailLogModel = models.EmailLog ?? model("EmailLog", emailLogSchema
 const jobLockSchema = new Schema({
   name: { type: String, required: true, trim: true, maxlength: 120 },
   lockedUntil: { type: Date, required: true },
+  owner: { type: String, default: "", maxlength: 64 },
 }, timestamped);
 jobLockSchema.index({ name: 1 }, { unique: true });
 jobLockSchema.index({ lockedUntil: 1 });

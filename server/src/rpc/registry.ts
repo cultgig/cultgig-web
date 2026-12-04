@@ -5,7 +5,8 @@ import { INQUIRY_DECLINE_REASON_KEYS } from "../../../src/domain/inquiries";
 import { DomainError } from "../lib/errors";
 import { applyToGig, listMyApplications, withdrawApplication } from "../modules/applications/actions";
 import { createInquiry, listMyInquiries, respondToInquiry } from "../modules/inquiries/actions";
-import { transitionBooking } from "../modules/bookings/actions";
+import { markEventCompleted, markEventStarted, reportProblem, transitionBooking } from "../modules/bookings/actions";
+import { getBooking, listMyBookings } from "../modules/bookings/queries";
 import {
   acceptOffer,
   declineOffer,
@@ -138,6 +139,7 @@ const text = (max: number) => z.string().trim().max(max);
 const requiredText = (max: number) => z.string().trim().min(1).max(max);
 const objectId = z.string().trim().regex(/^[a-f\d]{24}$/i, "Expected a valid resource id.");
 const actionObject = <T extends z.ZodRawShape>(shape: T) => z.object(shape).strict();
+const bookingStatus = z.enum(["inquiry", "proposal_received", "negotiating", "offer_accepted", "awaiting_payment", "confirmed", "in_progress", "completion_pending", "completed", "cancelled", "disputed"]);
 const emptyInput = actionObject({});
 const roleInput = actionObject({ role: z.enum(["artist", "client"]) });
 const acceptTermsInput = actionObject({
@@ -594,16 +596,52 @@ const actions = [
     },
   }),
   defineAction({
+    name: "listMyBookings",
+    roles: ["artist", "client"],
+    input: actionObject({
+      status: z.union([bookingStatus, z.array(bookingStatus).min(1).max(11)]).optional(),
+      role: z.enum(["artist", "client"]).optional(),
+      month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+      cursor: z.string().max(60).optional(),
+    }),
+    async handler(context, input) {
+      return listMyBookings(requireUser(context), input);
+    },
+  }),
+  defineAction({
     name: "getBooking",
     roles: ["artist", "client"],
-    input: actionObject({ bookingId: objectId }),
+    input: actionObject({ id: objectId }),
     async handler(context, input) {
-      const user = requireUser(context);
-      await assertOwnsBooking(input.bookingId, user);
-      return BookingModel.findById(input.bookingId)
-        .select("artistId clientId gigId applicationId inquiryId serviceId status eventDate eventStartsAt city agreedPaise paymentStatus version createdAt updatedAt")
-        .lean().exec();
+      return getBooking(requireUser(context), input.id);
     },
+  }),
+  defineAction({
+    name: "markEventStarted",
+    roles: ["artist"],
+    input: actionObject({ id: objectId }),
+    async handler(context, input) {
+      return markEventStarted(requireUser(context), input.id);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "markEventCompleted",
+    roles: ["artist"],
+    input: actionObject({ id: objectId }),
+    async handler(context, input) {
+      return markEventCompleted(requireUser(context), input.id);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "reportProblem",
+    roles: ["artist", "client"],
+    input: actionObject({ id: objectId, reason: requiredText(500) }),
+    async handler(context, input) {
+      return reportProblem(requireUser(context), input.id, input.reason);
+    },
+    write: true,
   }),
   defineAction({
     name: "getPayout",
@@ -1157,7 +1195,7 @@ const actions = [
     roles: ["artist", "client"],
     input: actionObject({
       bookingId: objectId,
-      to: z.enum(["inquiry", "proposal_received", "negotiating", "offer_accepted", "awaiting_payment", "confirmed", "in_progress", "completion_pending", "completed", "cancelled", "disputed"]),
+      to: bookingStatus,
       reason: text(500).optional(),
     }),
     async handler(context, input) {

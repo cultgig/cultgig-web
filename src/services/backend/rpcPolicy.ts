@@ -15,6 +15,7 @@ export const IDEMPOTENT_RPC_ACTIONS = [
   "getService",
   "getApplication",
   "getBooking",
+  "listMyBookings",
   "getPayout",
   "getConversationMessages",
   "cancelMedia",

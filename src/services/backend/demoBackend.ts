@@ -11,7 +11,16 @@
 import { DEMO_DATA_VERSION, createDemoSeed, defaultSettings, type DemoDatabase } from "../../data/demoSeed";
 import { assertApplicationDraft, COVER_NOTE_MAX, DAILY_APPLICATION_LIMIT } from "../../domain/applications";
 import { OFFER_EXPIRY_HOURS } from "../../domain/timers";
-import { assertTransition, BOOKING_STATUS_LABELS, bookingRoleFor, type BookingActor } from "../../domain/bookings";
+import {
+  assertTransition,
+  BOOKING_STATUS_LABELS,
+  bookingActions,
+  bookingRoleFor,
+  canRevealContacts,
+  canTransition,
+  isOfferStage,
+  type BookingActor,
+} from "../../domain/bookings";
 import { scoreGigMatch } from "../../domain/gigs";
 import { canPublish } from "../../domain/canPublish";
 import { addCalendarDays, calendarDayDistance, isDateBookable, istDateOnly } from "../../domain/availability";
@@ -32,6 +41,7 @@ import {
 } from "../../domain/proposals";
 import type {
   ArtistProfile,
+  BookingLifecycleStatus,
   BookingRecord,
   EventGig,
   GigApplication,
@@ -48,6 +58,7 @@ import { compressImage, readMediaDuration, validateDuration, validateMediaFile }
 import type {
   AuthApi,
   Backend,
+  BookingListItem,
   MarketplaceApi,
   MarketplaceSnapshot,
   OnboardingProgress,
@@ -452,6 +463,56 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     const booking = db.bookings.find((b) => b.id === bookingId);
     if (!booking || !bookingRoleFor(booking, viewer.id)) throw new DomainError("not_found", "Booking not found.");
     return booking;
+  }
+
+  function moveBooking(db: DemoDatabase, booking: BookingRecord, viewer: UserAccount, to: BookingLifecycleStatus, reason?: string) {
+    const role = bookingRoleFor(booking, viewer.id)!;
+    assertTransition(booking, to, role, reason);
+    const ts = now();
+    booking.status = to;
+    booking.updatedAt = ts;
+    if (to === "cancelled") booking.cancellationReason = clean(reason ?? "", 600);
+    booking.timeline.push({ id: id("tl"), status: to, actorUserId: viewer.id, actorName: viewer.displayName, note: clean(reason ?? "", 600), createdAt: ts });
+    const thread = db.conversations.find((c) => c.id === booking.conversationId);
+    if (thread) systemMessage(thread, `${viewer.displayName} moved the booking to "${BOOKING_STATUS_LABELS[to]}".${reason ? ` Reason: ${clean(reason, 300)}` : ""}`);
+    const other = role === "client" ? booking.artistUserId : booking.clientUserId;
+    notify(db, other, "booking", `Booking ${BOOKING_STATUS_LABELS[to].toLowerCase()}`, booking.title, `/bookings/${booking.id}`);
+    if (to === "completed") notify(db, booking.clientUserId, "review", "How did it go?", `Leave a review for ${booking.artistName}`, `/bookings/${booking.id}`);
+    audit(db, viewer.id, `booking.${to}`, "booking", booking.id, reason ?? "");
+  }
+
+  function fileProblem(db: DemoDatabase, booking: BookingRecord, viewer: UserAccount, reason: string): { disputed: boolean } {
+    const details = clean(reason, 500);
+    if (details.length < 5) throw new DomainError("invalid_input", "Describe the problem in 5 to 500 characters.");
+    if (isOfferStage(booking.status)) throw new DomainError("invalid_transition", "Nothing is booked yet. Use the report option in your conversation.");
+    const open = db.reports.some((r) => r.reporterUserId === viewer.id && r.targetType === "booking" && r.targetId === booking.id && r.status === "open");
+    if (!open) {
+      db.reports.unshift({ id: id("report"), reporterUserId: viewer.id, targetType: "booking", targetId: booking.id, reason: "booking_problem", details, status: "open", createdAt: now() });
+      db.supportTickets.unshift({ id: id("ticket"), userId: viewer.id, issueType: "dispute", bookingReference: booking.id, name: viewer.displayName, email: viewer.email, message: details, status: "recorded_demo", createdAt: now() });
+    }
+    if (!canTransition(booking, "disputed", bookingRoleFor(booking, viewer.id)!)) return { disputed: booking.status === "disputed" };
+    moveBooking(db, booking, viewer, "disputed", details);
+    return { disputed: true };
+  }
+
+  function bookingItem(booking: BookingRecord, viewer: UserAccount): BookingListItem {
+    const viewerRole = bookingRoleFor(booking, viewer.id)!;
+    return {
+      id: booking.id,
+      isSample: booking.isSample,
+      title: booking.title,
+      status: booking.status,
+      paymentStatus: booking.paymentStatus,
+      viewerRole,
+      otherPartyName: viewerRole === "artist" ? booking.clientName : booking.artistName,
+      eventDate: booking.eventDate,
+      eventTime: "",
+      city: booking.city,
+      amountPaise: viewerRole === "client" ? booking.grossAmountPaise : booking.artistSharePaise,
+      // Demo mode runs no timers, so it promises no deadlines.
+      paymentDueAt: null,
+      completionDueAt: null,
+    };
   }
 
   function actorFor(thread: ConversationThread, viewer: UserAccount): ProposalActor {
@@ -2136,25 +2197,100 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
 
     /* Bookings ----------------------------------------------------- */
 
+    async listMyBookings(filters = {}) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view your bookings.");
+      const mine = db.bookings.filter((b) => {
+        const role = bookingRoleFor(b, viewer.id);
+        return role !== null && (!filters.role || filters.role === role);
+      });
+      const counts: Partial<Record<BookingLifecycleStatus, number>> = {};
+      for (const booking of mine) counts[booking.status] = (counts[booking.status] ?? 0) + 1;
+      const statuses = filters.status === undefined ? [] : [filters.status].flat();
+      const newestFirst = !filters.month && statuses.length > 0 && statuses.every((status) => status === "completed" || status === "cancelled");
+      const matching = mine
+        .filter((b) => (!statuses.length || statuses.includes(b.status)) && (!filters.month || b.eventDate.startsWith(filters.month)))
+        .sort((a, b) => (a.eventDate.localeCompare(b.eventDate) || a.id.localeCompare(b.id)) * (newestFirst ? -1 : 1));
+      const start = filters.cursor ? matching.findIndex((b) => b.id === filters.cursor) + 1 : 0;
+      const page = matching.slice(start, start + 20);
+      return {
+        items: page.map((b) => bookingItem(b, viewer)),
+        nextCursor: matching.length > start + 20 ? page.at(-1)?.id ?? null : null,
+        counts,
+      };
+    },
+
+    async getBooking(bookingId) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view this booking.");
+      const booking = findBooking(db, bookingId, viewer);
+      const role = bookingRoleFor(booking, viewer.id)!;
+      const thread = db.conversations.find((c) => c.id === booking.conversationId);
+      const other = db.users.find((u) => u.id === (role === "artist" ? booking.clientUserId : booking.artistUserId));
+      const item = bookingItem(booking, viewer);
+      return {
+        ...item,
+        conversationId: thread?.id ?? null,
+        artistSlug: booking.artistSlug,
+        money: {
+          agreedPaise: booking.grossAmountPaise,
+          feePaise: role === "client" ? booking.platformFeePaise : booking.grossAmountPaise - booking.artistSharePaise,
+          netPaise: item.amountPaise,
+        },
+        offerVersion: booking.acceptedProposalVersion,
+        duration: booking.duration,
+        deliverables: booking.deliverables,
+        inclusions: booking.inclusions,
+        exclusions: booking.exclusions,
+        cancellationTerms: booking.cancellationTerms,
+        cancellationReason: booking.cancellationReason,
+        timeline: booking.timeline,
+        contact: canRevealContacts(booking.status, thread?.contactsUnlocked === true) && other
+          ? { email: other.email, phone: other.contactPhone || null }
+          : null,
+        problemReported: db.reports.some((r) => r.reporterUserId === viewer.id && r.targetType === "booking" && r.targetId === booking.id && r.status === "open"),
+        actions: bookingActions(
+          { status: booking.status, eventDate: booking.eventDate, eventStartsAt: null },
+          role,
+          clock(),
+          { enforceEventTiming: false },
+        ),
+      };
+    },
+
+    async markEventStarted(bookingId) {
+      mutate((db, viewer) => {
+        const booking = findBooking(db, bookingId, viewer);
+        if (bookingRoleFor(booking, viewer.id) !== "artist") throw new DomainError("forbidden", "Only the artist can mark the event started.");
+        if (booking.status !== "in_progress") moveBooking(db, booking, viewer, "in_progress");
+      });
+    },
+
+    async markEventCompleted(bookingId) {
+      mutate((db, viewer) => {
+        const booking = findBooking(db, bookingId, viewer);
+        if (bookingRoleFor(booking, viewer.id) !== "artist") throw new DomainError("forbidden", "Only the artist can mark the event completed.");
+        if (booking.status === "completion_pending") return;
+        if (booking.status === "confirmed") moveBooking(db, booking, viewer, "in_progress");
+        moveBooking(db, booking, viewer, "completion_pending");
+      });
+    },
+
+    async reportProblem(bookingId, reason) {
+      return mutate((db, viewer) => fileProblem(db, findBooking(db, bookingId, viewer), viewer, reason));
+    },
+
     async transitionBooking(bookingId, to, reason) {
       mutate((db, viewer) => {
         const booking = findBooking(db, bookingId, viewer);
-        const role = bookingRoleFor(booking, viewer.id)!;
-        assertTransition(booking, to, role, reason);
-        const ts = now();
-        booking.status = to;
-        booking.updatedAt = ts;
-        if (to === "cancelled") booking.cancellationReason = clean(reason ?? "", 600);
-        booking.timeline.push({ id: id("tl"), status: to, actorUserId: viewer.id, actorName: viewer.displayName, note: clean(reason ?? "", 600), createdAt: ts });
-        const thread = db.conversations.find((c) => c.id === booking.conversationId);
-        if (thread) systemMessage(thread, `${viewer.displayName} moved the booking to "${BOOKING_STATUS_LABELS[to]}".${reason ? ` Reason: ${clean(reason, 300)}` : ""}`);
-        const other = role === "client" ? booking.artistUserId : booking.clientUserId;
-        notify(db, other, "booking", `Booking ${BOOKING_STATUS_LABELS[to].toLowerCase()}`, booking.title, `/bookings/${booking.id}`);
-        if (to === "completed") notify(db, booking.clientUserId, "review", "How did it go?", `Leave a review for ${booking.artistName}`, `/bookings/${booking.id}`);
         if (to === "disputed") {
-          db.supportTickets.unshift({ id: id("ticket"), userId: viewer.id, issueType: "dispute", bookingReference: booking.id, name: viewer.displayName, email: viewer.email, message: clean(reason ?? "", 2000), status: "recorded_demo", createdAt: ts });
+          assertTransition(booking, to, bookingRoleFor(booking, viewer.id)!, reason);
+          fileProblem(db, booking, viewer, reason ?? "");
+          return;
         }
-        audit(db, viewer.id, `booking.${to}`, "booking", booking.id, reason ?? "");
+        moveBooking(db, booking, viewer, to, reason);
       });
     },
 

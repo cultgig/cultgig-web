@@ -9,7 +9,8 @@ import { clerkAuthMiddleware } from "./middleware/auth";
 import { globalRateLimit } from "./middleware/rateLimit";
 import { DomainError } from "./lib/errors";
 import { healthRouter } from "./routes/health";
-import { jobsRouter } from "./routes/jobs";
+import { createJobsRouter } from "./routes/jobs";
+import { createOpportunisticSweep, type SweepOptions } from "./modules/jobs/sweep";
 import { mediaRouter } from "./routes/media";
 import { createWebhooksRouter } from "./routes/webhooks";
 import { rpcRouter } from "./rpc/router";
@@ -20,6 +21,8 @@ export function createApp(options: {
   authDependencies?: AuthDependencies;
   clerkWebhookSecret?: string;
   mediaDependencies?: MediaCloudinaryAdapter;
+  /** Defaults to on, except under test. */
+  opportunisticSweep?: SweepOptions | false;
 } = {}) {
   const app = express();
   app.disable("x-powered-by");
@@ -45,13 +48,15 @@ export function createApp(options: {
     },
   }));
   app.use(globalRateLimit);
+  const sweep = options.opportunisticSweep ?? (env.NODE_ENV === "test" ? false : {});
+  if (sweep) app.use(createOpportunisticSweep(sweep));
 
   app.use("/webhooks", express.raw({ type: "application/json", limit: "100kb" }), createWebhooksRouter(options.clerkWebhookSecret));
 
   app.use(express.json({ limit: "100kb" }));
   app.use("/health", healthRouter);
   app.use("/api/rpc", rpcRouter);
-  app.use("/internal/jobs", jobsRouter);
+  app.use("/internal/jobs", createJobsRouter());
   app.use("/api/media", mediaRouter);
 
   app.use((_request, _response, next) => {

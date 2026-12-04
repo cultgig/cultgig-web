@@ -1,4 +1,5 @@
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
+import type { BookingActionFlags } from "../../domain/bookings";
 import type { GigDraftInput } from "../../domain/gigs";
 import type { MediaPurpose } from "../../domain/mediaLimits";
 import type {
@@ -6,6 +7,7 @@ import type {
   ArtistProfile,
   BookingLifecycleStatus,
   BookingRecord,
+  BookingTimelineEvent,
   ChatMessage,
   ClientProfile,
   ConversationThread,
@@ -16,6 +18,7 @@ import type {
   MarketplaceNotification,
   MarketplaceRole,
   OnboardingState,
+  PaymentStatus,
   PortfolioItem,
   PortfolioMediaType,
   CategorySlug,
@@ -389,6 +392,59 @@ export interface InquiryResponseResult {
   bookingId?: string;
 }
 
+export interface BookingListFilters {
+  status?: BookingLifecycleStatus | BookingLifecycleStatus[];
+  /** Limit to bookings where the viewer is the artist, or the client. */
+  role?: MarketplaceRole;
+  /** `YYYY-MM`, for the calendar view. */
+  month?: string;
+  cursor?: string;
+}
+
+export interface BookingListItem {
+  id: string;
+  isSample: boolean;
+  title: string;
+  status: BookingLifecycleStatus;
+  paymentStatus: PaymentStatus;
+  viewerRole: MarketplaceRole;
+  otherPartyName: string;
+  eventDate: string;
+  /** `HH:mm` in IST; empty when unknown. */
+  eventTime: string;
+  city: string;
+  /** What the viewer pays (client) or receives (artist). */
+  amountPaise: number;
+  paymentDueAt: string | null;
+  completionDueAt: string | null;
+}
+
+export interface BookingPage {
+  items: BookingListItem[];
+  nextCursor: string | null;
+  /** Totals per status for the chosen role, across all pages. */
+  counts: Partial<Record<BookingLifecycleStatus, number>>;
+}
+
+export interface BookingDetails extends BookingListItem {
+  conversationId: string | null;
+  artistSlug: string;
+  money: { agreedPaise: number; feePaise: number; netPaise: number };
+  offerVersion: number | null;
+  duration: string;
+  deliverables: string;
+  inclusions: string[];
+  exclusions: string[];
+  cancellationTerms: string;
+  cancellationReason: string | null;
+  timeline: BookingTimelineEvent[];
+  /** The other participant's details. Null until the booking is confirmed and contacts are unlocked. */
+  contact: { email: string; phone: string | null } | null;
+  /** The viewer has an open problem report on this booking. */
+  problemReported: boolean;
+  actions: BookingActionFlags;
+}
+
 export type GigSort = "best_match" | "newest" | "closing_soon" | "highest_budget";
 
 export interface OpenGigFilters {
@@ -500,6 +556,12 @@ export interface MarketplaceApi {
   withdrawProposal(conversationId: string, proposalId: string): Promise<void>;
 
   // Bookings & payments
+  listMyBookings(filters?: BookingListFilters): Promise<BookingPage>;
+  getBooking(bookingId: string): Promise<BookingDetails>;
+  markEventStarted(bookingId: string): Promise<void>;
+  markEventCompleted(bookingId: string): Promise<void>;
+  /** Records a report for support; also opens a dispute when work is under way. */
+  reportProblem(bookingId: string, reason: string): Promise<{ disputed: boolean }>;
   transitionBooking(bookingId: string, to: BookingLifecycleStatus, reason?: string): Promise<void>;
   /** Demo mode only: confirm without collecting money. Production confirmation comes from a verified payment webhook. */
   confirmBookingWithoutPayment(bookingId: string): Promise<void>;
