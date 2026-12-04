@@ -1,5 +1,9 @@
 import { Types } from "mongoose";
 import { z } from "zod";
+import {
+  getPublicEventSpecialtyChips,
+  getPublicSpecialtyChips,
+} from "../../../src/domain/onboardingQuestions";
 import { DomainError } from "../lib/errors";
 import { acceptTerms, addRole, deleteAccount, me, setActiveRole } from "../modules/auth/actions";
 import {
@@ -380,6 +384,8 @@ const actions = [
         bio: profile.bio,
         primaryCategory: profile.primaryCategory,
         secondaryCategories: profile.secondaryCategories,
+        specialties: getPublicSpecialtyChips(profile.quickAnswers, profile.primaryCategory),
+        eventSpecialtyChips: getPublicEventSpecialtyChips(profile.quickAnswers),
         city: profile.city,
         state: profile.state,
         serviceCities: profile.serviceCities,

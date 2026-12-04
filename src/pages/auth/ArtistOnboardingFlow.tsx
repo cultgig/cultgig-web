@@ -3,18 +3,23 @@ import { ArrowLeft, ArrowRight, CheckCircle, UserCircle } from "@phosphor-icons/
 import { LabeledCheckboxGroup } from "@/components/artist/editors";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Field, StepProgress, UserAvatar } from "@/components/shared/primitives";
 import { categoryLabel, creativeCategories, indianCities } from "@/data/categories";
 import {
-  ONBOARDING_CATEGORY_GROUPS,
   ONBOARDING_CATEGORIES,
-  ONBOARDING_COMMON_QUESTION_KEYS,
-  ONBOARDING_OPTION_LABELS,
-  ONBOARDING_QUESTION_LABELS,
-  ONBOARDING_QUESTION_OPTIONS as options,
-  TATTOO_CONFIRMATION_KEYS,
+  ONBOARDING_CORE_QUESTIONS,
+  ONBOARDING_TATTOO_HYGIENE,
+  getOnboardingQuestionPages,
+  isOnboardingQuestionAnswered,
+  isOutsideTypicalPriceBand,
+  onboardingOptionLabel,
+  type OnboardingCategory,
+  type OnboardingQuestionDefinition,
 } from "@/domain/onboardingQuestions";
 import { toUserMessage } from "@/domain/errors";
 import { usePageMeta } from "@/hooks/usePageMeta";
@@ -35,15 +40,30 @@ const STEPS = [
   "Terms & review",
 ];
 
-const COMMON_QUESTIONS = ONBOARDING_COMMON_QUESTION_KEYS.map(
-  (key) => [key, ONBOARDING_QUESTION_LABELS[key] ?? key] as const,
-);
-
 const DEFAULT_WEEKLY = Array.from({ length: 7 }, (_, day) => ({ day, available: day < 5 }));
 
 function optionLabel(value: string): string {
-  return ONBOARDING_OPTION_LABELS[value]
-    ?? value.split("_").map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(" ");
+  return onboardingOptionLabel(value);
+}
+
+function firstIncompleteQuestionPage(answers: Record<string, unknown>, category: OnboardingCategory): number {
+  const pages = getOnboardingQuestionPages(category);
+  const firstIncomplete = pages.findIndex((questions) => questions.some((question) => (
+    !isOnboardingQuestionAnswered(question, answers[question.key])
+  )));
+  if (firstIncomplete >= 0) return firstIncomplete;
+  return category === "tattoo-artists"
+    && ONBOARDING_TATTOO_HYGIENE.some(({ key }) => answers[key] !== true)
+    ? 2
+    : 2;
+}
+
+function questionError(question: OnboardingQuestionDefinition, answer: unknown): string {
+  if (question.kind === "multi" && Array.isArray(answer) && question.maxSelections && answer.length > question.maxSelections) {
+    return `Choose no more than ${question.maxSelections} options.`;
+  }
+  if (question.kind === "text") return `Use ${question.minLength}–${question.maxLength} characters of plain text.`;
+  return question.kind === "multi" ? "Choose at least one option." : "Choose an option.";
 }
 
 function validSocialUrl(value: string, allowedHosts?: readonly string[]): boolean {
@@ -96,35 +116,6 @@ function singleAnswer(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
-function requiredAnswerKeys(category: string): string[] {
-  const common = COMMON_QUESTIONS.map(([key]) => key);
-  const group = ONBOARDING_CATEGORY_GROUPS[category as keyof typeof ONBOARDING_CATEGORY_GROUPS];
-  if (group === "music_dj") return [...common, "genres", "equipment", "setLength"];
-  if (group === "photo_video") return [...common, "styles", "deliverables", "deliveryTime"];
-  if (group === "makeup_mehendi_saree") return [...common, "services", "workLocation", "trial"];
-  if (group === "dance") return [...common, "styles", "format", "maxGroupSize"];
-  if (group === "tattoo_and_painters") {
-    if (category === "tattoo-artists") {
-      return [...common, "kind", "sterileSingleUseNeedlesAndGloves", "sanitizedEquipmentAndWorkspace", "clients18OrAbove"];
-    }
-    return [...common, "kind"];
-  }
-  if (category === "decorators-and-florists") return [...common, "kind", "styles", "setupTime"];
-  if (category === "emcees-and-event-hosts") return [...common, "kind", "languages", "format"];
-  if (category === "models-and-fashion-talent") return [...common, "kind", "shootTypes"];
-  return [...common, "kind", "other"];
-}
-
-function categoryKind(category: string): string {
-  if (category === "tattoo-artists") return "tattoo";
-  if (category === "wall-art-and-murals") return "mural_painter";
-  if (category === "painters-and-illustrators") return "portrait_or_live_painter";
-  if (category === "decorators-and-florists") return "decorator";
-  if (category === "emcees-and-event-hosts") return "host_anchor";
-  if (category === "models-and-fashion-talent") return "model";
-  return "other";
-}
-
 export function ArtistOnboardingFlow() {
   usePageMeta("Set up your artist profile");
   const { viewer, backend, run } = useMarketplace();
@@ -138,6 +129,7 @@ export function ArtistOnboardingFlow() {
     maxBookingsPerDay: 1,
   });
   const [step, setStep] = useState(2);
+  const [quickPage, setQuickPage] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -167,6 +159,12 @@ export function ArtistOnboardingFlow() {
       }
       setProgress(result);
       setProfile(result.profile);
+      if (ONBOARDING_CATEGORIES.includes(result.profile.primaryCategory as OnboardingCategory)) {
+        setQuickPage(firstIncompleteQuestionPage(
+          result.profile.quickAnswers,
+          result.profile.primaryCategory as OnboardingCategory,
+        ));
+      }
       setServices(result.services.map((service) => ({
         ...service,
         id: service.id ?? service._id,
@@ -207,6 +205,7 @@ export function ArtistOnboardingFlow() {
       ...current,
       quickAnswers: { ...current.quickAnswers, [key]: value },
     }));
+    setErrorsState((current) => ({ ...current, [key]: "" }));
     setSaved(false);
   };
 
@@ -219,21 +218,19 @@ export function ArtistOnboardingFlow() {
       if (!profile.state.trim()) errors.state = "Add your state.";
     }
     if (forStep === 3) {
-      for (const key of requiredAnswerKeys(profile.primaryCategory)) {
-        const answer = profile.quickAnswers[key];
-        if (key === "eventSpecialties") {
-          if (multiAnswer(answer).length === 0) errors[key] = "Choose at least one event type.";
-          else if (multiAnswer(answer).length > 3) errors[key] = "Choose no more than 3 event types.";
-        } else if (key === "sterileSingleUseNeedlesAndGloves" || key === "sanitizedEquipmentAndWorkspace" || key === "clients18OrAbove") {
-          if (answer !== true) errors[key] = "Confirm this safety requirement.";
-        } else if (key === "other") {
-          if (typeof answer !== "string" || answer.trim().length < 20 || answer.trim().length > 80) {
-            errors[key] = "Describe your creative work in 20–80 characters.";
-          } else if (/[<>]/.test(answer)) errors[key] = "Use plain text only.";
-        } else if (Array.isArray(answer)) {
-          if (answer.length === 0) errors[key] = "Choose at least one option.";
-        } else if (!singleAnswer(answer)) {
-          errors[key] = "Choose an option.";
+      const category = ONBOARDING_CATEGORIES.includes(profile.primaryCategory as OnboardingCategory)
+        ? profile.primaryCategory as OnboardingCategory
+        : ONBOARDING_CATEGORIES[0];
+      const questions = getOnboardingQuestionPages(category)[quickPage] ?? [];
+      for (const question of questions) {
+        const answer = profile.quickAnswers[question.key];
+        if (!isOnboardingQuestionAnswered(question, answer)) {
+          errors[question.key] = questionError(question, answer);
+        }
+      }
+      if (quickPage === 2 && category === "tattoo-artists") {
+        for (const { key } of ONBOARDING_TATTOO_HYGIENE) {
+          if (profile.quickAnswers[key] !== true) errors[key] = "Confirm this hygiene requirement.";
         }
       }
     }
@@ -320,18 +317,78 @@ export function ArtistOnboardingFlow() {
     return { termsAccepted: true, privacyAccepted: true };
   };
 
+  const acceptProgress = (result: OnboardingProgress) => {
+    setProgress(result);
+    setProfile(result.profile);
+    setServices(result.services.map((service) => ({
+      ...service,
+      id: service.id ?? service._id,
+    })));
+    setAvailability(result.availability);
+  };
+
   const persistStep = async (forStep: number, partial = false): Promise<boolean> => {
     const result = await run(
       (api) => api.market.saveOnboardingStep(forStep, dataForStep(forStep, partial)),
       { silent: false },
     );
     if (!result) return false;
-    setProgress(result);
+    acceptProgress(result);
     setSaved(true);
     return true;
   };
 
+  const persistQuickPage = async (page: number): Promise<boolean> => {
+    const category = ONBOARDING_CATEGORIES.includes(profile.primaryCategory as OnboardingCategory)
+      ? profile.primaryCategory as OnboardingCategory
+      : ONBOARDING_CATEGORIES[0];
+    const questions = getOnboardingQuestionPages(category)[page] ?? [];
+    const keys = [
+      ...questions.map((question) => question.key),
+      ...(page === 2 && category === "tattoo-artists"
+        ? ONBOARDING_TATTOO_HYGIENE.map(({ key }) => key)
+        : []),
+    ];
+    const data = Object.fromEntries(keys.flatMap((key) => (
+      profile.quickAnswers[key] === undefined ? [] : [[key, profile.quickAnswers[key]]]
+    )));
+    if (Object.keys(data).length === 0) return true;
+    const result = await run(
+      (api) => api.market.saveOnboardingStep(3, data),
+      { silent: false },
+    );
+    if (!result) return false;
+    acceptProgress(result);
+    setSaved(true);
+    return true;
+  };
+
+  const advanceQuickPage = async () => {
+    setShowErrors(true);
+    const validationErrors = validateStep(3);
+    setErrorsState(validationErrors);
+    if (Object.keys(validationErrors).length > 0) return;
+    setBusy(true);
+    try {
+      if (!await persistQuickPage(quickPage)) return;
+      setShowErrors(false);
+      setErrorsState({});
+      if (quickPage < 2) {
+        setQuickPage((current) => current + 1);
+      } else {
+        setStep(4);
+      }
+      window.scrollTo({ top: 0 });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const goNext = async () => {
+    if (step === 3) {
+      await advanceQuickPage();
+      return;
+    }
     setShowErrors(true);
     const errors = validateStep(step);
     setErrorsState(errors);
@@ -362,6 +419,17 @@ export function ArtistOnboardingFlow() {
 
   const saveLater = async (event: MouseEvent<HTMLAnchorElement>) => {
     event.preventDefault();
+    if (step === 3) {
+      setBusy(true);
+      try {
+        if (await persistQuickPage(quickPage)) {
+          navigate(safeNextPath(query.get("next"), "/artist/dashboard"));
+        }
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
     setShowErrors(true);
     const validationErrors = validateStep(step);
     setErrorsState(validationErrors);
@@ -377,6 +445,12 @@ export function ArtistOnboardingFlow() {
   };
 
   const goBack = () => {
+    if (step === 3 && quickPage > 0) {
+      setQuickPage((current) => current - 1);
+      setShowErrors(false);
+      setSaved(false);
+      return;
+    }
     if (step === 2) {
       navigate("/onboarding");
       return;
@@ -397,12 +471,21 @@ export function ArtistOnboardingFlow() {
     if (category !== profile.primaryCategory && Object.keys(profile.quickAnswers).length > 0) {
       if (!window.confirm("Changing your category clears the quick-question answers. Continue?")) return;
       const commonAnswers = Object.fromEntries(
-        COMMON_QUESTIONS.map(([key]) => [key, profile.quickAnswers[key]])
+        ONBOARDING_CORE_QUESTIONS.map((question) => [question.key, profile.quickAnswers[question.key]])
           .filter(([, answer]) => answer !== undefined),
       );
       setProfile((current) => ({ ...current, primaryCategory: category, quickAnswers: commonAnswers }));
     } else {
       setProfile((current) => ({ ...current, primaryCategory: category }));
+    }
+    if (ONBOARDING_CATEGORIES.includes(category as OnboardingCategory)) {
+      const answers = category !== profile.primaryCategory
+        ? Object.fromEntries(
+          ONBOARDING_CORE_QUESTIONS.map((question) => [question.key, profile.quickAnswers[question.key]])
+            .filter(([, answer]) => answer !== undefined),
+        )
+        : profile.quickAnswers;
+      setQuickPage(firstIncompleteQuestionPage(answers, category as OnboardingCategory));
     }
     setSaved(false);
     setCompletion(null);
@@ -450,36 +533,98 @@ export function ArtistOnboardingFlow() {
     setSaved(false);
   };
 
-  const answerField = (key: string, label: string, choices: readonly string[], error?: string) => (
-    <Field key={key} id={`ob-answer-${key}`} label={label} required error={showErrors ? error : undefined}>
-      <Select value={singleAnswer(profile.quickAnswers[key])} onValueChange={(value) => setAnswer(key, value)}>
-        <SelectTrigger id={`ob-answer-${key}`} className="min-h-11" onBlur={() => validateOnBlur(3)}>
-          <SelectValue placeholder="Choose one" />
-        </SelectTrigger>
-        <SelectContent>
-          {choices.map((choice) => <SelectItem key={choice} value={choice}>{optionLabel(choice)}</SelectItem>)}
-        </SelectContent>
-      </Select>
-    </Field>
-  );
+  const renderQuickQuestion = (question: OnboardingQuestionDefinition) => {
+    const error = showErrors ? stepErrors[question.key] : undefined;
+    const id = `ob-answer-${question.key}`;
+    if (question.kind === "text") {
+      return (
+        <Field key={question.key} id={id} label={question.label} required error={error} hint={`Use ${question.minLength}–${question.maxLength} characters of plain text.`}>
+          <Textarea
+            id={id}
+            rows={3}
+            maxLength={question.maxLength}
+            value={singleAnswer(profile.quickAnswers[question.key])}
+            onChange={(event) => setAnswer(question.key, event.target.value)}
+            onBlur={() => validateOnBlur(3)}
+          />
+        </Field>
+      );
+    }
 
-  const multiField = (key: string, label: string, choices: readonly string[], maximum?: number) => (
-    <div key={key} className="space-y-1">
-      <LabeledCheckboxGroup
-        legend={label}
-        max={maximum}
-        options={choices.map((value) => ({ value, label: optionLabel(value) }))}
-        value={multiAnswer(profile.quickAnswers[key])}
-        onChange={(value) => {
-          setAnswer(key, value);
-          setShowErrors(true);
-        }}
-      />
-      {showErrors && stepErrors[key] && <p role="alert" className="type-caption text-status-error">{stepErrors[key]}</p>}
-    </div>
-  );
+    if (question.kind === "multi") {
+      const selected = multiAnswer(profile.quickAnswers[question.key]);
+      return (
+        <fieldset key={question.key} className="space-y-2" aria-describedby={error ? `${id}-error` : undefined}>
+          <legend className="type-label text-ink">{question.label}</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {question.options.map((value) => {
+              const checked = selected.includes(value);
+              const disabled = !checked
+                && question.maxSelections !== undefined
+                && selected.length >= question.maxSelections;
+              const optionId = `${id}-${value}`;
+              return (
+                <Label
+                  key={value}
+                  htmlFor={optionId}
+                  className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 type-body-sm ${checked ? "border-line-selected bg-brand-subtle text-ink" : "border-line bg-surface text-ink-secondary hover:bg-surface-low"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
+                >
+                  <Checkbox
+                    id={optionId}
+                    checked={checked}
+                    disabled={disabled}
+                    onCheckedChange={(checkedValue) => setAnswer(
+                      question.key,
+                      checkedValue === true
+                        ? [...selected, value]
+                        : selected.filter((item) => item !== value),
+                    )}
+                  />
+                  <span>{optionLabel(value)}</span>
+                </Label>
+              );
+            })}
+          </div>
+          {error && <p id={`${id}-error`} role="alert" className="type-caption text-status-error">{error}</p>}
+        </fieldset>
+      );
+    }
 
-  const group = ONBOARDING_CATEGORY_GROUPS[profile.primaryCategory as keyof typeof ONBOARDING_CATEGORY_GROUPS];
+    return (
+      <fieldset key={question.key} className="space-y-2" aria-describedby={error ? `${id}-error` : undefined}>
+        <legend className="type-label text-ink">{question.label}</legend>
+        <RadioGroup
+          value={singleAnswer(profile.quickAnswers[question.key])}
+          onValueChange={(value) => setAnswer(question.key, value)}
+          onBlur={() => validateOnBlur(3)}
+          aria-label={question.label}
+          aria-invalid={Boolean(error)}
+          className="grid gap-2 sm:grid-cols-2"
+        >
+          {question.options.map((value) => {
+            const optionId = `${id}-${value}`;
+            const checked = singleAnswer(profile.quickAnswers[question.key]) === value;
+            return (
+              <Label
+                key={value}
+                htmlFor={optionId}
+                className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 type-body-sm ${checked ? "border-line-selected bg-brand-subtle text-ink" : "border-line bg-surface text-ink-secondary hover:bg-surface-low"}`}
+              >
+                <RadioGroupItem id={optionId} value={value} />
+                <span>{optionLabel(value)}</span>
+              </Label>
+            );
+          })}
+        </RadioGroup>
+        {error && <p id={`${id}-error`} role="alert" className="type-caption text-status-error">{error}</p>}
+      </fieldset>
+    );
+  };
+
+  const questionCategory = ONBOARDING_CATEGORIES.includes(profile.primaryCategory as OnboardingCategory)
+    ? profile.primaryCategory as OnboardingCategory
+    : ONBOARDING_CATEGORIES[0];
+  const questionPages = getOnboardingQuestionPages(questionCategory);
 
   if (loading) {
     return <OnboardingFrame title="Set up your artist profile"><p role="status">Loading your saved progress…</p></OnboardingFrame>;
@@ -534,86 +679,30 @@ export function ArtistOnboardingFlow() {
               <h2 id="artist-onboarding-heading" className="type-h2 text-ink-strong">A few quick questions</h2>
               <p className="type-body-sm text-ink-secondary">Your answers help clients understand how you work. Choose the options that fit best.</p>
             </header>
-            <div className="grid gap-4 sm:grid-cols-2">
-              {COMMON_QUESTIONS.map(([key, label]) => key === "eventSpecialties"
-                ? <div key={key} className="sm:col-span-2">{multiField(key, label, options.eventSpecialties, 3)}</div>
-                : answerField(key, label, options[key as keyof typeof options] as readonly string[], showErrors ? errors[key] : undefined))}
+            <p className="type-caption text-ink-secondary">
+              Questions {quickPage + 1} of 3 · {quickPage < 2 ? `Core questions ${quickPage * 4 + 1}–${quickPage * 4 + questionPages[quickPage].length}` : `For ${categoryLabel(profile.primaryCategory)}`}
+            </p>
+            <div className="space-y-5">
+              {questionPages[quickPage].map(renderQuickQuestion)}
             </div>
-            <div className="space-y-4 border-t border-line pt-4">
-              <h3 className="type-h3 text-ink">Questions for {categoryLabel(profile.primaryCategory)}</h3>
-              {group === "music_dj" && (
-                <div className="space-y-4">
-                  {multiField("genres", ONBOARDING_QUESTION_LABELS.genres, options.musicGenres)}
-                  {answerField("equipment", ONBOARDING_QUESTION_LABELS.equipment, options.equipment, showErrors ? errors.equipment : undefined)}
-                  {answerField("setLength", ONBOARDING_QUESTION_LABELS.setLength, options.setLength, showErrors ? errors.setLength : undefined)}
-                </div>
-              )}
-              {group === "photo_video" && (
-                <div className="space-y-4">
-                  {multiField("styles", "Photography and video styles", options.photoStyles)}
-                  {answerField("deliverables", ONBOARDING_QUESTION_LABELS.deliverables, options.deliverables, showErrors ? errors.deliverables : undefined)}
-                  {answerField("deliveryTime", ONBOARDING_QUESTION_LABELS.deliveryTime, options.deliveryTime, showErrors ? errors.deliveryTime : undefined)}
-                </div>
-              )}
-              {group === "makeup_mehendi_saree" && (
-                <div className="space-y-4">
-                  {multiField("services", ONBOARDING_QUESTION_LABELS.services, options.beautyServices)}
-                  {answerField("workLocation", ONBOARDING_QUESTION_LABELS.workLocation, options.workLocation, showErrors ? errors.workLocation : undefined)}
-                  {answerField("trial", ONBOARDING_QUESTION_LABELS.trial, options.trial, showErrors ? errors.trial : undefined)}
-                </div>
-              )}
-              {group === "dance" && (
-                <div className="space-y-4">
-                  {multiField("styles", "Dance styles", options.danceStyles)}
-                  {answerField("format", ONBOARDING_QUESTION_LABELS.format, options.danceFormat, showErrors ? errors.format : undefined)}
-                  {answerField("maxGroupSize", ONBOARDING_QUESTION_LABELS.maxGroupSize, options.maxGroupSize, showErrors ? errors.maxGroupSize : undefined)}
-                </div>
-              )}
-              {group === "tattoo_and_painters" && (
-                <div className="space-y-4">
-                  {answerField("kind", ONBOARDING_QUESTION_LABELS.kind, options[profile.primaryCategory === "tattoo-artists" ? "tattooKind" : profile.primaryCategory === "wall-art-and-murals" ? "muralKind" : "portraitKind"], showErrors ? errors.kind : undefined)}
-                  {profile.primaryCategory === "tattoo-artists" && (
-                    <div className="space-y-3 rounded-xl border border-line p-4">
-                      {TATTOO_CONFIRMATION_KEYS.map((key) => (
-                        <label key={key} className="flex min-h-11 items-center gap-3 text-sm text-ink">
-                          <input type="checkbox" checked={profile.quickAnswers[key] === true} onChange={(event) => setAnswer(key, event.target.checked)} />
-                          <span>{ONBOARDING_QUESTION_LABELS[key]}</span>
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-              {group === "decor_host_model_other" && profile.primaryCategory === "decorators-and-florists" && (
-                <div className="space-y-4">
-                  {answerField("kind", ONBOARDING_QUESTION_LABELS.kind, options.decoratorKind, showErrors ? errors.kind : undefined)}
-                  {multiField("styles", "Decor styles", options.decoratorStyles)}
-                  {answerField("setupTime", ONBOARDING_QUESTION_LABELS.setupTime, options.setupTime, showErrors ? errors.setupTime : undefined)}
-                </div>
-              )}
-              {group === "decor_host_model_other" && profile.primaryCategory === "emcees-and-event-hosts" && (
-                <div className="space-y-4">
-                  {answerField("kind", ONBOARDING_QUESTION_LABELS.kind, options.hostAnchorKind, showErrors ? errors.kind : undefined)}
-                  {multiField("languages", "Languages you host in", options.languages)}
-                  {answerField("format", ONBOARDING_QUESTION_LABELS.format, options.hostFormats, showErrors ? errors.format : undefined)}
-                </div>
-              )}
-              {group === "decor_host_model_other" && profile.primaryCategory === "models-and-fashion-talent" && (
-                <div className="space-y-4">
-                  {answerField("kind", ONBOARDING_QUESTION_LABELS.kind, options.modelKind, showErrors ? errors.kind : undefined)}
-                  {multiField("shootTypes", ONBOARDING_QUESTION_LABELS.shootTypes, options.modelShootTypes)}
-                </div>
-              )}
-              {group === "decor_host_model_other" && profile.primaryCategory === "other-creative-professionals" && (
-                <div className="space-y-4">
-                  {answerField("kind", ONBOARDING_QUESTION_LABELS.kind, options.otherKind, showErrors ? errors.kind : undefined)}
-                  <Field id="ob-answer-other" label={ONBOARDING_QUESTION_LABELS.other} required error={showErrors ? errors.other : undefined} hint="Use 20–80 characters of plain text.">
-                    <Textarea id="ob-answer-other" rows={3} maxLength={80} value={singleAnswer(profile.quickAnswers.other)} onChange={(event) => setAnswer("other", event.target.value)} onBlur={() => validateOnBlur(3)} />
-                  </Field>
-                </div>
-              )}
-              {showErrors && Object.keys(errors).length > 0 && <p role="alert" className="type-caption text-status-error">Complete the required questions to continue.</p>}
-            </div>
+            {quickPage === 2 && profile.primaryCategory === "tattoo-artists" && (
+              <fieldset className="space-y-3 rounded-xl border border-line p-4">
+                <legend className="type-label text-ink">Tattoo hygiene and age requirements</legend>
+                {ONBOARDING_TATTOO_HYGIENE.map(({ key, label }) => (
+                  <div key={key} className="space-y-1">
+                    <Label htmlFor={`ob-${key}`} className="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-ink">
+                      <Checkbox
+                        id={`ob-${key}`}
+                        checked={profile.quickAnswers[key] === true}
+                        onCheckedChange={(checked) => setAnswer(key, checked === true)}
+                      />
+                      <span>{label}</span>
+                    </Label>
+                    {showErrors && stepErrors[key] && <p role="alert" className="type-caption text-status-error">{stepErrors[key]}</p>}
+                  </div>
+                ))}
+              </fieldset>
+            )}
           </>
         )}
 
@@ -724,6 +813,11 @@ export function ArtistOnboardingFlow() {
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field id="ob-service-price" label="Price (INR)">
                   <Input id="ob-service-price" type="number" min={0} step="0.01" value={servicePrice} onChange={(event) => setServicePrice(event.target.value)} onBlur={() => validateOnBlur(6)} />
+                  {serviceUnit === "per_event"
+                    && servicePrice !== ""
+                    && Number.isFinite(Number(servicePrice))
+                    && isOutsideTypicalPriceBand(Math.round(Number(servicePrice) * 100), profile.quickAnswers.typicalPriceBand)
+                    && <p role="status" className="type-caption text-status-warning">This per-event price is outside your typical band ({optionLabel(singleAnswer(profile.quickAnswers.typicalPriceBand))}). You can still continue.</p>}
                 </Field>
                 <Field id="ob-service-unit" label="Price applies">
                   <Select value={serviceUnit} onValueChange={(value) => setServiceUnit(value as OnboardingService["unit"])}>

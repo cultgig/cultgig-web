@@ -188,6 +188,16 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
                   <h2 className="type-h3 text-ink">About</h2>
                   <p className="whitespace-pre-line type-body text-ink-secondary">{artist.bio || "This artist hasn't written a bio yet."}</p>
                 </section>
+                {artist.specialties && artist.specialties.length > 0 && (
+                  <section className="space-y-2">
+                    <h2 className="type-h4 text-ink">Specialities</h2>
+                    <ul className="flex flex-wrap gap-2">
+                      {artist.specialties.map((specialty) => (
+                        <li key={specialty} className="rounded-full bg-surface-low px-3 py-1 type-label-sm text-ink">{specialty}</li>
+                      ))}
+                    </ul>
+                  </section>
+                )}
                 {artist.secondaryCategories.length > 0 && (
                   <section className="space-y-2">
                     <h2 className="type-h4 text-ink">Also offers</h2>

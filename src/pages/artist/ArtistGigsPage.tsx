@@ -12,7 +12,7 @@ import { categoryLabel, creativeCategories, indianCities } from "@/data/categori
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { useRouter } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
-import { gigMatchesArtist } from "@/state/selectors";
+import { gigMatchScore, gigMatchesArtist } from "@/state/selectors";
 import { todayDateOnly } from "@/utils/format";
 
 type Sort = "relevance" | "deadline" | "event_date" | "budget";
@@ -44,7 +44,7 @@ export default function ArtistGigsPage() {
       if (sort === "deadline") return a.applicationDeadline.localeCompare(b.applicationDeadline);
       if (sort === "event_date") return a.eventDate.localeCompare(b.eventDate);
       if (sort === "budget") return (b.budgetMaxInr ?? 0) - (a.budgetMaxInr ?? 0);
-      const score = (g: typeof a) => (gigMatchesArtist(g, myArtistProfile) ? 2 : 0) + (myArtistProfile && g.city === myArtistProfile.city ? 1 : 0);
+      const score = (g: typeof a) => gigMatchScore(g, myArtistProfile) + (myArtistProfile && g.city === myArtistProfile.city ? 1 : 0);
       return score(b) - score(a) || a.applicationDeadline.localeCompare(b.applicationDeadline);
     });
 

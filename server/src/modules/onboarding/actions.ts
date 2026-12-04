@@ -2,9 +2,11 @@ import { Types } from "mongoose";
 import { z } from "zod";
 import { canPublish, type PublishProfile, type PublishService } from "../../../../src/domain/canPublish";
 import {
-  ONBOARDING_CATEGORY_GROUPS,
+  ONBOARDING_CATEGORY_FOLLOW_UPS,
   ONBOARDING_CATEGORIES,
-  ONBOARDING_QUESTION_OPTIONS as options,
+  ONBOARDING_CORE_QUESTIONS,
+  ONBOARDING_TATTOO_HYGIENE,
+  ONBOARDING_COMMON_QUESTION_KEYS,
   type OnboardingCategory,
 } from "../../../../src/domain/onboardingQuestions";
 import { DomainError } from "../../lib/errors";
@@ -25,10 +27,6 @@ const termsVersion = "2026-12";
 const text = (maximum: number) => z.string().trim().max(maximum);
 const requiredText = (maximum: number, minimum = 1) => z.string().trim().min(minimum).max(maximum);
 const categories = z.enum(ONBOARDING_CATEGORIES);
-const option = <T extends readonly [string, ...string[]]>(values: T) => z.enum(values);
-const multi = <T extends readonly [string, ...string[]]>(values: T, maximum = values.length) => (
-  z.array(option(values)).min(1).max(maximum).refine((items) => new Set(items).size === items.length)
-);
 
 const basicsSchema = z.object({
   displayName: requiredText(120),
@@ -37,86 +35,40 @@ const basicsSchema = z.object({
   state: requiredText(80),
 }).strict();
 
-const commonQuickAnswers = {
-  workStyle: option(options.workStyle),
-  monthlyBookings: option(options.monthlyBookings),
-  eventSpecialties: multi(options.eventSpecialties, 3),
-  typicalPriceBand: option(options.typicalPriceBand),
-  bookingStyle: option(options.bookingStyle),
-  travelPreference: option(options.travelPreference),
-  replySpeed: option(options.replySpeed),
-  goal: option(options.goal),
-};
-
-const tattooConfirmations = {
-  sterileSingleUseNeedlesAndGloves: z.literal(true),
-  sanitizedEquipmentAndWorkspace: z.literal(true),
-  clients18OrAbove: z.literal(true),
-};
-
-function categoryFollowUpShape(category: OnboardingCategory): z.ZodRawShape {
-  switch (category) {
-    case "music-and-bands":
-    case "singers-and-vocalists":
-    case "djs-and-instrumentalists":
-      return {
-        genres: multi(options.musicGenres),
-        equipment: option(options.equipment),
-        setLength: option(options.setLength),
-      };
-    case "photography-and-videography":
-      return {
-        styles: multi(options.photoStyles),
-        deliverables: option(options.deliverables),
-        deliveryTime: option(options.deliveryTime),
-      };
-    case "mehendi-artists":
-    case "makeup-and-beauty":
-    case "saree-draping-and-styling":
-      return {
-        services: multi(options.beautyServices),
-        workLocation: option(options.workLocation),
-        trial: option(options.trial),
-      };
-    case "dance-and-choreography":
-      return {
-        styles: multi(options.danceStyles),
-        format: option(options.danceFormat),
-        maxGroupSize: option(options.maxGroupSize),
-      };
-    case "tattoo-artists":
-      return { kind: option(options.tattooKind), ...tattooConfirmations };
-    case "wall-art-and-murals":
-      return { kind: option(options.muralKind) };
-    case "painters-and-illustrators":
-      return { kind: option(options.portraitKind) };
-    case "decorators-and-florists":
-      return {
-        kind: option(options.decoratorKind),
-        styles: multi(options.decoratorStyles),
-        setupTime: option(options.setupTime),
-      };
-    case "emcees-and-event-hosts":
-      return {
-        kind: option(options.hostAnchorKind),
-        languages: multi(options.languages),
-        format: option(options.hostFormats),
-      };
-    case "models-and-fashion-talent":
-      return { kind: option(options.modelKind), shootTypes: multi(options.modelShootTypes) };
-    case "other-creative-professionals":
-      return {
-        kind: option(options.otherKind),
-        other: requiredText(80, 20).refine((value) => !/[<>]/.test(value), "Use plain text only."),
-      };
+function questionSchema(question: (typeof ONBOARDING_CORE_QUESTIONS)[number], partial: boolean): z.ZodType {
+  let schema: z.ZodType;
+  if (question.kind === "single") {
+    schema = z.enum(question.options as [string, ...string[]]);
+  } else if (question.kind === "multi") {
+    schema = z.array(z.enum(question.options as [string, ...string[]]))
+      .min(1)
+      .max(question.maxSelections ?? question.options.length)
+      .refine((items) => new Set(items).size === items.length);
+  } else {
+    schema = requiredText(question.maxLength, question.minLength)
+      .refine((value) => !question.plainText || !/[<>]/.test(value), "Use plain text only.");
   }
+  return partial ? schema.optional() : schema;
 }
 
-function quickAnswersSchema(category: OnboardingCategory) {
-  return z.object({
-    ...commonQuickAnswers,
-    ...categoryFollowUpShape(category),
-  }).strict();
+function quickAnswersSchema(category: OnboardingCategory, partial = false) {
+  const shape: Record<string, z.ZodType> = {};
+  const questions = [
+    ...ONBOARDING_CORE_QUESTIONS,
+    ...ONBOARDING_CATEGORY_FOLLOW_UPS[category],
+  ];
+  for (const question of questions) {
+    shape[question.key] = questionSchema(question, partial);
+  }
+  if (category === "tattoo-artists") {
+    for (const confirmation of ONBOARDING_TATTOO_HYGIENE) {
+      shape[confirmation.key] = partial ? z.boolean().optional() : z.literal(true);
+    }
+  }
+  const schema = z.object(shape).strict();
+  return partial
+    ? schema.refine((answers) => Object.keys(answers).length > 0, "Provide answers to save this question page.")
+    : schema;
 }
 
 const imageSchema = z.object({
@@ -280,7 +232,7 @@ async function loadProfile(user: AuthenticatedUser) {
 }
 
 function isValidQuickAnswers(profile: { primaryCategory?: string; quickAnswers?: unknown }): boolean {
-  if (!profile.primaryCategory || !(profile.primaryCategory in ONBOARDING_CATEGORY_GROUPS)) return false;
+  if (!profile.primaryCategory || !ONBOARDING_CATEGORIES.includes(profile.primaryCategory as OnboardingCategory)) return false;
   return quickAnswersSchema(profile.primaryCategory as OnboardingCategory).safeParse(profile.quickAnswers).success;
 }
 
@@ -541,18 +493,8 @@ async function applyStep(user: AuthenticatedUser, step: number, data: unknown): 
       });
     } else {
       const categoryChanged = existing.primaryCategory !== values.primaryCategory;
-      const commonAnswerKeys = [
-        "workStyle",
-        "monthlyBookings",
-        "eventSpecialties",
-        "typicalPriceBand",
-        "bookingStyle",
-        "travelPreference",
-        "replySpeed",
-        "goal",
-      ];
       const commonAnswers = categoryChanged
-        ? Object.fromEntries(commonAnswerKeys.flatMap((key) => (
+        ? Object.fromEntries(ONBOARDING_COMMON_QUESTION_KEYS.flatMap((key) => (
           existing.quickAnswers && key in existing.quickAnswers
             ? [[key, existing.quickAnswers[key]]]
             : []
@@ -571,16 +513,24 @@ async function applyStep(user: AuthenticatedUser, step: number, data: unknown): 
   const profile = await loadProfile(user);
   if (step === 3) {
     const category = profile.primaryCategory as OnboardingCategory;
-    const answers = parseStepData(quickAnswersSchema(category), data);
-    profile.quickAnswers = answers;
-    if (category === "tattoo-artists") {
-      profile.tattooHygieneConfirmedAt = new Date();
+    const answers = parseStepData(quickAnswersSchema(category, true), data);
+    const existingAnswers = profile.quickAnswers
+      && typeof profile.quickAnswers === "object"
+      && !Array.isArray(profile.quickAnswers)
+      ? profile.quickAnswers as Record<string, unknown>
+      : {};
+    const mergedAnswers = { ...existingAnswers, ...answers };
+    profile.quickAnswers = mergedAnswers;
+    const tattooConfirmed = category === "tattoo-artists"
+      && ONBOARDING_TATTOO_HYGIENE.every(({ key }) => mergedAnswers[key] === true);
+    if (tattooConfirmed) {
+      profile.tattooHygieneConfirmedAt = profile.tattooHygieneConfirmedAt ?? new Date();
     } else {
       profile.tattooHygieneConfirmedAt = null;
     }
     profile.status = "draft";
     await profile.save();
-    if (category === "tattoo-artists") await createTattooReviewFlag(user, profile._id);
+    if (tattooConfirmed) await createTattooReviewFlag(user, profile._id);
     return;
   }
   if (step === 4) {

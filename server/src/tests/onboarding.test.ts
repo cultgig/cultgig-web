@@ -4,6 +4,11 @@ import { createApp } from "../app";
 import { ArtistProfileModel, PortfolioItemModel, ReportModel } from "../models/Marketplace";
 import { UserModel } from "../models/User";
 import {
+  ONBOARDING_CATEGORY_FOLLOW_UPS,
+  ONBOARDING_CATEGORIES,
+  ONBOARDING_CORE_QUESTIONS,
+} from "../../../src/domain/onboardingQuestions";
+import {
   clearCollections,
   createFakeAuthSession,
   startTestDatabase,
@@ -148,6 +153,78 @@ describe("server-owned artist onboarding", () => {
       },
     });
     expect(valid.status).toBe(200);
+
+    const tooManySpecialties = await call(headers, "saveOnboardingStep", {
+      step: 3,
+      data: {
+        ...commonAnswers,
+        eventSpecialties: ["wedding", "corporate", "birthday_party", "private_party"],
+        kind: "decorator",
+        styles: ["floral"],
+        setupTime: "2_to_4h",
+      },
+    });
+    expect(tooManySpecialties.status).toBe(400);
+    expect(tooManySpecialties.body.error.code).toBe("invalid_input");
+  });
+
+  it("accepts every shared category question definition and persists partial quick-question pages", async () => {
+    const headers = await createArtist("clerk-onboarding-all-config");
+    const validAnswer = (question: (typeof ONBOARDING_CORE_QUESTIONS)[number]) => (
+      question.kind === "single"
+        ? question.options[0]
+        : question.kind === "multi"
+          ? [question.options[0]]
+          : "A creative professional describing original work"
+    );
+
+    for (const [index, category] of ONBOARDING_CATEGORIES.entries()) {
+      await call(headers, "saveOnboardingStep", {
+        step: 2,
+        data: {
+          displayName: `Config Artist ${index}`,
+          primaryCategory: category,
+          city: "Mumbai",
+          state: "Maharashtra",
+        },
+      });
+      const questions = [
+        ...ONBOARDING_CORE_QUESTIONS,
+        ...ONBOARDING_CATEGORY_FOLLOW_UPS[category],
+      ];
+      const answers = Object.fromEntries(questions.map((question) => [question.key, validAnswer(question)]));
+      if (category === "tattoo-artists") {
+        Object.assign(answers, {
+          sterileSingleUseNeedlesAndGloves: true,
+          sanitizedEquipmentAndWorkspace: true,
+          clients18OrAbove: true,
+        });
+      }
+
+      const response = await call(headers, "saveOnboardingStep", { step: 3, data: answers });
+      expect(response.status, `${category}: ${JSON.stringify(response.body)}`).toBe(200);
+    }
+
+    const partialHeaders = await createArtist("clerk-onboarding-partial-questions");
+    await call(partialHeaders, "saveOnboardingStep", {
+      step: 2,
+      data: {
+        displayName: "Partial Question Artist",
+        primaryCategory: "photography-and-videography",
+        city: "Mumbai",
+        state: "Maharashtra",
+      },
+    });
+    const partial = await call(partialHeaders, "saveOnboardingStep", {
+      step: 3,
+      data: { workStyle: "solo", monthlyBookings: "1_to_3" },
+    });
+    const resumed = await call(fakeAuth.authenticate("clerk-onboarding-partial-questions"), "getOnboarding");
+
+    expect(partial.status).toBe(200);
+    expect(partial.body.data.step).toBe(3);
+    expect(resumed.body.data.profile.quickAnswers).toMatchObject({ workStyle: "solo", monthlyBookings: "1_to_3" });
+    expect(resumed.body.data.step).toBe(3);
   });
 
   it("resumes at the server step from a second authenticated session", async () => {
@@ -277,6 +354,25 @@ describe("server-owned artist onboarding", () => {
       completed: true,
       published: false,
       missing: [{ item: "At least 3 active portfolio items", screen: "/artist/portfolio" }],
+    });
+
+    it("returns public specialty chips without exposing quick-answer internals or the owner's price band", async () => {
+      const headers = await createArtist("clerk-onboarding-public-chips");
+      await saveCompleteOnboarding(headers, "clerk-onboarding-public-chips");
+      const user = await UserModel.findOne({ clerkUserId: "clerk-onboarding-public-chips" }).lean().exec();
+      const profile = await ArtistProfileModel.findOne({ userId: user?._id }).exec();
+      expect(profile).toBeTruthy();
+      if (!profile) return;
+      profile.status = "published";
+      await profile.save();
+
+      const response = await call(headers, "getPublicArtistProfile", { profileId: profile.slug });
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.specialties).toEqual(expect.arrayContaining(["Wedding", "Candid"]));
+      expect(response.body.data.eventSpecialtyChips).toEqual(["Wedding"]);
+      expect(response.body.data.quickAnswers).toBeUndefined();
+      expect(response.body.data.typicalPriceBand).toBeUndefined();
     });
     expect(user?.onboarding.artist.completedAt).toBeTruthy();
     expect(profile?.status).toBe("draft");

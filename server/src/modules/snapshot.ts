@@ -4,6 +4,11 @@ import type { MarketplaceSnapshot } from "../../../src/services/backend/types";
 import { DomainError } from "../lib/errors";
 import { ApplicationModel, ArtistProfileModel, BlockedDateModel, BookingModel, ConversationModel, GigModel, InquiryModel, MessageModel, NotificationModel, OfferModel, PortfolioItemModel, ReviewModel, ServiceModel } from "../models/Marketplace";
 import { UserModel } from "../models/User";
+import {
+  getPublicEventSpecialtyChips,
+  getPublicSpecialtyChips,
+  ONBOARDING_QUESTION_OPTIONS,
+} from "../../../src/domain/onboardingQuestions";
 
 type Doc = Record<string, unknown>;
 
@@ -78,12 +83,15 @@ function mapArtist(
   portfolio: Doc[],
   unavailableDates: Doc[],
   ownerUserId: string,
+  isOwner: boolean,
 ): MarketplaceSnapshot["artists"][number] {
   const travel = stringOf(profile.travel, "local");
   const workingMode = travel === "remote" ? "remote" : travel === "flexible" ? "both" : "on_site";
   const packages = services.map(mapPackage);
   const profileAvatar = asDoc(profile.avatar);
   const profileCover = asDoc(profile.cover);
+  const quickAnswers = asDoc(profile.quickAnswers);
+  const typicalPriceBand = quickAnswers.typicalPriceBand;
   const media = portfolio
     .filter((item) => item.kind !== "link" && item.status === "active")
     .map((item) => ({
@@ -106,6 +114,11 @@ function mapArtist(
     tagline: stringOf(profile.tagline),
     primaryCategory: categoryOf(profile.primaryCategory),
     secondaryCategories: arrayOf(profile.secondaryCategories).map(categoryOf),
+    specialties: getPublicSpecialtyChips(profile.quickAnswers, stringOf(profile.primaryCategory)),
+    eventSpecialtyChips: getPublicEventSpecialtyChips(profile.quickAnswers),
+    ...(isOwner && typeof typicalPriceBand === "string" && (ONBOARDING_QUESTION_OPTIONS.typicalPriceBand as readonly string[]).includes(typicalPriceBand)
+      ? { typicalPriceBand }
+      : {}),
     city: stringOf(profile.city),
     travelCities: arrayOf(profile.serviceCities).filter((city): city is string => typeof city === "string"),
     travelRadiusKm: 0,
@@ -466,6 +479,7 @@ export async function buildSnapshot(
       portfolioByArtist.get(idOf(profile._id)) ?? [],
       datesByArtist.get(idOf(profile._id)) ?? [],
       stringOf(usersById.get(idOf(profile.userId))?.clerkUserId),
+      idOf(profile.userId) === idOf(viewer._id),
     ));
   const snapshotGigs = gigDocs
     .filter((gig) => idOf(gig.clientId) === idOf(viewer._id)
