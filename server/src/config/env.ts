@@ -1,5 +1,11 @@
-import "dotenv/config";
+import dotenv from "dotenv";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
+
+const serverRoot = resolve(fileURLToPath(new URL("../..", import.meta.url)));
+dotenv.config({ path: resolve(serverRoot, ".env") });
+dotenv.config({ path: resolve(serverRoot, "../.env") });
 
 const optionalText = z.preprocess(
   (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
