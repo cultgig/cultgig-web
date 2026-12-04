@@ -6,6 +6,7 @@ import type {
   ArtistProfile,
   BookingLifecycleStatus,
   BookingRecord,
+  ChatMessage,
   ClientProfile,
   ConversationThread,
   EventGig,
@@ -49,6 +50,23 @@ export interface MarketplaceSnapshot {
   savedArtistIds: string[];
   reviews: Review[];
   supportTickets: SupportTicket[];
+}
+
+export interface ChatConversationListItem {
+  id: string;
+  context: { type: "gig" | "inquiry" | "booking"; refId: string };
+  subject: string;
+  lastMessagePreview: string;
+  lastMessageAt: string | null;
+  unreadCount: number;
+  otherParticipant: { id: string; name: string; avatarUrl: string };
+  contactsUnlocked: boolean;
+  otherContactPhone?: string;
+}
+
+export interface ChatMessagePage {
+  items: ChatMessage[];
+  nextCursor: string | null;
 }
 
 /** The signed-in account's roles and onboarding progress, as the server records them. */
@@ -404,7 +422,7 @@ export interface MarketplaceApi {
 
   // Account & roles
   me(): Promise<SessionProfile>;
-  updateAccount(patch: Partial<Pick<UserAccount, "displayName" | "phone" | "city" | "avatarUrl">>): Promise<void>;
+  updateAccount(patch: Partial<Pick<UserAccount, "displayName" | "phone" | "contactPhone" | "city" | "avatarUrl">>): Promise<void>;
   setActiveRole(role: MarketplaceRole): Promise<void>;
   addRole(role: MarketplaceRole): Promise<void>;
   updateSettings(patch: Partial<Omit<UserSettings, "userId">>): Promise<void>;
@@ -463,6 +481,8 @@ export interface MarketplaceApi {
   openApplicationConversation(applicationId: string): Promise<string>;
 
   // Conversations & proposals
+  listConversations(): Promise<ChatConversationListItem[]>;
+  getMessages(conversationId: string, afterCursor?: string, limit?: number): Promise<ChatMessagePage>;
   listMyInquiries(): Promise<ArtistInquiry[]>;
   respondToInquiry(input: InquiryResponseInput): Promise<InquiryResponseResult>;
   createInquiry(params: { artistProfileId: string; inquiry: InquiryDetails; message: string }): Promise<string>;
@@ -470,8 +490,9 @@ export interface MarketplaceApi {
     conversationId: string,
     body: string,
     attachments?: { publicId: string; url: string; kind: "image" }[],
-  ): Promise<void>;
+  ): Promise<ChatMessage>;
   markConversationRead(conversationId: string): Promise<void>;
+  blockConversation(conversationId: string): Promise<void>;
   sendProposal(conversationId: string, draft: ProposalDraft): Promise<void>;
   respondToProposal(conversationId: string, proposalId: string, expectedVersion: number, response: ProposalResponse): Promise<string | null>;
   withdrawProposal(conversationId: string, proposalId: string): Promise<void>;

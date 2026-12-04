@@ -7,6 +7,13 @@ import { INQUIRY_DECLINE_REASON_KEYS } from "../../../src/domain/inquiries";
 import { DomainError } from "../lib/errors";
 import { applyToGig, listMyApplications, withdrawApplication } from "../modules/applications/actions";
 import { createInquiry, listMyInquiries, respondToInquiry } from "../modules/inquiries/actions";
+import {
+  blockConversation,
+  getMessages,
+  listConversations,
+  markRead,
+  sendMessage,
+} from "../modules/chat/actions";
 import { acceptTerms, addRole, deleteAccount, me, setActiveRole } from "../modules/auth/actions";
 import {
   completeOnboarding,
@@ -204,19 +211,25 @@ const accountPatchInput = actionObject({
   phone: text(32).optional(),
   city: text(80).optional(),
   avatarUrl: text(2_048).optional(),
+  contactPhone: text(32).refine((value) => !value || /^\+?[0-9][0-9 ()-]{6,24}$/.test(value), "Enter a valid contact phone number.").optional(),
 }).refine((value) => Object.keys(value).length > 0, "Provide at least one account field.");
 
 const sendMessageInput = actionObject({
   conversationId: objectId,
-  body: text(2_000),
-  attachments: z.array(actionObject({ publicId: requiredText(256) })).max(3).default([]),
+  body: text(1_000),
+  attachmentIds: z.array(requiredText(256)).max(3).default([]),
 }).refine(
-  (input) => input.body.length > 0 || input.attachments.length > 0,
+  (input) => input.body.length > 0 || input.attachmentIds.length > 0,
   "Write a message or attach an image.",
 ).refine(
-  (input) => new Set(input.attachments.map((attachment) => attachment.publicId)).size === input.attachments.length,
+  (input) => new Set(input.attachmentIds).size === input.attachmentIds.length,
   "An image can only be attached once per message.",
 );
+const getMessagesInput = actionObject({
+  conversationId: objectId,
+  afterCursor: objectId.optional(),
+  limit: z.number().int().min(1).max(50).default(50),
+});
 
 const gigDraftInput = actionObject({
   title: text(160),
@@ -598,25 +611,28 @@ const actions = [
     roles: ["artist", "client"],
     input: actionObject({ conversationId: objectId }),
     async handler(context, input) {
-      const conversation = await assertOwnsConversation(input.conversationId, requireUser(context));
-      const messages = await MessageModel.find({ conversationId: conversation._id })
-        .select("senderId system body flags attachments createdAt")
-        .sort({ createdAt: -1 }).limit(200).lean().exec();
-      return messages.reverse().map((message) => ({
-        id: String(message._id),
-        senderId: message.system ? null : String(message.senderId),
-        body: message.body,
-        flags: message.flags,
-        attachments: message.attachments,
-        createdAt: message.createdAt,
-      }));
+      return (await getMessages(requireUser(context), { conversationId: input.conversationId })).items;
     },
   }),
   defineAction({
     name: "updateAccount",
     roles: [],
     input: accountPatchInput,
-    handler: unavailable,
+    async handler(context, input) {
+      const user = requireUser(context);
+      const update: Record<string, string> = {};
+      if (input.displayName !== undefined) update.name = input.displayName;
+      if (input.city !== undefined) update.city = input.city;
+      if (input.avatarUrl !== undefined) update.avatarUrl = input.avatarUrl;
+      if (input.contactPhone !== undefined) update.contactPhone = input.contactPhone;
+      const updated = await UserModel.findOneAndUpdate(
+        { _id: new Types.ObjectId(user.id), status: "active" },
+        { $set: update },
+        { returnDocument: "after", runValidators: true },
+      ).select("_id").lean().exec();
+      if (!updated) throw new DomainError("not_found", "Account not found.");
+      return { updated: true };
+    },
     write: true,
   }),
   defineAction({
@@ -995,50 +1011,27 @@ const actions = [
     write: true,
   }),
   defineAction({
+    name: "listConversations",
+    roles: ["artist", "client"],
+    input: emptyInput,
+    async handler(context) {
+      return listConversations(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "getMessages",
+    roles: ["artist", "client"],
+    input: getMessagesInput,
+    async handler(context, input) {
+      return getMessages(requireUser(context), input);
+    },
+  }),
+  defineAction({
     name: "sendMessage",
     roles: ["artist", "client"],
     input: sendMessageInput,
     async handler(context, input) {
-      const user = requireUser(context);
-      const conversation = await assertOwnsConversation(input.conversationId, user);
-      const mediaAssets = input.attachments.length
-        ? await MediaAssetModel.find({
-          ownerId: new Types.ObjectId(user.id),
-          purpose: "chatImage",
-          contextId: input.conversationId,
-          publicId: { $in: input.attachments.map((attachment) => attachment.publicId) },
-          status: "linked",
-        }).lean().exec()
-        : [];
-      if (mediaAssets.length !== input.attachments.length || mediaAssets.some((asset) => !asset.url)) {
-        throw new DomainError("forbidden", "Choose confirmed chat images from this conversation.");
-      }
-      const attachments = mediaAssets.map((asset) => ({
-        publicId: asset.publicId,
-        url: env.CLOUDINARY_CLOUD_NAME
-          ? mediaUrl(asset.publicId, { kind: "image", w: 640 }, env.CLOUDINARY_CLOUD_NAME)
-          : asset.url!,
-        kind: "image" as const,
-      }));
-      const textBody = input.body.trim();
-      const message = await MessageModel.create({
-        conversationId: conversation._id,
-        senderId: new Types.ObjectId(user.id),
-        body: textBody,
-        attachments,
-      });
-      const recipientId = conversation.participants.find((participant: Types.ObjectId) => String(participant) !== user.id);
-      const preview = textBody || "[Image]";
-      if (recipientId) {
-        await ConversationModel.updateOne(
-          { _id: conversation._id },
-          {
-            $set: { lastMessageAt: message.createdAt, lastMessagePreview: preview.slice(0, 240) },
-            $inc: { [`unread.${String(recipientId)}`]: 1 },
-          },
-        ).exec();
-      }
-      return { messageId: message._id.toString() };
+      return sendMessage(requireUser(context), input);
     },
     write: true,
   }),
@@ -1047,8 +1040,16 @@ const actions = [
     roles: ["artist", "client"],
     input: actionObject({ conversationId: objectId }),
     async handler(context, input) {
-      await assertOwnsConversation(input.conversationId, requireUser(context));
-      return unavailable();
+      return markRead(requireUser(context), input.conversationId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "blockConversation",
+    roles: ["artist", "client"],
+    input: actionObject({ conversationId: objectId }),
+    async handler(context, input) {
+      return blockConversation(requireUser(context), input.conversationId);
     },
     write: true,
   }),

@@ -41,6 +41,7 @@ export interface UserAccount {
   email: string;
   displayName: string;
   phone: string;
+  contactPhone?: string;
   city: string;
   avatarUrl: string;
   emailVerified: boolean;
@@ -298,6 +299,8 @@ export interface ChatMessage {
   senderRole: MarketplaceRole | "system";
   senderName: string;
   body: string;
+  flags?: { masked: boolean; reason: string[] };
+  kind?: "user" | "system";
   attachments?: { publicId: string; url: string; kind: "image" }[];
   proposalId: string | null;
   createdAt: string;
@@ -319,6 +322,8 @@ export interface ConversationThread {
   applicationId: string | null;
   inquiry: InquiryDetails | null;
   inquiryStatus?: "open" | "declined" | "expired" | "offer_sent";
+  contactsUnlocked?: boolean;
+  otherContactPhone?: string;
   bookingId: string | null;
   messages: ChatMessage[];
   proposals: ProposalVersion[];

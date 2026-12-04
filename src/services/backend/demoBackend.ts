@@ -19,7 +19,7 @@ import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
 import { DomainError } from "../../domain/errors";
 import { assertApplicationTransition, assertCanApply, assertGigTransition, validateGigForPublish } from "../../domain/gigs";
 import { INQUIRY_DECLINE_REASONS, INQUIRY_EXPIRY_DAYS, DAILY_INQUIRY_LIMIT, recordReplySample } from "../../domain/inquiries";
-import { maskPreBookingMessage } from "../../domain/masking";
+import { maskMessage, maskPreBookingMessage } from "../../domain/masking";
 import { formatPaise } from "../../domain/money";
 import { MEDIA_LIMITS } from "../../domain/mediaLimits";
 import { parsePortfolioLink } from "../../domain/portfolioLinks";
@@ -59,6 +59,8 @@ import type {
   ArtistAvailabilityRules,
   ArtistGig,
   ArtistInquiry,
+  ChatConversationListItem,
+  ChatMessagePage,
   ManagedService,
   PublicArtistResult,
   PublicAvailability,
@@ -1886,29 +1888,34 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     },
 
     async sendMessage(conversationId, body, attachments = []) {
-      mutate((db, viewer) => {
+      return mutate((db, viewer) => {
         const thread = findConversation(db, conversationId, viewer);
-        const text = clean(body, 4000);
+        const text = clean(body, 1000);
         if (!text && attachments.length === 0) throw new DomainError("invalid_input", "Write a message or attach an image first.");
         if (attachments.length > 3) throw new DomainError("invalid_input", "Attach no more than 3 images per message.");
         const other = otherParticipant(thread, viewer.id);
-        if (isBlocked(db, other, viewer.id)) throw new DomainError("forbidden", "You can't send messages in this conversation.");
+        if (isBlocked(db, other, viewer.id) || isBlocked(db, viewer.id, other)) {
+          throw new DomainError("forbidden", "You can't send messages in this conversation.");
+        }
         const role = participantRole(thread, viewer.id)!;
         const ts = now();
-        thread.messages.push({
+        const result: ChatMessage = {
           id: id("msg"),
           conversationId,
           senderUserId: viewer.id,
           senderRole: role,
           senderName: viewer.displayName,
-          body: text,
+          body: text ? maskMessage(text, { contactsUnlocked: thread.contactsUnlocked === true }).masked : "[Image]",
+          flags: { masked: Boolean(text && maskMessage(text, { contactsUnlocked: thread.contactsUnlocked === true }).flags.length), reason: text ? maskMessage(text, { contactsUnlocked: thread.contactsUnlocked === true }).flags : [] },
+          kind: "user",
           ...(attachments.length ? { attachments } : {}),
           proposalId: null,
           createdAt: ts,
-        });
+        };
+        thread.messages.push(result);
         thread.updatedAt = ts;
         thread.lastReadAt = { ...thread.lastReadAt, [viewer.id]: ts };
-        const preview = text || "[Image]";
+        const preview = result.body;
         // Collapse repeated unread message notifications for the same thread.
         const existing = db.notifications.find((n) => n.userId === other && n.path === `/messages/${conversationId}` && n.kind === "message" && !n.read);
         if (existing) {
@@ -1917,6 +1924,55 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         } else {
           notify(db, other, "message", `New message from ${viewer.displayName}`, preview.slice(0, 120), `/messages/${conversationId}`);
         }
+        return result;
+      });
+    },
+
+    async listConversations() {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      return db.conversations
+        .filter((thread) => participantRole(thread, viewer.id))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .map((thread): ChatConversationListItem => {
+          const otherId = otherParticipant(thread, viewer.id);
+          const other = db.users.find((user) => user.id === otherId);
+          const last = thread.messages.at(-1);
+          return {
+            id: thread.id,
+            context: { type: thread.bookingId ? "booking" : thread.inquiry ? "inquiry" : "gig", refId: thread.bookingId ?? thread.gigId ?? thread.id },
+            subject: thread.subject,
+            lastMessagePreview: last?.body ?? "",
+            lastMessageAt: last?.createdAt ?? null,
+            unreadCount: unreadCount(thread, viewer.id),
+            otherParticipant: { id: otherId, name: other?.displayName ?? "Cultgig user", avatarUrl: other?.avatarUrl ?? "" },
+            contactsUnlocked: thread.contactsUnlocked === true,
+            ...(thread.contactsUnlocked && other?.contactPhone ? { otherContactPhone: other.contactPhone } : {}),
+          };
+        });
+    },
+
+    async getMessages(conversationId, afterCursor, limit = 50) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      const thread = findConversation(db, conversationId, viewer);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 50) throw new DomainError("invalid_input", "Choose between 1 and 50 messages.");
+      const messages = [...thread.messages].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+      const cursorIndex = afterCursor ? messages.findIndex((message) => message.id === afterCursor) : -1;
+      const page = afterCursor
+        ? cursorIndex >= 0 ? messages.slice(cursorIndex + 1, cursorIndex + 1 + limit) : []
+        : messages.slice(-limit);
+      return { items: page, nextCursor: page.at(-1)?.id ?? afterCursor ?? null } satisfies ChatMessagePage;
+    },
+
+    async blockConversation(conversationId) {
+      mutate((db, viewer) => {
+        const thread = findConversation(db, conversationId, viewer);
+        const other = otherParticipant(thread, viewer.id);
+        const settings = db.settings.find((entry) => entry.userId === viewer.id);
+        if (settings && !settings.blockedUserIds.includes(other)) settings.blockedUserIds.push(other);
       });
     },
 

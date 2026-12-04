@@ -19,6 +19,9 @@ import type {
   ArtistProfilePatch,
   AuthApi,
   Backend,
+  ChatConversationListItem,
+  ChatMessagePage,
+  ChatMessage,
   ClientOnboardingInput,
   MarketplaceApi,
   MarketplaceSnapshot,
@@ -332,12 +335,20 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc("setApplicationStatus", { applicationId, status });
     },
     openApplicationConversation: async (applicationId) => rpc("openApplicationConversation", { applicationId }),
+    listConversations: async () => rpc<ChatConversationListItem[]>("listConversations", {}),
+    getMessages: async (conversationId, afterCursor, limit) => rpc<ChatMessagePage>("getMessages", {
+      conversationId,
+      ...(afterCursor ? { afterCursor } : {}),
+      ...(limit ? { limit } : {}),
+    }),
     listMyInquiries: async () => rpc<ArtistInquiry[]>("listMyInquiries", {}),
     respondToInquiry: async (input: InquiryResponseInput) => rpc<InquiryResponseResult>("respondToInquiry", input),
     createInquiry: async (params) => rpc("createInquiry", params),
-    sendMessage: async (conversationId, body, attachments = []) => {
-      await rpc("sendMessage", { conversationId, body, attachments });
-    },
+    sendMessage: async (conversationId, body, attachments = []) => rpc<ChatMessage>("sendMessage", {
+      conversationId,
+      body,
+      attachmentIds: attachments.map((attachment) => attachment.publicId),
+    }),
     markConversationRead: async (conversationId) => {
       await rpc("markConversationRead", { conversationId });
     },

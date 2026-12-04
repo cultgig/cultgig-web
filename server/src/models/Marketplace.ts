@@ -331,6 +331,15 @@ const conversationSchema = new Schema({
   lastMessageAt: { type: Date, default: null },
   lastMessagePreview: { type: String, default: "", maxlength: 240 },
   unread: { type: Map, of: { type: Number, min: 0, validate: Number.isInteger }, default: () => new Map() },
+  contactsUnlocked: { type: Boolean, default: false },
+  blockedBy: { type: [{ type: objectId, ref: "User" }], default: [] },
+  sendCooldowns: {
+    type: [{
+      userId: { type: objectId, ref: "User", required: true },
+      until: { type: Date, required: true },
+    }],
+    default: [],
+  },
 }, timestamped);
 conversationSchema.pre("validate", function setParticipantsKey() {
   if (this.participants?.length === 2) {
@@ -356,6 +365,7 @@ const messageSchema = new Schema({
     required: function requiresSender(this: { system?: boolean }) { return !this.system; },
     default: null,
   },
+  kind: { type: String, enum: ["user", "system"], default: "user", required: true },
   system: { type: Boolean, default: false },
   body: { type: String, required: true, maxlength: 2_000 },
   flags: {
@@ -368,14 +378,29 @@ const messageSchema = new Schema({
   attachments: { type: [messageAttachmentSchema], default: [] },
 }, timestamped);
 messageSchema.index({ conversationId: 1, createdAt: 1 });
+messageSchema.index({ conversationId: 1, _id: 1 });
+messageSchema.index({ conversationId: 1, senderId: 1, "flags.masked": 1, createdAt: -1 });
 export const MessageModel = models.Message ?? model("Message", messageSchema, "messages");
 
 const messageOriginalSchema = new Schema({
   messageId: { type: objectId, ref: "Message", required: true },
-  body: { type: String, required: true, maxlength: 2_000 },
+  body: { type: String, required: true, maxlength: 2_000, select: false },
+  expiresAt: { type: Date, required: true, default: () => new Date(Date.now() + 90 * 24 * 60 * 60 * 1000) },
 }, timestamped);
 messageOriginalSchema.index({ messageId: 1 }, { unique: true });
+messageOriginalSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 export const MessageOriginalModel = models.MessageOriginal ?? model("MessageOriginal", messageOriginalSchema, "messageOriginals");
+
+const chatAbuseQueueSchema = new Schema({
+  conversationId: { type: objectId, ref: "Conversation", required: true },
+  userId: { type: objectId, ref: "User", required: true },
+  strikeCount: { type: Number, required: true, min: 1, validate: Number.isInteger },
+  cooldownUntil: { type: Date, required: true },
+  status: { type: String, enum: ["open", "reviewed"], default: "open", required: true },
+}, timestamped);
+chatAbuseQueueSchema.index({ status: 1, createdAt: 1 });
+chatAbuseQueueSchema.index({ conversationId: 1, userId: 1, createdAt: -1 });
+export const ChatAbuseQueueModel = models.ChatAbuseQueue ?? model("ChatAbuseQueue", chatAbuseQueueSchema, "chatAbuseQueue");
 
 const offerSchema = new Schema({
   bookingId: { type: objectId, ref: "Booking", required: true },
