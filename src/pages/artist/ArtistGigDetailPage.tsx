@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CalendarBlank, CheckCircle, Clock, MapPin, UsersThree } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -10,19 +10,23 @@ import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { ReportDialog } from "@/components/shared/ReportDialog";
 import { ApplicationStatusBadge, DemoBadge, GigStatusBadge } from "@/components/shared/StatusBadge";
 import { DatePicker, DefinitionList, Field, PageHeader, SectionCard } from "@/components/shared/primitives";
-import { NotFoundState } from "@/components/shared/states";
+import { PageSkeleton, NotFoundState } from "@/components/shared/states";
 import { categoryLabel } from "@/data/categories";
+import { isDomainError } from "@/domain/errors";
 import { formatPaise, rupeesToPaise } from "@/domain/money";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import { addDays, formatDate, formatTime24, todayDateOnly } from "@/utils/format";
-
-const clientTypeLabel = { individual: "Individual", business: "Business", planner: "Event planner" } as const;
+import type { ArtistGig } from "@/services/backend/types";
 
 export default function ArtistGigDetailPage({ gigId }: { gigId: string }) {
-  const { gigs, applications, viewer, myArtistProfile, run } = useMarketplace();
-  const gig = gigs.find((g) => g.id === gigId);
+  const { applications, viewer, myArtistProfile, backend, run, pendingWrites } = useMarketplace();
+  const [gig, setGig] = useState<ArtistGig | null>(null);
+  const [loadingGig, setLoadingGig] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [missingGig, setMissingGig] = useState(false);
+  const [reloadId, setReloadId] = useState(0);
   usePageMeta(gig ? gig.title : "Gig not found");
   const [open, setOpen] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -30,12 +34,44 @@ export default function ArtistGigDetailPage({ gigId }: { gigId: string }) {
   const [form, setForm] = useState({ message: "", quote: "", scope: "", portfolio: [] as string[], available: false, travel: "", equipment: "", validUntil: addDays(today, 7) });
   const [errors, setErrors] = useState<Record<string, string>>({});
 
+  useEffect(() => {
+    let active = true;
+    setLoadingGig(true);
+    setLoadError(false);
+    setMissingGig(false);
+    setGig(null);
+    void backend.market.getGig(gigId)
+      .then((result) => { if (active) setGig(result); })
+      .catch((error: unknown) => {
+        if (!active) return;
+        if (isDomainError(error) && error.code === "not_found") setMissingGig(true);
+        else setLoadError(true);
+      })
+      .finally(() => { if (active) setLoadingGig(false); });
+    return () => { active = false; };
+  }, [backend, gigId, reloadId]);
+
+  if (loadingGig) return <PageSkeleton rows={5} />;
+  if (missingGig) return <NotFoundState title="This gig isn't available" description="It may have closed, been filled or removed by the client." backTo="/artist/gigs" backLabel="Discover gigs" />;
+  if (loadError && !gig) return (
+    <div className="space-y-4 rounded-xl border border-line bg-surface p-6">
+      <p role="alert" className="type-body text-ink">We couldn't load this gig. It may have closed, or your connection may have dropped.</p>
+      <div className="flex gap-2">
+        <Button onClick={() => setReloadId((value) => value + 1)}>Try again</Button>
+        <Button variant="outline" asChild><Link to="/artist/gigs">Discover gigs</Link></Button>
+      </div>
+    </div>
+  );
   if (!gig) return <NotFoundState title="This gig isn't available" description="It may have been closed, filled or removed by the client." backTo="/artist/gigs" backLabel="Discover gigs" />;
   const existing = applications.find((a) => a.gigId === gig.id && a.artistUserId === viewer?.id && a.status !== "withdrawn");
   const deadline = deadlineLabel(gig.applicationDeadline);
   const closed = gig.status !== "open" || gig.applicationDeadline < today;
-  const own = gig.clientId === viewer?.id;
-  const unavailable = myArtistProfile?.unavailableDates.includes(gig.eventDate);
+  const unavailable = !gig.dateBookable;
+  const applyBlockedReason = !myArtistProfile?.published
+    ? "Your artist profile must be published before you can apply."
+    : unavailable
+      ? gig.dateConflictReason ?? "This event date is unavailable on your calendar."
+      : null;
 
   const submit = async () => {
     const e: Record<string, string> = {};
@@ -115,7 +151,7 @@ export default function ArtistGigDetailPage({ gigId }: { gigId: string }) {
             />
           </SectionCard>
         </div>
-        <aside className="space-y-4">
+        <aside className="space-y-4 lg:sticky lg:top-4 lg:self-start">
           <SectionCard>
             <p className="type-caption text-ink-secondary">Budget</p>
             <p className="type-h2 text-ink-strong">{budgetLabel(gig)}</p>
@@ -127,20 +163,19 @@ export default function ArtistGigDetailPage({ gigId }: { gigId: string }) {
                   <p className="type-caption text-ink-secondary">Quote: {formatPaise(existing.quotedAmountPaise)}</p>
                   <Button asChild variant="outline" className="w-full"><Link to={existing.conversationId ? `/messages/${existing.conversationId}` : "/artist/applications"}>{existing.conversationId ? "Open conversation" : "View application"}</Link></Button>
                 </div>
-              ) : own ? (
-                <p className="type-body-sm text-ink-secondary">This is your own gig.</p>
               ) : closed ? (
                 <p className="type-body-sm text-ink-secondary">This gig is no longer accepting applications.</p>
-              ) : !myArtistProfile?.published ? (
-                <Button asChild className="w-full"><Link to="/onboarding/artist">Finish your profile to apply</Link></Button>
               ) : (
-                <Button className="w-full" size="lg" onClick={() => setOpen(true)}>Apply to this gig</Button>
+                <div className="space-y-2">
+                  <Button className="w-full" size="lg" disabled={Boolean(applyBlockedReason) || pendingWrites > 0} onClick={() => setOpen(true)}>Apply to this gig</Button>
+                  {applyBlockedReason && <p className="type-caption text-ink-secondary">{applyBlockedReason}</p>}
+                </div>
               )}
             </div>
           </SectionCard>
           <SectionCard title="Posted by">
             <p className="type-label text-ink">{gig.clientDisplayName}</p>
-            <p className="type-caption text-ink-secondary">{clientTypeLabel[gig.clientType]}, posted {formatDate(gig.createdAt)}</p>
+            <p className="type-caption text-ink-secondary">{gig.clientGigCount} {gig.clientGigCount === 1 ? "gig" : "gigs"} posted · posted {formatDate(gig.createdAt)}</p>
             <p className="mt-2 type-caption text-ink-secondary">Contact details are shared in Messages once the client opens a conversation.</p>
           </SectionCard>
         </aside>
@@ -152,7 +187,7 @@ export default function ArtistGigDetailPage({ gigId }: { gigId: string }) {
             <DialogTitle>Apply: {gig.title}</DialogTitle>
             <DialogDescription>Your quote and scope are shared with the client. If they negotiate, your quote becomes Proposal v1.</DialogDescription>
           </DialogHeader>
-          {unavailable && <NoticeBanner tone="warning" title="You've blocked this date">The event date is marked unavailable on your calendar. Only apply if you can make it, and update your availability.</NoticeBanner>}
+          {unavailable && <NoticeBanner tone="warning" title="This date isn't currently bookable">Your calendar rules or another booking conflict with this event date.</NoticeBanner>}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field id="ap-msg" label="Message to the client" required error={errors.message} className="sm:col-span-2">
               <Textarea id="ap-msg" rows={4} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} placeholder="Why you're a good fit, similar events you've done…" />

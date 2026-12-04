@@ -1,5 +1,6 @@
 import { Types } from "mongoose";
 import { z } from "zod";
+import { ONBOARDING_CATEGORIES } from "../../../src/domain/onboardingQuestions";
 import { mediaUrl, cloudinaryVideoPosterUrl } from "../../../src/domain/mediaUrl";
 import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
@@ -16,6 +17,13 @@ import {
   saveAvailabilityRules,
   unblockDates,
 } from "../modules/availability/actions";
+import {
+  getGig,
+  listOpenGigs,
+  listSavedGigs,
+  saveGig as saveGigForArtist,
+  unsaveGig,
+} from "../modules/gigs/actions";
 import {
   addPortfolioItem,
   addPortfolioItemInput,
@@ -199,6 +207,13 @@ const gigDraftInput = actionObject({
   experiencePreference: text(120),
   locationPreference: text(120),
 });
+const saveGigInput = z.union([
+  actionObject({ gigId: objectId }),
+  actionObject({
+    input: gigDraftInput,
+    options: actionObject({ gigId: objectId.optional(), publish: z.boolean() }),
+  }),
+]);
 
 const applicationInput = actionObject({
   gigId: objectId,
@@ -435,47 +450,54 @@ const actions = [
   }),
   defineAction({
     name: "listOpenGigs",
-    roles: ["public"],
+    roles: ["artist"],
     input: actionObject({
-      limit: z.number().int().min(1).max(50).default(50),
-      cursor: actionObject({ createdAt: z.string().datetime(), id: objectId }).optional(),
-    }),
-    async handler(_context, input) {
-      const now = new Date();
-      const cursorClause = input.cursor
-        ? {
-          $or: [
-            { createdAt: { $lt: new Date(input.cursor.createdAt) } },
-            { createdAt: new Date(input.cursor.createdAt), _id: { $lt: new Types.ObjectId(input.cursor.id) } },
-          ],
-        }
-        : {};
-      const gigs = await GigModel.find({
-        status: "open",
-        expiresAt: { $gt: now },
-        ...cursorClause,
-      }).select("clientId title category secondaryCategories description city venueType eventDate startTime durationHours budgetMinPaise budgetMaxPaise expiresAt createdAt")
-        .sort({ createdAt: -1, _id: -1 }).limit(input.limit).lean().exec();
-      const activeClients = new Set((await UserModel.find({
-        _id: { $in: gigs.map((gig) => gig.clientId) },
-        status: "active",
-      }).select("_id").lean().exec()).map((user) => String(user._id)));
-      return gigs.filter((gig) => activeClients.has(String(gig.clientId))).map((gig) => ({
-        id: String(gig._id),
-        title: gig.title,
-        category: gig.category,
-        secondaryCategories: gig.secondaryCategories,
-        description: gig.description,
-        city: gig.city,
-        venueType: gig.venueType,
-        eventDate: gig.eventDate,
-        startTime: gig.startTime,
-        durationHours: gig.durationHours,
-        budgetMinPaise: gig.budgetMinPaise,
-        budgetMaxPaise: gig.budgetMaxPaise,
-        expiresAt: gig.expiresAt,
-        createdAt: gig.createdAt,
-      }));
+      q: text(120).optional(),
+      category: z.enum(ONBOARDING_CATEGORIES).optional(),
+      city: text(80).optional(),
+      from: z.string().date().optional(),
+      to: z.string().date().optional(),
+      minimumBudgetPaise: z.number().int().min(0).max(1_000_000_000).optional(),
+      sort: z.enum(["best_match", "newest", "closing_soon", "highest_budget"]).optional(),
+      includeApplied: z.boolean().default(false),
+      cursor: z.string().max(512).optional(),
+    }).refine((input) => !input.from || !input.to || input.from <= input.to, "The start date must be on or before the end date."),
+    async handler(context, input) {
+      return listOpenGigs(requireUser(context), input);
+    },
+  }),
+  defineAction({
+    name: "getGig",
+    roles: ["artist"],
+    input: actionObject({ gigId: objectId }),
+    async handler(context, input) {
+      return getGig(requireUser(context), input.gigId);
+    },
+  }),
+  defineAction({
+    name: "saveOpenGig",
+    roles: ["artist"],
+    input: actionObject({ gigId: objectId }),
+    async handler(context, input) {
+      return saveGigForArtist(requireUser(context), input.gigId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "unsaveGig",
+    roles: ["artist"],
+    input: actionObject({ gigId: objectId }),
+    async handler(context, input) {
+      return unsaveGig(requireUser(context), input.gigId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "listSavedGigs",
+    roles: ["artist"],
+    input: emptyInput,
+    async handler(context) {
+      return listSavedGigs(requireUser(context));
     },
   }),
   defineAction({
@@ -842,13 +864,12 @@ const actions = [
   }),
   defineAction({
     name: "saveGig",
-    roles: ["client"],
-    input: actionObject({
-      input: gigDraftInput,
-      options: actionObject({ gigId: objectId.optional(), publish: z.boolean() }),
-    }),
+    roles: ["artist", "client"],
+    input: saveGigInput,
     async handler(context, input) {
-      if (input.options.gigId) await assertOwnsGig(input.options.gigId, requireUser(context));
+      const user = requireUser(context);
+      if ("gigId" in input) return saveGigForArtist(user, input.gigId);
+      if (input.options.gigId) await assertOwnsGig(input.options.gigId, user);
       return unavailable();
     },
     write: true,

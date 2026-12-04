@@ -207,8 +207,22 @@ const gigSchema = new Schema({
   startTime: { type: String, required: true, match: /^(?:[01]\d|2[0-3]):[0-5]\d$/ },
   eventStartsAt: { type: Date, required: true },
   durationHours: { type: Number, required: true, min: 0.25, max: 24 },
+  endTime: { type: String, default: "", match: /^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$/ },
+  venueArea: { type: String, default: "", maxlength: 120 },
+  workingMode: { type: String, enum: ["on_site", "remote"], default: "on_site" },
+  artistsNeeded: { type: Number, min: 1, max: 100, default: 1, validate: Number.isInteger },
+  durationSummary: { type: String, default: "", maxlength: 160 },
+  requirements: { type: String, default: "", maxlength: 2_000 },
+  deliverables: { type: String, default: "", maxlength: 2_000 },
+  specialInstructions: { type: String, default: "", maxlength: 2_000 },
+  references: { type: String, default: "", maxlength: 2_000 },
+  equipmentAndSpaceNotes: { type: String, default: "", maxlength: 2_000 },
+  budgetMode: { type: String, enum: ["fixed", "range", "open_to_quotes"], default: "range" },
   budgetMinPaise: agreedPaiseField,
   budgetMaxPaise: agreedPaiseField,
+  travelCovered: { type: Boolean, default: false },
+  experiencePreference: { type: String, default: "", maxlength: 120 },
+  locationPreference: { type: String, default: "", maxlength: 120 },
   status: { type: String, enum: ["draft", "open", "paused", "filled", "closed"], default: "draft" },
   expiresAt: { type: Date, required: true },
 }, timestamped);
@@ -218,7 +232,19 @@ gigSchema.pre("validate", function deriveEventStartFromIST() {
   }
 });
 gigSchema.index({ status: 1, category: 1, city: 1, eventDate: 1 });
+gigSchema.index({ status: 1, expiresAt: 1, createdAt: -1, _id: -1 });
+gigSchema.index({ status: 1, expiresAt: 1, eventDate: 1, createdAt: -1, _id: -1 });
+gigSchema.index({ title: "text" });
+gigSchema.index({ status: 1, expiresAt: 1, budgetMaxPaise: -1, createdAt: -1, _id: -1 });
 export const GigModel = models.Gig ?? model("Gig", gigSchema, "gigs");
+
+const savedGigSchema = new Schema({
+  artistId: { type: objectId, ref: "ArtistProfile", required: true },
+  gigId: { type: objectId, ref: "Gig", required: true },
+}, timestamped);
+savedGigSchema.index({ artistId: 1, gigId: 1 }, { unique: true });
+savedGigSchema.index({ artistId: 1, createdAt: -1 });
+export const SavedGigModel = models.SavedGig ?? model("SavedGig", savedGigSchema, "savedGigs");
 
 const applicationSchema = new Schema({
   gigId: { type: objectId, ref: "Gig", required: true },

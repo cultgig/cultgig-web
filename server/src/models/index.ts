@@ -22,6 +22,7 @@ import {
   ReportModel,
   ReviewModel,
   ServiceModel,
+  SavedGigModel,
   WebhookEventModel,
 } from "./Marketplace";
 import { UserModel } from "./User";
@@ -50,6 +51,7 @@ export {
   ReportModel,
   ReviewModel,
   ServiceModel,
+  SavedGigModel,
   UserModel,
   WebhookEventModel,
 };
@@ -59,6 +61,7 @@ export const indexModels = [
   ArtistProfileModel,
   PortfolioItemModel,
   ServiceModel,
+  SavedGigModel,
   AvailabilityRuleModel,
   BlockedDateModel,
   GigModel,

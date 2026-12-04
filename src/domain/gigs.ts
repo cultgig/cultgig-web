@@ -1,4 +1,5 @@
-import type { ApplicationStatus, EventGig, GigApplication, GigStatus } from "../types/marketplace";
+import { getPublicEventSpecialtyChips } from "./onboardingQuestions";
+import type { ApplicationStatus, CategorySlug, EventGig, GigApplication, GigStatus } from "../types/marketplace";
 import { DomainError } from "./errors";
 
 export const GIG_STATUS_LABELS: Record<GigStatus, string> = {
@@ -47,6 +48,104 @@ export function validateGigForPublish(gig: GigDraftInput, today: string): string
     else if (gig.budgetMinInr > gig.budgetMaxInr) problems.push("The minimum budget can't be above the maximum.");
   }
   return problems;
+}
+
+export interface GigMatchInput {
+  category: CategorySlug | string;
+  city: string;
+  eventType: string;
+  budgetMinPaise: number | null;
+  budgetMaxPaise: number | null;
+}
+
+export interface GigArtistMatchProfile {
+  primaryCategory: CategorySlug | string;
+  secondaryCategories: readonly (CategorySlug | string)[];
+  city: string;
+  serviceCities: readonly string[];
+  quickAnswers?: Record<string, unknown> | null;
+  eventSpecialtyChips?: readonly string[];
+  typicalPriceBand?: string | null;
+}
+
+export interface GigMatchResult {
+  score: number;
+  reasons: string[];
+  dateBookable: boolean;
+}
+
+const PRICE_BAND_LIMITS: Readonly<Record<string, { min: number; max?: number }>> = {
+  under_5k: { min: 0, max: 500_000 },
+  "5k_to_15k": { min: 500_000, max: 1_500_000 },
+  "15k_to_50k": { min: 1_500_000, max: 5_000_000 },
+  above_50k: { min: 5_000_000 },
+};
+
+function normalized(value: string): string {
+  return value.toLowerCase().replace(/[_-]+/g, " ").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function eventSpecialtyMatches(eventType: string, specialties: readonly string[]): boolean {
+  const event = normalized(eventType);
+  return specialties.some((specialty) => {
+    const option = normalized(specialty);
+    return option.length > 0 && (event.includes(option) || option.includes(event));
+  });
+}
+
+export function scoreGigMatch(
+  gig: GigMatchInput,
+  artist: GigArtistMatchProfile | null,
+  dateBookable = true,
+): GigMatchResult {
+  if (!artist) return { score: dateBookable ? 0 : -3, reasons: dateBookable ? [] : ["Date conflicts with your calendar"], dateBookable };
+  let score = 0;
+  const reasons: string[] = [];
+  if (gig.category === artist.primaryCategory) {
+    score += 3;
+    reasons.push("Matches your category");
+  } else if (artist.secondaryCategories.includes(gig.category)) {
+    score += 2;
+    reasons.push("Matches your category");
+  }
+
+  if (normalized(gig.city) && normalized(gig.city) === normalized(artist.city)) {
+    score += 2;
+    reasons.push("In your city");
+  } else {
+    const travelPreference = artist.quickAnswers?.travelPreference;
+    const canTravelAnywhere = travelPreference === "anywhere_in_india";
+    const canTravelNearby = travelPreference === "nearby_cities";
+    if (artist.serviceCities.some((city) => normalized(city) === normalized(gig.city))
+      || canTravelAnywhere
+      || canTravelNearby) {
+      score += 1;
+      reasons.push("You can travel here");
+    }
+  }
+
+  const band = PRICE_BAND_LIMITS[artist.typicalPriceBand ?? String(artist.quickAnswers?.typicalPriceBand ?? "")];
+  const budgetMin = gig.budgetMinPaise ?? 0;
+  const budgetMax = gig.budgetMaxPaise;
+  if (band && budgetMax !== null && budgetMax >= band.min && (band.max === undefined || budgetMin < band.max)) {
+    score += 1;
+    reasons.push("Budget fits your usual range");
+  }
+
+  const specialties = [
+    ...(artist.eventSpecialtyChips ?? []),
+    ...getPublicEventSpecialtyChips(artist.quickAnswers),
+  ];
+  if (eventSpecialtyMatches(gig.eventType, specialties)) {
+    score += 1;
+    reasons.push("Matches your event type");
+  }
+
+  if (!dateBookable) {
+    score -= 3;
+    reasons.push("Date conflicts with your calendar");
+  }
+  return { score, reasons, dateBookable };
 }
 
 export const APPLICATION_STATUS_LABELS: Record<ApplicationStatus, string> = {

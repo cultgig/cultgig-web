@@ -10,6 +10,7 @@
  */
 import { DEMO_DATA_VERSION, createDemoSeed, defaultSettings, type DemoDatabase } from "../../data/demoSeed";
 import { assertTransition, BOOKING_STATUS_LABELS, bookingRoleFor, type BookingActor } from "../../domain/bookings";
+import { scoreGigMatch } from "../../domain/gigs";
 import { canPublish } from "../../domain/canPublish";
 import { addCalendarDays, calendarDayDistance, isDateBookable, istDateOnly } from "../../domain/availability";
 import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
@@ -45,10 +46,13 @@ import type {
   MarketplaceApi,
   MarketplaceSnapshot,
   OnboardingProgress,
+  OpenGigFilters,
+  OpenGigPage,
   OnboardingService,
   ArtistProfilePatch,
   ArtistAvailability,
   ArtistAvailabilityRules,
+  ArtistGig,
   ManagedService,
   PublicArtistResult,
   PublicAvailability,
@@ -304,6 +308,38 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     const profile = db.artistProfiles.find((p) => p.ownerUserId === viewer.id);
     if (!profile) throw new DomainError("not_found", "Create your artist profile first.");
     return profile;
+  }
+
+  function toArtistGig(db: DemoDatabase, gig: EventGig, artist: ArtistProfile): ArtistGig {
+    const client = db.users.find((user) => user.id === gig.clientId);
+    const applications = db.applications.filter((application) => application.gigId === gig.id && application.status !== "withdrawn");
+    const dateBookable = !artist.unavailableDates.includes(gig.eventDate);
+    const match = scoreGigMatch({
+      category: gig.category,
+      city: gig.city,
+      eventType: gig.eventType,
+      budgetMinPaise: gig.budgetMinInr === null ? null : Math.round(gig.budgetMinInr * 100),
+      budgetMaxPaise: gig.budgetMaxInr === null ? null : Math.round(gig.budgetMaxInr * 100),
+    }, {
+      primaryCategory: artist.primaryCategory,
+      secondaryCategories: artist.secondaryCategories,
+      city: artist.city,
+      serviceCities: artist.travelCities,
+      eventSpecialtyChips: artist.eventSpecialtyChips,
+      typicalPriceBand: artist.typicalPriceBand,
+    }, dateBookable);
+    const { clientId: _clientId, clientType: _clientType, ...publicGig } = gig;
+    return {
+      ...publicGig,
+      clientDisplayName: client?.displayName.split(/\s+/)[0] ?? "Client",
+      clientGigCount: db.gigs.filter((item) => item.clientId === gig.clientId).length,
+      matchScore: match.score,
+      matchReasons: match.reasons,
+      saved: db.savedGigs.some((saved) => saved.artistUserId === artist.ownerUserId && saved.gigId === gig.id),
+      applied: applications.length > 0,
+      dateBookable,
+      ...(!dateBookable ? { dateConflictReason: "Date conflicts with your calendar" } : {}),
+    };
   }
 
   let demoOnboarding: OnboardingProgress | null = null;
@@ -1360,6 +1396,89 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         gig.updatedAt = now();
         audit(db, viewer.id, `gig.${status}`, "gig", gig.id);
       });
+    },
+
+    async listOpenGigs(filters: OpenGigFilters = {}): Promise<OpenGigPage> {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to discover gigs.");
+      const artist = ownArtistProfile(db, viewer);
+      const q = filters.q?.trim().toLowerCase() ?? "";
+      const categories = filters.category ? [filters.category] : [artist.primaryCategory, ...artist.secondaryCategories];
+      const sort = filters.sort ?? "best_match";
+      const eligible = db.gigs
+        .filter((gig) => gig.status === "open" && gig.applicationDeadline >= today() && gig.clientId !== viewer.id)
+        .filter((gig) => categories.includes(gig.category))
+        .filter((gig) => !q || gig.title.toLowerCase().includes(q))
+        .filter((gig) => !filters.city || gig.city.toLowerCase() === filters.city.toLowerCase())
+        .filter((gig) => !filters.from || gig.eventDate >= filters.from)
+        .filter((gig) => !filters.to || gig.eventDate <= filters.to)
+        .filter((gig) => filters.minimumBudgetPaise === undefined || gig.budgetMaxInr === null || gig.budgetMaxInr * 100 >= filters.minimumBudgetPaise)
+        .map((gig) => toArtistGig(db, gig, artist))
+        .filter((gig) => filters.includeApplied || !gig.applied)
+        .sort((a, b) => {
+          if (sort === "closing_soon") return a.applicationDeadline.localeCompare(b.applicationDeadline) || b.createdAt.localeCompare(a.createdAt);
+          if (sort === "highest_budget") return (b.budgetMaxInr ?? 0) - (a.budgetMaxInr ?? 0) || b.createdAt.localeCompare(a.createdAt);
+          if (sort === "newest") return b.createdAt.localeCompare(a.createdAt);
+          return b.matchScore - a.matchScore || b.createdAt.localeCompare(a.createdAt);
+        });
+      const cursorIndex = filters.cursor ? eligible.findIndex((gig) => gig.id === filters.cursor) : -1;
+      const start = filters.cursor ? cursorIndex + 1 : 0;
+      const items = eligible.slice(start, start + 20);
+      return {
+        items,
+        nextCursor: eligible.length > start + 20 ? items.at(-1)?.id ?? null : null,
+      };
+    },
+
+    async getGig(gigId) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view this gig.");
+      const artist = ownArtistProfile(db, viewer);
+      const gig = db.gigs.find((item) => item.id === gigId
+        && item.status === "open"
+        && item.applicationDeadline >= today()
+        && item.clientId !== viewer.id);
+      if (!gig) throw new DomainError("not_found", "This gig isn't available.");
+      return toArtistGig(db, gig, artist);
+    },
+
+    async saveOpenGig(gigId) {
+      return mutate((db, viewer) => {
+        const artist = ownArtistProfile(db, viewer);
+        const gig = db.gigs.find((item) => item.id === gigId
+          && item.status === "open"
+          && item.applicationDeadline >= today()
+          && item.clientId !== viewer.id);
+        if (!gig) throw new DomainError("not_found", "This gig isn't available.");
+        const existing = db.savedGigs.find((saved) => saved.artistUserId === viewer.id && saved.gigId === gigId);
+        if (existing) return { saved: true as const };
+        if (db.savedGigs.filter((saved) => saved.artistUserId === viewer.id).length >= 100) {
+          throw new DomainError("invalid_input", "You can save up to 100 gigs.");
+        }
+        db.savedGigs.push({ artistUserId: viewer.id, gigId });
+        return { saved: true as const };
+      });
+    },
+
+    async unsaveGig(gigId) {
+      mutate((db, viewer) => {
+        db.savedGigs = db.savedGigs.filter((saved) => !(saved.artistUserId === viewer.id && saved.gigId === gigId));
+      });
+      return { saved: false as const };
+    },
+
+    async listSavedGigs() {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view saved gigs.");
+      const artist = ownArtistProfile(db, viewer);
+      return db.savedGigs
+        .filter((saved) => saved.artistUserId === viewer.id)
+        .map((saved) => db.gigs.find((gig) => gig.id === saved.gigId))
+        .filter((gig): gig is EventGig => Boolean(gig && gig.status === "open" && gig.applicationDeadline >= today() && gig.clientId !== viewer.id))
+        .map((gig) => toArtistGig(db, gig, artist));
     },
 
     /* Applications ------------------------------------------------- */

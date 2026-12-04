@@ -14,8 +14,8 @@ describe("gigMatchScore", () => {
     const gig = { ...seed.gigs[0], category: artist.primaryCategory, eventType: "Wedding sangeet" };
     const otherEvent = { ...gig, eventType: "Corporate event" };
 
-    expect(gigMatchScore(gig, artist)).toBe(3);
-    expect(gigMatchScore(otherEvent, artist)).toBe(2);
+    expect(gigMatchScore(gig, artist)).toBe(6);
+    expect(gigMatchScore(otherEvent, artist)).toBe(5);
     expect(gigMatchScore(gig, null)).toBe(0);
   });
 });

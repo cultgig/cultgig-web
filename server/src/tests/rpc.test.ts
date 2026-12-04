@@ -261,13 +261,15 @@ describe("RPC ownership and public projections", () => {
     expect(serialized).not.toContain("payout");
     expect(response.body.data.phone).toBeUndefined();
 
-    const gigsResponse = await request(app).post("/api/rpc").send({
+    const gigsResponse = await request(app).post("/api/rpc")
+      .set(fakeAuth.authenticate("rpc-public-artist"))
+      .send({
       action: "listOpenGigs",
       input: {},
     });
     expect(gigsResponse.status).toBe(200);
-    expect(gigsResponse.body.data).toHaveLength(1);
-    expect(JSON.stringify(gigsResponse.body.data)).not.toContain("private-client@example.test");
+    expect(gigsResponse.body.data.items).toHaveLength(1);
+    expect(JSON.stringify(gigsResponse.body.data.items)).not.toContain("private-client@example.test");
   });
 
   it("limits writes to 20 requests per user per minute", async () => {

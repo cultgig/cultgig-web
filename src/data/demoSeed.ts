@@ -24,7 +24,7 @@ import type {
  * Demo data version. Includes a fingerprint of the bundled image URLs (content-hashed by Vite) so a
  * new deployment reseeds stale browser data instead of showing broken images.
  */
-export const DEMO_DATA_VERSION = `4:${Object.values(imageManifest)
+export const DEMO_DATA_VERSION = `5:${Object.values(imageManifest)
   .map((i) => i.src)
   .join("|")
   .split("")
@@ -45,6 +45,7 @@ export interface DemoDatabase {
   bookings: BookingRecord[];
   notifications: MarketplaceNotification[];
   savedArtists: { userId: string; artistProfileId: string }[];
+  savedGigs: { artistUserId: string; gigId: string }[];
   reviews: Review[];
   reports: import("../types/marketplace").SafetyReport[];
   supportTickets: import("../types/marketplace").SupportTicket[];
@@ -749,6 +750,7 @@ export function createDemoSeed(now: Date = new Date()): DemoDatabase {
       { userId: "demo-client-zoe", artistProfileId: "artist-rhea" },
       { userId: "demo-client-zoe", artistProfileId: "artist-kabir" },
     ],
+    savedGigs: [],
     reviews,
     reports: [],
     supportTickets: [],

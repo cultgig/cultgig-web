@@ -23,7 +23,7 @@ export function deadlineLabel(deadline: string): { text: string; urgent: boolean
 }
 
 /** Summarises everything an artist needs to decide whether to open a gig. */
-export function GigCard({ gig, to, footer, showStatus = false }: { gig: EventGig; to: string; footer?: ReactNode; showStatus?: boolean }) {
+export function GigCard({ gig, to, footer, showStatus = false }: { gig: Omit<EventGig, "clientId" | "clientType">; to: string; footer?: ReactNode; showStatus?: boolean }) {
   const category = getCategory(gig.category);
   const deadline = deadlineLabel(gig.applicationDeadline);
   return (

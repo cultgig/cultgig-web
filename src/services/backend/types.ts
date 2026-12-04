@@ -322,6 +322,35 @@ export interface ApplicationInput {
   validUntil: string;
 }
 
+export type GigSort = "best_match" | "newest" | "closing_soon" | "highest_budget";
+
+export interface OpenGigFilters {
+  q?: string;
+  category?: CategorySlug;
+  city?: string;
+  from?: string;
+  to?: string;
+  minimumBudgetPaise?: number;
+  sort?: GigSort;
+  includeApplied?: boolean;
+  cursor?: string;
+}
+
+export interface ArtistGig extends Omit<EventGig, "clientId" | "clientType"> {
+  clientGigCount: number;
+  matchScore: number;
+  matchReasons: string[];
+  saved: boolean;
+  applied: boolean;
+  dateBookable: boolean;
+  dateConflictReason?: string;
+}
+
+export interface OpenGigPage {
+  items: ArtistGig[];
+  nextCursor: string | null;
+}
+
 export interface MarketplaceApi {
   readonly provider: "demo" | "clerk";
   snapshot(): Promise<MarketplaceSnapshot>;
@@ -373,6 +402,11 @@ export interface MarketplaceApi {
   // Gigs
   saveGig(input: GigDraftInput, options: { gigId?: string; publish: boolean }): Promise<EventGig>;
   setGigStatus(gigId: string, status: GigStatus): Promise<void>;
+  listOpenGigs(filters?: OpenGigFilters): Promise<OpenGigPage>;
+  getGig(gigId: string): Promise<ArtistGig>;
+  saveOpenGig(gigId: string): Promise<{ saved: true }>;
+  unsaveGig(gigId: string): Promise<{ saved: false }>;
+  listSavedGigs(): Promise<ArtistGig[]>;
 
   // Applications
   applyToGig(input: ApplicationInput): Promise<GigApplication>;

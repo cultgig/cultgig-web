@@ -13,6 +13,7 @@ import type {
   ArtistOnboardingInput,
   ArtistAvailability,
   ArtistAvailabilityRules,
+  ArtistGig,
   ArtistProfilePatch,
   AuthApi,
   Backend,
@@ -21,6 +22,8 @@ import type {
   MarketplaceSnapshot,
   OnboardingCompletion,
   OnboardingProgress,
+  OpenGigFilters,
+  OpenGigPage,
   PublicArtistResult,
   PublicAvailability,
   SessionProfile,
@@ -311,6 +314,11 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     setGigStatus: async (gigId, status) => {
       await rpc("setGigStatus", { gigId, status });
     },
+    listOpenGigs: async (filters: OpenGigFilters = {}) => rpc<OpenGigPage>("listOpenGigs", filters),
+    getGig: async (gigId) => rpc<ArtistGig>("getGig", { gigId }),
+    saveOpenGig: async (gigId) => rpc("saveOpenGig", { gigId }),
+    unsaveGig: async (gigId) => rpc("unsaveGig", { gigId }),
+    listSavedGigs: async () => rpc<ArtistGig[]>("listSavedGigs", {}),
     applyToGig: async (input) => rpc("applyToGig", input),
     withdrawApplication: async (applicationId) => {
       await rpc("withdrawApplication", { applicationId });
