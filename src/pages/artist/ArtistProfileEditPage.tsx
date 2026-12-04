@@ -11,7 +11,6 @@ import { commonLanguages, creativeCategories } from "@/data/categories";
 import { toUserMessage } from "@/domain/errors";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
-import { prepareImage } from "@/services/media";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import type { ArtistFormat, ArtistProfile, CategorySlug, WorkingMode } from "@/types/marketplace";
 
@@ -19,7 +18,7 @@ type Editable = Pick<ArtistProfile, "displayName" | "tagline" | "primaryCategory
 
 export default function ArtistProfileEditPage() {
   usePageMeta("Edit artist profile");
-  const { myArtistProfile, run } = useMarketplace();
+  const { myArtistProfile, backend, run } = useMarketplace();
   const p = myArtistProfile!;
   const [form, setForm] = useState<Editable>({
     displayName: p.displayName,
@@ -74,7 +73,7 @@ export default function ArtistProfileEditPage() {
   const onAvatar = async (file: File | undefined) => {
     if (!file) return;
     try {
-      set("avatarUrl", await prepareImage(file, 600));
+      set("avatarUrl", (await backend.media.upload(file, "avatar")).url);
     } catch (err) {
       toast.error(toUserMessage(err));
     }

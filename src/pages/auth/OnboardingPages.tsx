@@ -13,7 +13,6 @@ import { toUserMessage } from "@/domain/errors";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, Navigate, safeNextPath, useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
-import { prepareImage } from "@/services/media";
 import type { ArtistOnboardingInput, ClientOnboardingInput } from "@/services/backend/types";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import type { ArtistFormat, CategorySlug, ClientAccountType, MarketplaceRole, ServicePackage, WorkingMode } from "@/types/marketplace";
@@ -111,7 +110,7 @@ const ARTIST_STEPS = ["Personal details", "Artist identity", "Services", "Portfo
 
 export function LegacyArtistOnboardingPage() {
   usePageMeta("Set up your artist profile");
-  const { viewer, myArtistProfile, run } = useMarketplace();
+  const { viewer, myArtistProfile, backend, run } = useMarketplace();
   const { navigate, query } = useRouter();
   const [step, setStep] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -195,7 +194,7 @@ export function LegacyArtistOnboardingPage() {
   const onAvatar = async (file: File | undefined) => {
     if (!file) return;
     try {
-      setPersonal({ avatarUrl: await prepareImage(file, 600) });
+      setPersonal({ avatarUrl: (await backend.media.upload(file, "avatar")).url });
     } catch (e) {
       toast.error(toUserMessage(e));
     }
@@ -338,6 +337,11 @@ export function LegacyArtistOnboardingPage() {
             <PortfolioAddDialog
               open={portfolioOpen}
               onOpenChange={setPortfolioOpen}
+              counts={{
+                image: data.portfolio.filter((item) => item.type === "image" && item.publicId).length,
+                video: data.portfolio.filter((item) => item.type === "video" && item.publicId).length,
+                audio: data.portfolio.filter((item) => item.type === "audio" && item.publicId).length,
+              }}
               onAdd={(item) => setData((d) => ({ ...d, portfolio: [...d.portfolio, { ...item, id: `pf-new-${Date.now()}`, featured: d.portfolio.length === 0 }] }))}
             />
           </div>

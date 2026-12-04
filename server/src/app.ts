@@ -14,11 +14,17 @@ import { mediaRouter } from "./routes/media";
 import { createWebhooksRouter } from "./routes/webhooks";
 import { rpcRouter } from "./rpc/router";
 import type { AuthDependencies } from "./middleware/auth";
+import type { MediaCloudinaryAdapter } from "./modules/media/actions";
 
-export function createApp(options: { authDependencies?: AuthDependencies; clerkWebhookSecret?: string } = {}) {
+export function createApp(options: {
+  authDependencies?: AuthDependencies;
+  clerkWebhookSecret?: string;
+  mediaDependencies?: MediaCloudinaryAdapter;
+} = {}) {
   const app = express();
   app.disable("x-powered-by");
   app.locals.authDependencies = options.authDependencies;
+  app.locals.mediaDependencies = options.mediaDependencies;
   if (!options.authDependencies) app.use(clerkAuthMiddleware);
   app.use(helmet());
   app.use(cors({
@@ -45,8 +51,8 @@ export function createApp(options: { authDependencies?: AuthDependencies; clerkW
   app.use(express.json({ limit: "100kb" }));
   app.use("/health", healthRouter);
   app.use("/api/rpc", rpcRouter);
-  app.use("/jobs", jobsRouter);
-  app.use("/media", mediaRouter);
+  app.use("/internal/jobs", jobsRouter);
+  app.use("/api/media", mediaRouter);
 
   app.use((_request, _response, next) => {
     next(new DomainError("not_found", "Route not found."));

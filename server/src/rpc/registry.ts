@@ -4,6 +4,8 @@ import {
   getPublicEventSpecialtyChips,
   getPublicSpecialtyChips,
 } from "../../../src/domain/onboardingQuestions";
+import { mediaUrl, cloudinaryVideoPosterUrl } from "../../../src/domain/mediaUrl";
+import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
 import { acceptTerms, addRole, deleteAccount, me, setActiveRole } from "../modules/auth/actions";
 import {
@@ -20,6 +22,7 @@ import {
   BlockedDateModel,
   ConversationModel,
   GigModel,
+  MediaAssetModel,
   MessageModel,
   NotificationModel,
   PayoutModel,
@@ -38,6 +41,7 @@ export interface RpcContext {
   roles: readonly MarketplaceRole[];
   user: AuthenticatedUser | null;
   deleteClerkUser: (clerkUserId: string) => Promise<void>;
+  confirmMedia: (publicId: string) => Promise<unknown>;
 }
 
 export interface RpcAction {
@@ -133,9 +137,25 @@ const portfolioInput = actionObject({
   title: requiredText(80),
   caption: text(240).optional(),
   mediaUrl: requiredText(2_048),
+  publicId: text(256).optional(),
+  posterUrl: text(2_048).optional(),
+  durationSec: z.number().int().positive().max(180).optional(),
+  bytes: z.number().int().positive().max(50 * 1024 * 1024).optional(),
   featured: z.boolean(),
   ownershipConfirmed: z.boolean(),
 });
+
+const sendMessageInput = actionObject({
+  conversationId: objectId,
+  body: text(2_000),
+  attachments: z.array(actionObject({ publicId: requiredText(256) })).max(3).default([]),
+}).refine(
+  (input) => input.body.length > 0 || input.attachments.length > 0,
+  "Write a message or attach an image.",
+).refine(
+  (input) => new Set(input.attachments.map((attachment) => attachment.publicId)).size === input.attachments.length,
+  "An image can only be attached once per message.",
+);
 
 const gigDraftInput = actionObject({
   title: text(160),
@@ -255,6 +275,7 @@ async function assertOwnsConversation(conversationId: string, user: Authenticate
   if (!conversation) notFound();
   assertOwns({ ownerUserIds: conversation.participants }, user);
   return conversation;
+  return conversation;
 }
 
 async function assertOwnsNotification(notificationId: string, user: AuthenticatedUser) {
@@ -275,6 +296,16 @@ async function unavailable(): Promise<never> {
 }
 
 const actions = [
+  defineAction({
+    name: "confirmMedia",
+    roles: ["artist", "client"],
+    input: actionObject({ publicId: requiredText(256) }),
+    async handler(context, input) {
+      requireUser(context);
+      return context.confirmMedia(input.publicId);
+    },
+    write: true,
+  }),
   defineAction({
     name: "snapshot",
     roles: ["public"],
@@ -672,9 +703,78 @@ const actions = [
     name: "addPortfolioItem",
     roles: ["artist"],
     input: portfolioInput,
-    async handler(context) {
-      await ownedProfile(requireUser(context));
-      return unavailable();
+    async handler(context, input) {
+      const user = requireUser(context);
+      const profile = await ownedProfile(user);
+      if (!input.ownershipConfirmed) throw new DomainError("invalid_input", "Confirm you own this work or have permission to share it.");
+
+      let publicId = "";
+      let deliveryUrl = input.mediaUrl;
+      let posterUrl = "";
+      let durationSec: number | null = null;
+      let bytes = 0;
+      if (input.publicId) {
+        const purpose = input.type === "image"
+          ? "portfolioImage"
+          : input.type === "video" ? "portfolioVideo" : "portfolioAudio";
+        const asset = await MediaAssetModel.findOne({
+          ownerId: new Types.ObjectId(user.id),
+          publicId: input.publicId,
+          purpose,
+          status: "linked",
+        }).lean().exec();
+        if (!asset || !env.CLOUDINARY_CLOUD_NAME) {
+          throw new DomainError("forbidden", "Choose a confirmed upload from your account.");
+        }
+        publicId = asset.publicId;
+        deliveryUrl = mediaUrl(publicId, {
+          kind: input.type,
+          ...(input.type === "image" ? { w: 1080 } : { format: asset.format }),
+        }, env.CLOUDINARY_CLOUD_NAME);
+        posterUrl = input.type === "video"
+          ? cloudinaryVideoPosterUrl(publicId, env.CLOUDINARY_CLOUD_NAME)
+          : "";
+        durationSec = asset.durationSec ?? null;
+        bytes = asset.bytes;
+      } else {
+        if (input.type === "image") {
+          throw new DomainError("invalid_input", "Portfolio images must be uploaded through the secure media uploader.");
+        }
+        try {
+          if (new URL(input.mediaUrl).protocol !== "https:") throw new Error("not https");
+        } catch {
+          throw new DomainError("invalid_input", "Use a secure https:// media link.");
+        }
+      }
+
+      const order = await PortfolioItemModel.countDocuments({ artistId: profile._id, status: "active" }).exec();
+      const item = await PortfolioItemModel.create({
+        artistId: profile._id,
+        kind: input.type,
+        publicId,
+        url: deliveryUrl,
+        posterUrl,
+        durationSec,
+        bytes,
+        title: input.title,
+        caption: input.caption ?? "",
+        order,
+        isCover: input.featured,
+        status: "active",
+      });
+      return {
+        id: item._id.toString(),
+        type: item.kind,
+        title: item.title,
+        caption: item.caption,
+        mediaUrl: item.url,
+        ...(item.publicId ? { publicId: item.publicId } : {}),
+        ...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
+        ...(item.durationSec === null ? {} : { durationSec: item.durationSec }),
+        bytes: item.bytes,
+        featured: item.isCover,
+        ownershipConfirmed: true,
+      };
     },
     write: true,
   }),
@@ -683,8 +783,22 @@ const actions = [
     roles: ["artist"],
     input: actionObject({ itemId: objectId, patch: portfolioInput.partial() }),
     async handler(context, input) {
-      await assertOwnsPortfolioItem(input.itemId, requireUser(context));
-      return unavailable();
+      const user = requireUser(context);
+      await assertOwnsPortfolioItem(input.itemId, user);
+      const item = await PortfolioItemModel.findOne({ _id: input.itemId, status: "active" }).exec();
+      if (!item) notFound();
+      item.status = "removed";
+      await item.save();
+      if (item.publicId) {
+        const stillReferenced = await PortfolioItemModel.exists({ publicId: item.publicId, status: "active" });
+        if (!stillReferenced) {
+          await MediaAssetModel.updateOne(
+            { ownerId: new Types.ObjectId(user.id), publicId: item.publicId, status: "linked" },
+            { $set: { status: "orphan" } },
+          ).exec();
+        }
+      }
+      return { removed: true };
     },
     write: true,
   }),
@@ -812,10 +926,48 @@ const actions = [
   defineAction({
     name: "sendMessage",
     roles: ["artist", "client"],
-    input: actionObject({ conversationId: objectId, body: requiredText(2_000) }),
+    input: sendMessageInput,
     async handler(context, input) {
-      await assertOwnsConversation(input.conversationId, requireUser(context));
-      return unavailable();
+      const user = requireUser(context);
+      const conversation = await assertOwnsConversation(input.conversationId, user);
+      const mediaAssets = input.attachments.length
+        ? await MediaAssetModel.find({
+          ownerId: new Types.ObjectId(user.id),
+          purpose: "chatImage",
+          contextId: input.conversationId,
+          publicId: { $in: input.attachments.map((attachment) => attachment.publicId) },
+          status: "linked",
+        }).lean().exec()
+        : [];
+      if (mediaAssets.length !== input.attachments.length || mediaAssets.some((asset) => !asset.url)) {
+        throw new DomainError("forbidden", "Choose confirmed chat images from this conversation.");
+      }
+      const attachments = mediaAssets.map((asset) => ({
+        publicId: asset.publicId,
+        url: env.CLOUDINARY_CLOUD_NAME
+          ? mediaUrl(asset.publicId, { kind: "image", w: 640 }, env.CLOUDINARY_CLOUD_NAME)
+          : asset.url!,
+        kind: "image" as const,
+      }));
+      const textBody = input.body.trim();
+      const message = await MessageModel.create({
+        conversationId: conversation._id,
+        senderId: new Types.ObjectId(user.id),
+        body: textBody,
+        attachments,
+      });
+      const recipientId = conversation.participants.find((participant: Types.ObjectId) => String(participant) !== user.id);
+      const preview = textBody || "[Image]";
+      if (recipientId) {
+        await ConversationModel.updateOne(
+          { _id: conversation._id },
+          {
+            $set: { lastMessageAt: message.createdAt, lastMessagePreview: preview.slice(0, 240) },
+            $inc: { [`unread.${String(recipientId)}`]: 1 },
+          },
+        ).exec();
+      }
+      return { messageId: message._id.toString() };
     },
     write: true,
   }),

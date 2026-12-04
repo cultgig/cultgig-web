@@ -148,8 +148,11 @@ describe("Clerk authentication and account actions", () => {
     const asset = await MediaAssetModel.create({
       ownerId: user._id,
       publicId: "cultgig/test-asset",
+      purpose: "portfolioImage",
       resourceType: "image",
       bytes: 100,
+      mime: "image/jpeg",
+      url: "https://res.cloudinary.com/test/image/upload/cultgig/test-asset.jpg",
       status: "linked",
     });
 

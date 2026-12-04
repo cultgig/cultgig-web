@@ -49,7 +49,16 @@ export default function ArtistPortfolioPage() {
         <EmptyState icon={ImagesSquare} title="Your portfolio is empty" description="Clients book artists whose work they can see. Add photos from recent events, or link audio and video samples." action={{ label: "Add your first piece", onClick: () => setAdding(true) }} />
       )}
 
-      <PortfolioAddDialog open={adding} onOpenChange={setAdding} onAdd={(item) => run((b) => b.market.addPortfolioItem({ ...item, featured: items.length === 0 }), { success: "Added to portfolio" })} />
+      <PortfolioAddDialog
+        open={adding}
+        onOpenChange={setAdding}
+        counts={{
+          image: items.filter((item) => item.type === "image" && item.publicId).length,
+          video: items.filter((item) => item.type === "video" && item.publicId).length,
+          audio: items.filter((item) => item.type === "audio" && item.publicId).length,
+        }}
+        onAdd={(item) => run((b) => b.market.addPortfolioItem({ ...item, featured: items.length === 0 }), { success: "Added to portfolio" })}
+      />
 
       <Dialog open={Boolean(editing)} onOpenChange={(o) => !o && setEditing(null)}>
         <DialogContent>

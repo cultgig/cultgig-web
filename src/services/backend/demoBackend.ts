@@ -32,6 +32,7 @@ import type {
   UserAccount,
 } from "../../types/marketplace";
 import type { KeyValueStore } from "../storage";
+import { compressImage, readMediaDuration, validateDuration, validateMediaFile } from "../media";
 import type {
   AuthApi,
   Backend,
@@ -1076,25 +1077,37 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
-    async sendMessage(conversationId, body) {
+    async sendMessage(conversationId, body, attachments = []) {
       mutate((db, viewer) => {
         const thread = findConversation(db, conversationId, viewer);
         const text = clean(body, 4000);
-        if (!text) throw new DomainError("invalid_input", "Write a message first.");
+        if (!text && attachments.length === 0) throw new DomainError("invalid_input", "Write a message or attach an image first.");
+        if (attachments.length > 3) throw new DomainError("invalid_input", "Attach no more than 3 images per message.");
         const other = otherParticipant(thread, viewer.id);
         if (isBlocked(db, other, viewer.id)) throw new DomainError("forbidden", "You can't send messages in this conversation.");
         const role = participantRole(thread, viewer.id)!;
         const ts = now();
-        thread.messages.push({ id: id("msg"), conversationId, senderUserId: viewer.id, senderRole: role, senderName: viewer.displayName, body: text, proposalId: null, createdAt: ts });
+        thread.messages.push({
+          id: id("msg"),
+          conversationId,
+          senderUserId: viewer.id,
+          senderRole: role,
+          senderName: viewer.displayName,
+          body: text,
+          ...(attachments.length ? { attachments } : {}),
+          proposalId: null,
+          createdAt: ts,
+        });
         thread.updatedAt = ts;
         thread.lastReadAt = { ...thread.lastReadAt, [viewer.id]: ts };
+        const preview = text || "[Image]";
         // Collapse repeated unread message notifications for the same thread.
         const existing = db.notifications.find((n) => n.userId === other && n.path === `/messages/${conversationId}` && n.kind === "message" && !n.read);
         if (existing) {
-          existing.detail = text.slice(0, 120);
+          existing.detail = preview.slice(0, 120);
           existing.createdAt = ts;
         } else {
-          notify(db, other, "message", `New message from ${viewer.displayName}`, text.slice(0, 120), `/messages/${conversationId}`);
+          notify(db, other, "message", `New message from ${viewer.displayName}`, preview.slice(0, 120), `/messages/${conversationId}`);
         }
       });
     },
@@ -1365,5 +1378,32 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     },
   };
 
-  return { auth, market };
+  const media: Backend["media"] = {
+    async upload(file, purpose, onProgress) {
+      const kind = validateMediaFile(file, purpose);
+      let blob: Blob = file;
+      if (kind === "image") {
+        blob = await compressImage(file, purpose);
+      }
+      const durationSec = kind === "image" ? undefined : await readMediaDuration(file, kind);
+      if (durationSec !== undefined) validateDuration(durationSec, purpose, kind);
+      onProgress?.(100);
+      const url = kind === "image"
+        ? await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => typeof reader.result === "string" ? resolve(reader.result) : reject(new Error("Unable to read image."));
+          reader.onerror = () => reject(new Error("Unable to read image."));
+          reader.readAsDataURL(blob);
+        })
+        : URL.createObjectURL(blob);
+      return {
+        publicId: `demo/${id("media")}`,
+        url,
+        ...(durationSec === undefined ? {} : { durationSec }),
+        bytes: blob.size,
+      };
+    },
+  };
+
+  return { auth, market, media };
 }

@@ -415,12 +415,23 @@ export const ReportModel = models.Report ?? model("Report", reportSchema, "repor
 const mediaAssetSchema = new Schema({
   ownerId: { type: objectId, ref: "User", required: true },
   publicId: { type: String, required: true, trim: true, maxlength: 256 },
-  resourceType: { type: String, enum: ["image", "video", "raw"], required: true },
+  purpose: {
+    type: String,
+    enum: ["avatar", "cover", "portfolioImage", "portfolioVideo", "portfolioAudio", "chatImage", "disputeEvidence"],
+    required: true,
+  },
+  contextId: { type: String, trim: true, maxlength: 64, default: undefined },
+  resourceType: { type: String, enum: ["image", "video"], required: true },
   bytes: { type: Number, required: true, min: 0, max: 1_000_000_000, validate: Number.isInteger },
+  mime: { type: String, required: true, maxlength: 80 },
+  format: { type: String, trim: true, maxlength: 20, default: undefined },
+  url: { type: String, trim: true, maxlength: 2_048, default: undefined },
+  durationSec: { type: Number, min: 0, max: 86_400, default: undefined },
   status: { type: String, enum: ["pending", "linked", "orphan", "deleted"], default: "pending" },
 }, timestamped);
 mediaAssetSchema.index({ publicId: 1 }, { unique: true });
-mediaAssetSchema.index({ ownerId: 1, status: 1 });
+mediaAssetSchema.index({ ownerId: 1, purpose: 1, status: 1 });
+mediaAssetSchema.index({ ownerId: 1, purpose: 1, contextId: 1, status: 1 });
 export const MediaAssetModel = models.MediaAsset ?? model("MediaAsset", mediaAssetSchema, "mediaAssets");
 
 const auditLogSchema = new Schema({

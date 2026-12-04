@@ -2,10 +2,12 @@ import { timingSafeEqual } from "node:crypto";
 import { Router } from "express";
 import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
+import { cleanupMediaAssets } from "../modules/media/actions";
+import { mediaAdapterForRequest } from "./media";
 
 export const jobsRouter = Router();
 
-jobsRouter.post("/", (request, _response, next) => {
+jobsRouter.post("/run", async (request, response, next) => {
   const expected = env.CRON_SECRET;
   const supplied = request.get("authorization")?.replace(/^Bearer\s+/i, "") ?? "";
   const expectedBuffer = Buffer.from(expected ?? "");
@@ -14,5 +16,10 @@ jobsRouter.post("/", (request, _response, next) => {
     next(new DomainError("unauthenticated", "A valid cron credential is required."));
     return;
   }
-  next(new DomainError("not_configured", "No scheduled jobs are configured yet."));
+  try {
+    const removed = await cleanupMediaAssets(mediaAdapterForRequest(request));
+    response.json({ ok: true, data: { mediaAssetsRemoved: removed } });
+  } catch (error) {
+    next(error);
+  }
 });

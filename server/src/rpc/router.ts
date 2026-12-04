@@ -4,6 +4,8 @@ import { DomainError, isDomainError } from "../lib/errors";
 import { HTTP_STATUS_BY_DOMAIN_CODE } from "../lib/http";
 import { logger } from "../lib/logger";
 import { clerkUserDeleter, getAuthenticatedUserId, requireUser } from "../middleware/auth";
+import { confirmMediaUpload } from "../modules/media/actions";
+import { mediaAdapterForRequest } from "../routes/media";
 import { actionRegistry, isActionAllowed } from "./registry";
 import type { AuthenticatedUser } from "../middleware/auth";
 
@@ -83,6 +85,10 @@ rpcRouter.post("/", async (request, response) => {
         roles: user?.roles ?? [],
         user,
         deleteClerkUser: clerkUserDeleter(request),
+        confirmMedia: async (publicId) => {
+          if (!user) throw new DomainError("unauthenticated", "Sign in to continue.");
+          return confirmMediaUpload(user, publicId, mediaAdapterForRequest(request));
+        },
       }, parsedInput.data);
       status = 200;
       outcome = "success";

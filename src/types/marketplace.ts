@@ -97,6 +97,10 @@ export interface PortfolioItem {
   title: string;
   caption: string;
   mediaUrl: string;
+  publicId?: string;
+  posterUrl?: string;
+  durationSec?: number;
+  bytes?: number;
   featured: boolean;
   ownershipConfirmed: boolean;
 }
@@ -275,6 +279,7 @@ export interface ChatMessage {
   senderRole: MarketplaceRole | "system";
   senderName: string;
   body: string;
+  attachments?: { publicId: string; url: string; kind: "image" }[];
   proposalId: string | null;
   createdAt: string;
 }

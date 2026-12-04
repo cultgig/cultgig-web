@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, CheckCircle, UserCircle } from "@phosphor-icons/react";
+import { useEffect, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, CheckCircle } from "@phosphor-icons/react";
 import { LabeledCheckboxGroup } from "@/components/artist/editors";
 import { Button } from "@/components/ui/button";
+import { MediaUploader } from "@/components/shared/MediaUploader";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -26,7 +27,6 @@ import {
 import { toUserMessage } from "@/domain/errors";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, Navigate, safeNextPath, useRouter } from "@/lib/router";
-import { prepareImage, uploadProfileImage } from "@/services/media";
 import type { OnboardingProgress, OnboardingService } from "@/services/backend/types";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import { toast } from "sonner";
@@ -133,6 +133,7 @@ export function ArtistOnboardingFlow() {
   const [step, setStep] = useState(2);
   const [quickPage, setQuickPage] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [mediaBusy, setMediaBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -147,8 +148,6 @@ export function ArtistOnboardingFlow() {
   const [serviceDescription, setServiceDescription] = useState("");
   const [servicePrice, setServicePrice] = useState("");
   const [serviceUnit, setServiceUnit] = useState<OnboardingService["unit"]>("per_event");
-  const avatarInput = useRef<HTMLInputElement>(null);
-  const coverInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -518,22 +517,6 @@ export function ArtistOnboardingFlow() {
     setCompletion(null);
   };
 
-  const setImage = async (file: File | undefined, target: "avatar" | "cover") => {
-    if (!file) return;
-    setBusy(true);
-    try {
-      const image = backend.market.provider === "clerk"
-        ? await uploadProfileImage(file)
-        : { publicId: `demo/${Date.now()}`, url: await prepareImage(file, 1200), bytes: file.size };
-      setProfile((current) => ({ ...current, [target]: image }));
-      setSaved(false);
-    } catch (error) {
-      toast.error(toUserMessage(error));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const addService = () => {
     const title = serviceTitle.trim();
     const amount = Number(servicePrice);
@@ -741,21 +724,37 @@ export function ArtistOnboardingFlow() {
             <div className="grid gap-6 sm:grid-cols-2">
               <div className="space-y-3">
                 <UserAvatar name={profile.displayName || "Artist"} src={profile.avatar.url} className="size-24" />
-                <input ref={avatarInput} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => void setImage(event.target.files?.[0], "avatar")} />
-                <Button type="button" variant="outline" className="min-h-11" disabled={busy} onBlur={() => validateOnBlur(4)} onClick={() => avatarInput.current?.click()}>
-                  <UserCircle aria-hidden /> {profile.avatar.url ? "Change profile photo" : "Choose profile photo"}
-                </Button>
+                <MediaUploader
+                  purpose="avatar"
+                  currentCount={profile.avatar.publicId ? 1 : 0}
+                  onBusyChange={setMediaBusy}
+                  onUploaded={(image) => {
+                    setProfile((current) => ({
+                      ...current,
+                      avatar: { publicId: image.publicId, url: image.url, bytes: image.bytes },
+                    }));
+                    setSaved(false);
+                  }}
+                />
                 {!profile.avatar.url && <p role="alert" className="type-caption text-status-error">Add a profile photo to continue.</p>}
               </div>
               <div className="space-y-3">
                 {profile.cover.url ? <img src={profile.cover.url} alt="Cover preview" className="aspect-[16/9] w-full rounded-xl object-cover" /> : <div className="aspect-[16/9] rounded-xl border border-dashed border-line bg-surface-low" />}
-                <input ref={coverInput} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => void setImage(event.target.files?.[0], "cover")} />
-                <Button type="button" variant="outline" className="min-h-11" disabled={busy} onBlur={() => validateOnBlur(4)} onClick={() => coverInput.current?.click()}>
-                  {profile.cover.url ? "Change cover photo" : "Choose optional cover"}
-                </Button>
+                <MediaUploader
+                  purpose="cover"
+                  currentCount={profile.cover.publicId ? 1 : 0}
+                  onBusyChange={setMediaBusy}
+                  onUploaded={(image) => {
+                    setProfile((current) => ({
+                      ...current,
+                      cover: { publicId: image.publicId, url: image.url, bytes: image.bytes },
+                    }));
+                    setSaved(false);
+                  }}
+                />
               </div>
             </div>
-            <p className="type-caption text-ink-secondary">Use JPG, PNG or WebP images up to 10 MB.</p>
+            <p className="type-caption text-ink-secondary">Profile photos can be up to 5 MB; cover photos can be up to 8 MB (JPG, PNG or WebP).</p>
           </>
         )}
 
@@ -952,19 +951,19 @@ export function ArtistOnboardingFlow() {
       </section>
 
       <div className="sticky bottom-0 -mx-4 flex min-w-0 items-center gap-2 border-t border-line bg-surface-low/95 px-4 py-3 backdrop-blur sm:static sm:mx-0 sm:border-0 sm:bg-transparent sm:p-0">
-        <Button type="button" variant="ghost" className="min-h-11" onClick={goBack} disabled={busy}>
+        <Button type="button" variant="ghost" className="min-h-11" onClick={goBack} disabled={busy || mediaBusy}>
           <ArrowLeft aria-hidden /> Back
         </Button>
         <span className="ml-auto min-w-0 text-xs text-status-success" aria-live="polite">{saved ? "Saved" : ""}</span>
         <Link
           to="/artist/dashboard"
           onClick={(event) => void saveLater(event)}
-          aria-disabled={busy}
-          className={`min-h-11 content-center rounded-lg px-2 text-center text-sm text-ink-secondary underline ${busy ? "pointer-events-none opacity-50" : ""}`}
+          aria-disabled={busy || mediaBusy}
+          className={`min-h-11 content-center rounded-lg px-2 text-center text-sm text-ink-secondary underline ${busy || mediaBusy ? "pointer-events-none opacity-50" : ""}`}
         >
           Save and finish later
         </Link>
-        <Button type="button" className="min-h-11" onClick={() => void goNext()} disabled={busy || !isStepValid} loading={busy}>
+        <Button type="button" className="min-h-11" onClick={() => void goNext()} disabled={busy || mediaBusy || !isStepValid} loading={busy || mediaBusy}>
           {step === 8 ? "Complete setup" : "Next"} {step < 8 && <ArrowRight aria-hidden />}
         </Button>
       </div>

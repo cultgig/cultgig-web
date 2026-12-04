@@ -1,5 +1,6 @@
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
 import type { GigDraftInput } from "../../domain/gigs";
+import type { MediaPurpose } from "../../domain/mediaLimits";
 import type {
   ApplicationStatus,
   ArtistProfile,
@@ -152,6 +153,23 @@ export interface OnboardingCompletion {
   missing: { item: string; screen: string }[];
 }
 
+export interface UploadedMedia {
+  publicId: string;
+  url: string;
+  posterUrl?: string;
+  durationSec?: number;
+  bytes: number;
+}
+
+export interface MediaApi {
+  upload(
+    file: File,
+    purpose: MediaPurpose,
+    onProgress?: (progress: number) => void,
+    options?: { signal?: AbortSignal; contextId?: string },
+  ): Promise<UploadedMedia>;
+}
+
 export interface ApplicationInput {
   gigId: string;
   message: string;
@@ -209,7 +227,11 @@ export interface MarketplaceApi {
 
   // Conversations & proposals
   startInquiry(params: { artistProfileId: string; inquiry: InquiryDetails; message: string }): Promise<string>;
-  sendMessage(conversationId: string, body: string): Promise<void>;
+  sendMessage(
+    conversationId: string,
+    body: string,
+    attachments?: { publicId: string; url: string; kind: "image" }[],
+  ): Promise<void>;
   markConversationRead(conversationId: string): Promise<void>;
   sendProposal(conversationId: string, draft: ProposalDraft): Promise<void>;
   respondToProposal(conversationId: string, proposalId: string, expectedVersion: number, response: ProposalResponse): Promise<string | null>;
@@ -240,4 +262,5 @@ export interface MarketplaceApi {
 export interface Backend {
   auth: AuthApi;
   market: MarketplaceApi;
+  media: MediaApi;
 }
