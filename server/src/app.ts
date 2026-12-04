@@ -10,6 +10,8 @@ import { globalRateLimit } from "./middleware/rateLimit";
 import { DomainError } from "./lib/errors";
 import { healthRouter } from "./routes/health";
 import { createJobsRouter } from "./routes/jobs";
+import { createPaymentsRouter } from "./routes/payments";
+import type { RazorpayGateway } from "./modules/payments/gateway";
 import { createOpportunisticSweep, type SweepOptions } from "./modules/jobs/sweep";
 import { mediaRouter } from "./routes/media";
 import { createWebhooksRouter } from "./routes/webhooks";
@@ -21,6 +23,9 @@ export function createApp(options: {
   authDependencies?: AuthDependencies;
   clerkWebhookSecret?: string;
   mediaDependencies?: MediaCloudinaryAdapter;
+  /** Null switches payments off; leave undefined to build from the environment. */
+  paymentGateway?: RazorpayGateway | null;
+  razorpayWebhookSecret?: string;
   /** Defaults to on, except under test. */
   opportunisticSweep?: SweepOptions | false;
 } = {}) {
@@ -28,6 +33,7 @@ export function createApp(options: {
   app.disable("x-powered-by");
   app.locals.authDependencies = options.authDependencies;
   app.locals.mediaDependencies = options.mediaDependencies;
+  app.locals.paymentGateway = options.paymentGateway;
   if (!options.authDependencies) app.use(clerkAuthMiddleware);
   app.use(helmet());
   app.use(cors({
@@ -51,11 +57,12 @@ export function createApp(options: {
   const sweep = options.opportunisticSweep ?? (env.NODE_ENV === "test" ? false : {});
   if (sweep) app.use(createOpportunisticSweep(sweep));
 
-  app.use("/webhooks", express.raw({ type: "application/json", limit: "100kb" }), createWebhooksRouter(options.clerkWebhookSecret));
+  app.use("/webhooks", express.raw({ type: "application/json", limit: "100kb" }), createWebhooksRouter(options.clerkWebhookSecret, options.razorpayWebhookSecret));
 
   app.use(express.json({ limit: "100kb" }));
   app.use("/health", healthRouter);
   app.use("/api/rpc", rpcRouter);
+  app.use("/payments", createPaymentsRouter());
   app.use("/internal/jobs", createJobsRouter());
   app.use("/api/media", mediaRouter);
 

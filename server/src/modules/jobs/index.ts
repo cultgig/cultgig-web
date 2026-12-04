@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { addCalendarDays, istDateOnly, istDateTimeToDate } from "../../../../src/domain/availability";
+import { acquireLock, releaseLock } from "../../lib/lease";
 import { logger } from "../../lib/logger";
-import { JobLockModel } from "../../models/Marketplace";
 import { autoCompleteBookings, cancelUnpaidBookings, releaseDuePayouts, startDueEvents } from "../bookings/system";
 import { expireInquiries } from "../inquiries/actions";
 import { cleanupMediaAssets, type MediaCloudinaryAdapter } from "../media/actions";
@@ -10,6 +9,8 @@ import {
   queueDailyGigMatchDigests,
   queueDueEventReminders,
 } from "../notifications";
+import { defaultPaymentGateway, type RazorpayGateway } from "../payments/gateway";
+import { reconcilePayments } from "../payments/reconcile";
 import { expirePendingOffers } from "../proposals/actions";
 
 const RUN_LOCK = "runDueJobs";
@@ -20,6 +21,8 @@ const RUN_LOCK_MS = 10 * 60 * 1_000;
 /** In the order they run. Emails go last so they include what earlier steps queued. */
 export const JOB_STEPS = [
   "offersExpired",
+  // Before cancelling, so a missed webhook can't cancel a booking that was paid.
+  "paymentsReconciled",
   "unpaidBookingsCancelled",
   "eventsStarted",
   "bookingsAutoCompleted",
@@ -27,7 +30,6 @@ export const JOB_STEPS = [
   "eventReminders",
   "inquiriesExpired",
   "gigMatchDigests",
-  "paymentsReconciled",
   "mediaRemoved",
   "notificationEmails",
 ] as const;
@@ -37,30 +39,9 @@ export type JobSummary = Record<JobStep, number | "failed">;
 
 export interface JobDependencies {
   media?: MediaCloudinaryAdapter;
+  payments?: RazorpayGateway | null;
   /** Replace individual steps, for tests. */
   steps?: Partial<Record<JobStep, (now: Date) => Promise<number>>>;
-}
-
-/** Take a named lease. Returns an owner token, or null while someone else holds it. */
-async function acquireLock(name: string, now: Date, until: Date): Promise<string | null> {
-  // The unique index on `name` is what makes the upsert exclusive; make sure it exists first.
-  await JobLockModel.init();
-  const owner = randomUUID();
-  try {
-    await JobLockModel.updateOne(
-      { name, lockedUntil: { $lte: now } },
-      { $set: { lockedUntil: until, owner } },
-      { upsert: true },
-    ).exec();
-    return owner;
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) return null;
-    throw error;
-  }
-}
-
-async function releaseLock(name: string, owner: string): Promise<void> {
-  await JobLockModel.updateOne({ name, owner }, { $set: { lockedUntil: new Date(0), owner: "" } }).exec();
 }
 
 /** The digest goes out on the first run of each IST day. */
@@ -74,14 +55,6 @@ async function sendDailyGigDigest(now: Date): Promise<number> {
     await releaseLock(DIGEST_LOCK, owner);
     throw error;
   }
-}
-
-/**
- * Prompt 24 (payment reconciliation) fills this in. When it does, it should run before unpaid
- * bookings are cancelled, so a missed webhook can't cancel a paid booking.
- */
-async function reconcileStalePayments(): Promise<number> {
-  return 0;
 }
 
 /**
@@ -101,7 +74,7 @@ export async function runDueJobs(now = new Date(), dependencies: JobDependencies
     eventReminders: queueDueEventReminders,
     inquiriesExpired: expireInquiries,
     gigMatchDigests: sendDailyGigDigest,
-    paymentsReconciled: reconcileStalePayments,
+    paymentsReconciled: (at) => reconcilePayments(at, dependencies.payments === undefined ? defaultPaymentGateway() : dependencies.payments),
     mediaRemoved: (at) => cleanupMediaAssets(dependencies.media, at),
     notificationEmails: () => processPendingNotificationEmails(),
     ...dependencies.steps,

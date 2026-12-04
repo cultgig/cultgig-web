@@ -1,9 +1,14 @@
+import { createHash } from "node:crypto";
 import { Router } from "express";
 import { Webhook } from "svix";
 import { z } from "zod";
 import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
+import { logger } from "../lib/logger";
 import { UserModel } from "../models/User";
+import { processRazorpayEvent, razorpayEventSchema } from "../modules/payments/events";
+import { paymentGatewayForRequest, verifyHmacSignature } from "../modules/payments/gateway";
+import { submitRefund } from "../modules/payments/settle";
 
 const clerkUserPayloadSchema = z.object({
   id: z.string().min(1),
@@ -35,7 +40,10 @@ function clerkProfile(data: z.infer<typeof clerkUserPayloadSchema>) {
   };
 }
 
-export function createWebhooksRouter(webhookSecret = env.CLERK_WEBHOOK_SECRET) {
+export function createWebhooksRouter(
+  webhookSecret = env.CLERK_WEBHOOK_SECRET,
+  razorpaySecret = env.RAZORPAY_WEBHOOK_SECRET,
+) {
   const router = Router();
 
   router.post("/clerk", async (request, response, next) => {
@@ -89,8 +97,52 @@ export function createWebhooksRouter(webhookSecret = env.CLERK_WEBHOOK_SECRET) {
     }
   });
 
-  router.post("/razorpay", (_request, _response, next) => {
-    next(new DomainError("not_configured", "Razorpay webhook handling is not configured."));
+  router.post("/razorpay", async (request, response, next) => {
+    const body: unknown = request.body;
+    if (!Buffer.isBuffer(body)) {
+      next(new DomainError("invalid_input", "Webhook body must be raw JSON bytes."));
+      return;
+    }
+    if (!razorpaySecret) {
+      next(new DomainError("not_configured", "Razorpay webhooks are not configured."));
+      return;
+    }
+    // Checked against the exact bytes received, before anything parses them.
+    if (!verifyHmacSignature(razorpaySecret, body, request.get("x-razorpay-signature") ?? "")) {
+      next(new DomainError("invalid_input", "Webhook signature verification failed."));
+      return;
+    }
+    const eventId = request.get("x-razorpay-event-id")?.trim() ?? "";
+    let event: z.infer<typeof razorpayEventSchema>;
+    try {
+      event = razorpayEventSchema.parse(JSON.parse(body.toString("utf8")));
+      if (!eventId || eventId.length > 200) throw new Error("Missing event id.");
+    } catch {
+      next(new DomainError("invalid_input", "Webhook event is invalid."));
+      return;
+    }
+
+    // Razorpay waits 5 seconds. A genuine event is always acknowledged; if handling it fails,
+    // nothing was stored and the reconcile job picks the payment up.
+    try {
+      const outcome = await processRazorpayEvent({
+        eventId,
+        event,
+        payloadHash: createHash("sha256").update(body).digest("hex"),
+      });
+      response.status(200).json({ ok: true });
+      logger.info({ provider: "razorpay", eventId, eventType: event.event, outcome: outcome.repeated ? "repeated" : "success" });
+      const gateway = paymentGatewayForRequest(request);
+      for (const refundId of outcome.refundIds) {
+        // Sent after the reply; anything that fails stays pending for the reconcile job.
+        void submitRefund(refundId, gateway).catch((error: unknown) => {
+          logger.error({ eventId, refundId, error: error instanceof Error ? error.message : "Unknown error" }, "Refund follow-up failed.");
+        });
+      }
+    } catch (error) {
+      logger.error({ provider: "razorpay", eventId, eventType: event.event, error: error instanceof Error ? error.message : "Unknown error" }, "Razorpay webhook handling failed.");
+      if (!response.headersSent) response.status(200).json({ ok: true });
+    }
   });
 
   return router;

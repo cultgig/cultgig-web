@@ -482,13 +482,21 @@ const paymentSchema = new Schema({
   razorpayOrderId: { type: String, required: true, trim: true, maxlength: 128 },
   razorpayPaymentId: { type: String, default: "", maxlength: 128 },
   amountPaise: derivedPaiseField,
-  status: { type: String, enum: ["created", "pending", "authorized", "captured", "failed", "refund_pending", "refunded"], required: true },
+  /** `captured` means money arrived but the booking was not confirmed with it (see `flagReason`). */
+  status: { type: String, enum: ["created", "pending", "authorized", "captured", "paid", "failed", "refund_pending", "refunded"], required: true },
+  capturedPaise: { ...derivedPaiseField, default: 0 },
   refundedPaise: { ...derivedPaiseField, default: 0 },
   capturedAt: { type: Date, default: null },
+  flagReason: { type: String, default: "", maxlength: 300 },
+  /** When this order last started waiting for money; reconciliation counts from here. */
+  pendingSince: { type: Date, default: null },
+  lastReconciledAt: { type: Date, default: null },
   lastEventId: { type: String, default: "", maxlength: 160 },
 }, timestamped);
 paymentSchema.index({ razorpayOrderId: 1 }, { unique: true });
 paymentSchema.index({ bookingId: 1 });
+paymentSchema.index({ razorpayPaymentId: 1 });
+paymentSchema.index({ status: 1, pendingSince: 1, lastReconciledAt: 1 });
 export const PaymentModel = models.Payment ?? model("Payment", paymentSchema, "payments");
 
 const webhookEventSchema = new Schema({
@@ -512,7 +520,8 @@ const payoutSchema = new Schema({
   razorpayTransferId: { type: String, default: "", maxlength: 128 },
   utr: { type: String, default: "", maxlength: 128 },
   paidAt: { type: Date, default: null },
-  releaseAfter: { type: Date, required: true },
+  /** Unknown until the booking completes and the hold period starts. */
+  releaseAfter: { type: Date, default: null },
 }, timestamped);
 payoutSchema.index({ bookingId: 1 }, { unique: true });
 payoutSchema.index({ status: 1, releaseAfter: 1 });
@@ -521,12 +530,19 @@ export const PayoutModel = models.Payout ?? model("Payout", payoutSchema, "payou
 const refundSchema = new Schema({
   bookingId: { type: objectId, ref: "Booking", required: true },
   paymentId: { type: objectId, ref: "Payment", required: true },
+  /** The captured Razorpay payment being returned; usually, but not always, the one on `paymentId`. */
+  razorpayPaymentId: { type: String, default: "", maxlength: 128 },
   amountPaise: derivedPaiseField,
   reason: { type: String, required: true, maxlength: 600 },
   status: { type: String, enum: ["pending", "processed", "failed"], default: "pending" },
   razorpayRefundId: { type: String, default: "", maxlength: 128 },
+  lastAttemptAt: { type: Date, default: null },
 }, timestamped);
 refundSchema.index({ bookingId: 1, createdAt: -1 });
+refundSchema.index({ paymentId: 1 });
+refundSchema.index({ razorpayPaymentId: 1 });
+refundSchema.index({ razorpayRefundId: 1 }, { unique: true, partialFilterExpression: { razorpayRefundId: { $gt: "" } } });
+refundSchema.index({ status: 1, lastAttemptAt: 1 });
 export const RefundModel = models.Refund ?? model("Refund", refundSchema, "refunds");
 
 const reviewSchema = new Schema({
