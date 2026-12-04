@@ -5,6 +5,7 @@ import {
   CheckCircle,
   Flag,
   GlobeHemisphereEast,
+  LinkSimple,
   MapPin,
   MinusCircle,
   MusicNotes,
@@ -62,6 +63,25 @@ function socialHref(value: string | undefined, hosts: string[], baseUrl?: string
 }
 
 function PortfolioTile({ item, onOpen }: { item: PortfolioItem; onOpen: () => void }) {
+  if (item.type === "link") {
+    return (
+      <a
+        href={item.mediaUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="group relative flex aspect-[4/3] flex-col items-center justify-center overflow-hidden rounded-xl border border-line bg-surface-container text-center focus-visible:outline-2"
+      >
+        {item.posterUrl
+          ? <SafeImage src={item.posterUrl} alt="" className="absolute inset-0 size-full object-cover" />
+          : <LinkSimple size={32} aria-hidden />}
+        <span className="relative rounded-full bg-black/70 px-3 py-2 type-label text-white">Open link ↗</span>
+        <span className="absolute inset-x-0 bottom-0 bg-surface/90 p-3 text-left">
+          <span className="block truncate type-label text-ink">{item.title}</span>
+          {item.caption && <span className="block line-clamp-1 type-caption text-ink-secondary">{item.caption}</span>}
+        </span>
+      </a>
+    );
+  }
   return (
     <button type="button" onClick={onOpen} className="group relative overflow-hidden rounded-xl border border-line bg-surface-container text-left focus-visible:outline-2">
       {item.type === "image" ? (
@@ -471,11 +491,11 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
               {lightbox.type === "image" ? (
                 <SafeImage src={lightbox.mediaUrl} alt={lightbox.title} className="max-h-[70vh] w-full rounded-lg object-contain" />
               ) : lightbox.type === "audio" ? (
-                <audio controls src={lightbox.mediaUrl} className="w-full">
+                <audio controls preload="none" src={lightbox.mediaUrl} className="w-full">
                   Your browser can't play this audio sample.
                 </audio>
               ) : (
-                <video controls preload="metadata" poster={artist.coverUrl} src={lightbox.mediaUrl} className="max-h-[70vh] w-full rounded-lg">
+                <video controls preload="none" poster={lightbox.posterUrl} src={lightbox.mediaUrl} className="max-h-[70vh] w-full rounded-lg">
                   Your browser can't play this video sample.
                 </video>
               )}

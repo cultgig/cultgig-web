@@ -1,5 +1,5 @@
 import { Types } from "mongoose";
-import type { CategorySlug, MarketplaceRole, PortfolioMediaType, ProposalStatus } from "../../../src/types/marketplace";
+import type { CategorySlug, MarketplaceRole, PortfolioKind, ProposalStatus } from "../../../src/types/marketplace";
 import type { MarketplaceSnapshot } from "../../../src/services/backend/types";
 import { DomainError } from "../lib/errors";
 import { canPublish } from "../../../src/domain/canPublish";
@@ -115,13 +115,14 @@ function mapArtist(
     tattooHygieneConfirmedAt: (profile.tattooHygieneConfirmedAt as Date | null) ?? null,
   });
   const media = portfolio
-    .filter((item) => item.kind !== "link" && item.status === "active")
+    .filter((item) => item.status === "active")
     .map((item) => ({
       id: idOf(item._id),
-      type: (item.kind === "audio" || item.kind === "video" ? item.kind : "image") as PortfolioMediaType,
+      type: item.kind as PortfolioKind,
       title: stringOf(item.title),
       caption: stringOf(item.caption),
       mediaUrl: stringOf(item.url),
+      ...(typeof item.externalVideoId === "string" && item.externalVideoId ? { videoId: item.externalVideoId } : {}),
       ...(isOwner && typeof item.publicId === "string" && item.publicId ? { publicId: item.publicId } : {}),
       ...(typeof item.posterUrl === "string" && item.posterUrl ? { posterUrl: item.posterUrl } : {}),
       ...(typeof item.durationSec === "number" ? { durationSec: item.durationSec } : {}),

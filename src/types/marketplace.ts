@@ -90,13 +90,15 @@ export interface ServicePackage {
 }
 
 export type PortfolioMediaType = "image" | "audio" | "video";
+export type PortfolioKind = PortfolioMediaType | "link";
 
 export interface PortfolioItem {
   id: string;
-  type: PortfolioMediaType;
+  type: PortfolioKind;
   title: string;
   caption: string;
   mediaUrl: string;
+  videoId?: string;
   publicId?: string;
   posterUrl?: string;
   durationSec?: number;

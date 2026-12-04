@@ -271,8 +271,9 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     deleteServicePackage: async (packageId) => {
       await rpc("deleteServicePackage", { packageId });
     },
+    listMyPortfolio: async () => rpc("listMyPortfolio", {}),
     addPortfolioItem: async (item) => {
-      await rpc("addPortfolioItem", item);
+      return rpc("addPortfolioItem", item);
     },
     updatePortfolioItem: async (itemId, patch) => {
       await rpc("updatePortfolioItem", { itemId, patch });
@@ -280,8 +281,11 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     removePortfolioItem: async (itemId) => {
       await rpc("removePortfolioItem", { itemId });
     },
-    reorderPortfolio: async (itemIds) => {
-      await rpc("reorderPortfolio", { itemIds });
+    reorderPortfolio: async (orderedIds) => {
+      await rpc("reorderPortfolio", { orderedIds });
+    },
+    setCoverItem: async (itemId) => {
+      await rpc("setCoverItem", { itemId });
     },
     setUnavailableDates: async (dates) => {
       await rpc("setUnavailableDates", { dates });

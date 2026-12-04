@@ -10,6 +10,19 @@ import {
   saveOnboardingStep,
 } from "../modules/onboarding/actions";
 import {
+  addPortfolioItem,
+  addPortfolioItemInput,
+  listMyPortfolio,
+  removePortfolioItem,
+  removePortfolioItemInput,
+  reorderPortfolio,
+  reorderPortfolioInput,
+  setCoverItem,
+  setCoverItemInput,
+  updatePortfolioItem,
+  updatePortfolioItemInput,
+} from "../modules/portfolio/actions";
+import {
   checkArtistSlug,
   getMyArtistProfile,
   legacyProfilePatchSchema,
@@ -33,7 +46,6 @@ import {
   MessageModel,
   NotificationModel,
   PayoutModel,
-  PortfolioItemModel,
   ServiceModel,
 } from "../models/Marketplace";
 import { UserModel } from "../models/User";
@@ -113,19 +125,6 @@ const serviceInput = actionObject({
   inclusions: z.array(text(200)).max(50),
   exclusions: z.array(text(200)).max(50),
   priceInr: z.number().min(0).max(10_000_000).nullable(),
-});
-
-const portfolioInput = actionObject({
-  type: z.enum(["image", "video", "audio"]),
-  title: requiredText(80),
-  caption: text(240).optional(),
-  mediaUrl: requiredText(2_048),
-  publicId: text(256).optional(),
-  posterUrl: text(2_048).optional(),
-  durationSec: z.number().int().positive().max(180).optional(),
-  bytes: z.number().int().positive().max(50 * 1024 * 1024).optional(),
-  featured: z.boolean(),
-  ownershipConfirmed: z.boolean(),
 });
 
 const sendMessageInput = actionObject({
@@ -220,12 +219,6 @@ async function assertOwnsService(serviceId: string, user: AuthenticatedUser) {
   const profile = await ArtistProfileModel.findById(service.artistId).lean().exec();
   if (!profile) notFound();
   assertOwns({ ownerUserId: profile.userId }, user);
-}
-
-async function assertOwnsPortfolioItem(itemId: string, user: AuthenticatedUser) {
-  const item = await PortfolioItemModel.findById(itemId).lean().exec();
-  if (!item) notFound();
-  await assertOwnsProfile(String(item.artistId), user);
 }
 
 async function assertOwnsGig(gigId: string, user: AuthenticatedUser) {
@@ -679,125 +672,55 @@ const actions = [
     write: true,
   }),
   defineAction({
+    name: "listMyPortfolio",
+    roles: ["artist"],
+    input: emptyInput,
+    handler(context) {
+      return listMyPortfolio(requireUser(context));
+    },
+  }),
+  defineAction({
     name: "addPortfolioItem",
     roles: ["artist"],
-    input: portfolioInput,
-    async handler(context, input) {
-      const user = requireUser(context);
-      const profile = await ownedProfile(user);
-      if (!input.ownershipConfirmed) throw new DomainError("invalid_input", "Confirm you own this work or have permission to share it.");
-
-      let publicId = "";
-      let deliveryUrl = input.mediaUrl;
-      let posterUrl = "";
-      let durationSec: number | null = null;
-      let bytes = 0;
-      if (input.publicId) {
-        const purpose = input.type === "image"
-          ? "portfolioImage"
-          : input.type === "video" ? "portfolioVideo" : "portfolioAudio";
-        const asset = await MediaAssetModel.findOne({
-          ownerId: new Types.ObjectId(user.id),
-          publicId: input.publicId,
-          purpose,
-          status: "linked",
-        }).lean().exec();
-        if (!asset || !env.CLOUDINARY_CLOUD_NAME) {
-          throw new DomainError("forbidden", "Choose a confirmed upload from your account.");
-        }
-        publicId = asset.publicId;
-        deliveryUrl = mediaUrl(publicId, {
-          kind: input.type,
-          ...(input.type === "image" ? { w: 1080 } : { format: asset.format }),
-        }, env.CLOUDINARY_CLOUD_NAME);
-        posterUrl = input.type === "video"
-          ? cloudinaryVideoPosterUrl(publicId, env.CLOUDINARY_CLOUD_NAME)
-          : "";
-        durationSec = asset.durationSec ?? null;
-        bytes = asset.bytes;
-      } else {
-        if (input.type === "image") {
-          throw new DomainError("invalid_input", "Portfolio images must be uploaded through the secure media uploader.");
-        }
-        try {
-          if (new URL(input.mediaUrl).protocol !== "https:") throw new Error("not https");
-        } catch {
-          throw new DomainError("invalid_input", "Use a secure https:// media link.");
-        }
-      }
-
-      const order = await PortfolioItemModel.countDocuments({ artistId: profile._id, status: "active" }).exec();
-      const item = await PortfolioItemModel.create({
-        artistId: profile._id,
-        kind: input.type,
-        publicId,
-        url: deliveryUrl,
-        posterUrl,
-        durationSec,
-        bytes,
-        title: input.title,
-        caption: input.caption ?? "",
-        order,
-        isCover: input.featured,
-        status: "active",
-      });
-      return {
-        id: item._id.toString(),
-        type: item.kind,
-        title: item.title,
-        caption: item.caption,
-        mediaUrl: item.url,
-        ...(item.publicId ? { publicId: item.publicId } : {}),
-        ...(item.posterUrl ? { posterUrl: item.posterUrl } : {}),
-        ...(item.durationSec === null ? {} : { durationSec: item.durationSec }),
-        bytes: item.bytes,
-        featured: item.isCover,
-        ownershipConfirmed: true,
-      };
+    input: addPortfolioItemInput,
+    handler(context, input) {
+      return addPortfolioItem(requireUser(context), input);
     },
     write: true,
   }),
   defineAction({
     name: "updatePortfolioItem",
     roles: ["artist"],
-    input: actionObject({ itemId: objectId, patch: portfolioInput.partial() }),
-    async handler(context, input) {
-      const user = requireUser(context);
-      await assertOwnsPortfolioItem(input.itemId, user);
-      const item = await PortfolioItemModel.findOne({ _id: input.itemId, status: "active" }).exec();
-      if (!item) notFound();
-      item.status = "removed";
-      await item.save();
-      if (item.publicId) {
-        const stillReferenced = await PortfolioItemModel.exists({ publicId: item.publicId, status: "active" });
-        if (!stillReferenced) {
-          await MediaAssetModel.updateOne(
-            { ownerId: new Types.ObjectId(user.id), publicId: item.publicId, status: "linked" },
-            { $set: { status: "orphan" } },
-          ).exec();
-        }
-      }
-      return { removed: true };
+    input: updatePortfolioItemInput,
+    handler(context, input) {
+      return updatePortfolioItem(requireUser(context), input);
     },
     write: true,
   }),
   defineAction({
     name: "removePortfolioItem",
     roles: ["artist"],
-    input: actionObject({ itemId: objectId }),
-    async handler(context, input) {
-      await assertOwnsPortfolioItem(input.itemId, requireUser(context));
-      return unavailable();
+    input: removePortfolioItemInput,
+    handler(context, input) {
+      return removePortfolioItem(requireUser(context), input.itemId);
     },
     write: true,
   }),
   defineAction({
     name: "reorderPortfolio",
     roles: ["artist"],
-    input: actionObject({ itemIds: z.array(objectId).max(100) }),
-    async handler(context) {
-      await ownedProfile(requireUser(context));
-      return unavailable();
+    input: reorderPortfolioInput,
+    handler(context, input) {
+      return reorderPortfolio(requireUser(context), input.orderedIds);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "setCoverItem",
+    roles: ["artist"],
+    input: setCoverItemInput,
+    handler(context, input) {
+      return setCoverItem(requireUser(context), input.itemId);
     },
     write: true,
   }),

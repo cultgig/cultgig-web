@@ -8,6 +8,7 @@ import {
   type MediaKind,
   type MediaPurpose,
 } from "@/domain/mediaLimits";
+import { parsePortfolioLink } from "@/domain/portfolioLinks";
 
 export function validateMediaFile(file: File, purpose: MediaPurpose): MediaKind {
   const kind = mediaKindForMime(file.type);
@@ -103,11 +104,7 @@ export function validateDuration(durationSec: number, purpose: MediaPurpose, kin
 
 /** Only https links are accepted for any legacy external-media links. */
 export function validateMediaLink(value: string): string {
-  try {
-    const url = new URL(value.trim());
-    if (url.protocol !== "https:") throw new Error("not https");
-    return url.toString();
-  } catch {
-    throw new DomainError("invalid_input", "Paste a full https:// link to the media.");
-  }
+  const parsed = parsePortfolioLink(value);
+  if (!parsed) throw new DomainError("invalid_input", "Use an https link from YouTube, Vimeo, SoundCloud, Spotify, or Instagram.");
+  return parsed.url;
 }

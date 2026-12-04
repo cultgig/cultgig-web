@@ -16,6 +16,7 @@ import type {
   MarketplaceRole,
   OnboardingState,
   PortfolioItem,
+  PortfolioMediaType,
   ReportTargetType,
   Review,
   ReviewRatings,
@@ -225,6 +226,27 @@ export interface PublicArtistResult {
   nextCursor: { createdAt: string; id: string } | null;
 }
 
+export type AddPortfolioItemInput =
+  | {
+      kind: PortfolioMediaType;
+      publicId: string;
+      title: string;
+      caption: string;
+      ownershipConfirmed: true;
+    }
+  | {
+      kind: "link";
+      url: string;
+      title: string;
+      caption: string;
+      ownershipConfirmed: true;
+    };
+
+export interface PortfolioItemPatch {
+  title?: string;
+  caption?: string;
+}
+
 export interface MediaApi {
   upload(
     file: File,
@@ -275,10 +297,12 @@ export interface MarketplaceApi {
   getPublicArtist(slug: string, cursor?: { createdAt: string; id: string }): Promise<PublicArtistResult>;
   upsertServicePackage(pkg: ServicePackage): Promise<void>;
   deleteServicePackage(packageId: string): Promise<void>;
-  addPortfolioItem(item: Omit<PortfolioItem, "id">): Promise<void>;
-  updatePortfolioItem(itemId: string, patch: Partial<Omit<PortfolioItem, "id">>): Promise<void>;
+  listMyPortfolio(): Promise<PortfolioItem[]>;
+  addPortfolioItem(item: AddPortfolioItemInput): Promise<PortfolioItem>;
+  updatePortfolioItem(itemId: string, patch: PortfolioItemPatch): Promise<void>;
   removePortfolioItem(itemId: string): Promise<void>;
-  reorderPortfolio(itemIds: string[]): Promise<void>;
+  reorderPortfolio(orderedIds: string[]): Promise<void>;
+  setCoverItem(itemId: string): Promise<void>;
   setUnavailableDates(dates: string[]): Promise<void>;
 
   // Client

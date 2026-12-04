@@ -15,6 +15,8 @@ import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
 import { DomainError } from "../../domain/errors";
 import { assertApplicationTransition, assertCanApply, assertGigTransition, validateGigForPublish } from "../../domain/gigs";
 import { formatPaise, isValidPaise } from "../../domain/money";
+import { MEDIA_LIMITS } from "../../domain/mediaLimits";
+import { parsePortfolioLink } from "../../domain/portfolioLinks";
 import {
   createProposal,
   participantRole,
@@ -45,6 +47,7 @@ import type {
   ArtistProfilePatch,
   PublicArtistResult,
   SlugAvailability,
+  UploadedMedia,
 } from "./types";
 
 export const DEMO_DB_KEY = "cultgig.demo.db";
@@ -136,7 +139,7 @@ const ARTIST_EDITABLE = [
   "artistFormat", "experienceYears", "languages", "bio", "equipmentNotes", "avatarUrl", "coverUrl", "socials",
 ] as const satisfies readonly (keyof ArtistProfilePatch)[];
 
-const PORTFOLIO_EDITABLE = ["title", "caption", "featured"] as const;
+const PORTFOLIO_EDITABLE = ["title", "caption"] as const;
 
 const GIG_EDITABLE = [
   "title", "category", "eventType", "description", "eventDate", "startTime", "endTime", "city", "venueArea", "workingMode",
@@ -145,6 +148,7 @@ const GIG_EDITABLE = [
 ] as const satisfies readonly (keyof EventGig)[];
 
 export function createDemoBackend({ store, clock = () => new Date(), idFactory = defaultId }: DemoBackendOptions): Backend {
+  const uploadedMediaByPublicId = new Map<string, UploadedMedia>();
   const listeners = new Set<() => void>();
   const now = () => clock().toISOString();
   const today = () => clock().toISOString().slice(0, 10);
@@ -955,13 +959,60 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
+    async listMyPortfolio() {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      return structuredClone(ownArtistProfile(db, viewer).portfolio);
+    },
+
     async addPortfolioItem(item) {
-      mutate((db, viewer) => {
+      return mutate((db, viewer) => {
         const profile = ownArtistProfile(db, viewer);
         if (!item.ownershipConfirmed) throw new DomainError("invalid_input", "Confirm you own or have permission to share this work.");
-        if (profile.portfolio.length >= 30) throw new DomainError("invalid_input", "You can show up to 30 portfolio items.");
-        profile.portfolio.push({ ...item, title: clean(item.title, 120), caption: clean(item.caption, 600), id: id("pf") });
+        const type = item.kind;
+        const currentCount = profile.portfolio.filter((existing) => existing.type === type).length;
+        const maxItems = type === "link" ? 5 : MEDIA_LIMITS[
+          type === "image" ? "portfolioImage" : type === "video" ? "portfolioVideo" : "portfolioAudio"
+        ].maxFiles;
+        if (currentCount >= maxItems) throw new DomainError("invalid_input", "You have reached the portfolio limit for this media type.");
+        let mediaUrl: string;
+        let publicId: string | undefined;
+        let videoId: string | undefined;
+        let posterUrl: string | undefined;
+        let durationSec: number | undefined;
+        let bytes: number | undefined;
+        if (item.kind === "link") {
+          const parsed = parsePortfolioLink(item.url);
+          if (!parsed) throw new DomainError("invalid_input", "Use an https link from YouTube, Vimeo, SoundCloud, Spotify, or Instagram.");
+          mediaUrl = parsed.url;
+          videoId = parsed.youtubeVideoId;
+          posterUrl = videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : undefined;
+        } else {
+          const upload = uploadedMediaByPublicId.get(item.publicId);
+          if (!upload) throw new DomainError("forbidden", "Choose a confirmed upload from this demo session.");
+          mediaUrl = upload.url;
+          publicId = upload.publicId;
+          durationSec = upload.durationSec;
+          bytes = upload.bytes;
+        }
+        const created = {
+          type,
+          title: clean(item.title, 80),
+          caption: clean(item.caption, 240),
+          mediaUrl,
+          ...(publicId ? { publicId } : {}),
+          ...(videoId ? { videoId } : {}),
+          ...(posterUrl ? { posterUrl } : {}),
+          ...(durationSec === undefined ? {} : { durationSec }),
+          ...(bytes === undefined ? {} : { bytes }),
+          featured: profile.portfolio.length === 0,
+          ownershipConfirmed: false,
+          id: id("pf"),
+        };
+        profile.portfolio.push(created);
         profile.updatedAt = now();
+        return structuredClone(created);
       });
     },
 
@@ -971,8 +1022,8 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         const item = profile.portfolio.find((p) => p.id === itemId);
         if (!item) throw new DomainError("not_found", "Portfolio item not found.");
         const safe = pick(patch, PORTFOLIO_EDITABLE);
-        if (safe.title !== undefined) safe.title = clean(safe.title, 120);
-        if (safe.caption !== undefined) safe.caption = clean(safe.caption, 600);
+        if (safe.title !== undefined) safe.title = clean(safe.title, 80);
+        if (safe.caption !== undefined) safe.caption = clean(safe.caption, 240);
         Object.assign(item, safe);
         profile.updatedAt = now();
       });
@@ -981,7 +1032,11 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     async removePortfolioItem(itemId) {
       mutate((db, viewer) => {
         const profile = ownArtistProfile(db, viewer);
+        const wasCover = profile.portfolio.some((item) => item.id === itemId && item.featured);
         profile.portfolio = profile.portfolio.filter((p) => p.id !== itemId);
+        if (wasCover && profile.portfolio.length) {
+          profile.portfolio = profile.portfolio.map((item, index) => ({ ...item, featured: index === 0 }));
+        }
         profile.updatedAt = now();
       });
     },
@@ -990,9 +1045,20 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       mutate((db, viewer) => {
         const profile = ownArtistProfile(db, viewer);
         const byId = new Map(profile.portfolio.map((p) => [p.id, p]));
-        const ordered = itemIds.map((i) => byId.get(i)).filter((p): p is NonNullable<typeof p> => Boolean(p));
-        if (ordered.length !== profile.portfolio.length) throw new DomainError("conflict", "Your portfolio changed. Refresh and try again.");
-        profile.portfolio = ordered;
+        const ids = [...new Set(itemIds)].filter((portfolioId) => byId.has(portfolioId));
+        const ordered = ids.map((portfolioId) => byId.get(portfolioId)!);
+        const remaining = profile.portfolio.filter((item) => !ids.includes(item.id));
+        profile.portfolio = [...ordered, ...remaining];
+        profile.updatedAt = now();
+      });
+    },
+
+    async setCoverItem(itemId) {
+      return mutate((db, viewer) => {
+        const profile = ownArtistProfile(db, viewer);
+        const selected = profile.portfolio.find((item) => item.id === itemId);
+        if (!selected) throw new DomainError("not_found", "Portfolio item not found.");
+        profile.portfolio = profile.portfolio.map((item) => ({ ...item, featured: item.id === itemId }));
         profile.updatedAt = now();
       });
     },
@@ -1583,12 +1649,14 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           reader.readAsDataURL(blob);
         })
         : URL.createObjectURL(blob);
-      return {
+      const uploaded = {
         publicId: `demo/${id("media")}`,
         url,
         ...(durationSec === undefined ? {} : { durationSec }),
         bytes: blob.size,
       };
+      uploadedMediaByPublicId.set(uploaded.publicId, uploaded);
+      return uploaded;
     },
   };
 

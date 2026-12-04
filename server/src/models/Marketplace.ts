@@ -130,6 +130,7 @@ const portfolioItemSchema = new Schema({
   artistId: { type: objectId, ref: "ArtistProfile", required: true },
   kind: { type: String, enum: ["image", "video", "audio", "link"], required: true },
   publicId: { type: String, default: "", maxlength: 256 },
+  externalVideoId: { type: String, default: "", maxlength: 11 },
   url: { type: String, required: true, maxlength: 2_048 },
   posterUrl: { type: String, default: "", maxlength: 2_048 },
   durationSec: { type: Number, min: 0, default: null, validate: (value: number | null) => value === null || Number.isInteger(value) },
@@ -141,6 +142,10 @@ const portfolioItemSchema = new Schema({
   status: { type: String, enum: ["active", "removed"], default: "active" },
 }, timestamped);
 portfolioItemSchema.index({ artistId: 1, order: 1 });
+portfolioItemSchema.index(
+  { artistId: 1 },
+  { unique: true, partialFilterExpression: { isCover: true, status: "active" } },
+);
 export const PortfolioItemModel = models.PortfolioItem ?? model("PortfolioItem", portfolioItemSchema, "portfolioItems");
 
 const addOnSchema = new Schema({
