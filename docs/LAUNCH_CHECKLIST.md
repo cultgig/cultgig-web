@@ -117,9 +117,10 @@ All must be **GO**. Write the date and what you saw.
 
 A booking of ₹1 charges the client ₹50 (₹1 plus the ₹49 minimum fee). To pay and refund exactly ₹1,
 use a Razorpay payment link: that proves your live account, but not Cultgig's webhook. To prove
-Cultgig, make a ₹1 booking with two accounts you own, pay the ₹50, cancel it as the **artist**
-(everything is refunded; the test artist gets one strike), and check the refund in both places.
-Do both.
+Cultgig, make a ₹1 booking with two accounts you own: the client sends an enquiry and the artist
+sends the ₹1 proposal **from the chat in Messages** (the enquiry's own reply box needs at least
+₹100). Pay the ₹50, cancel it as the **artist** (everything is refunded; the test artist gets one
+strike), and check the refund in both places. Do both.
 
 ### C11: what to know about backups
 
