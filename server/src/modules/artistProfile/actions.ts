@@ -428,8 +428,15 @@ export async function checkArtistSlug(user: AuthenticatedUser, input: { slug: st
   };
 }
 
+export function assertNotOnHold(profile: { staffHold?: unknown }): void {
+  if (profile.staffHold) {
+    throw new DomainError("forbidden", "Your profile is paused for review. Contact Cultgig support.");
+  }
+}
+
 export async function publishArtistProfile(user: AuthenticatedUser) {
   const { profile } = await loadOwnedProfile(user);
+  assertNotOnHold(profile);
   const gate = await getPublishGate(user, profile as unknown as Record<string, any>);
   if (!gate.canPublish) {
     throw new DomainError("invalid_input", `Your profile is missing: ${gate.missing.map((item) => item.item).join(", ")}.`);

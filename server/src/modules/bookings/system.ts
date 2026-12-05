@@ -1,5 +1,6 @@
 import { Types, type ClientSession } from "mongoose";
 import { AUTO_COMPLETE_HOURS, AWAITING_PAYMENT_HOURS, PAYOUT_HOLD_HOURS } from "../../../../src/domain/timers";
+import { payoutReleaseAt } from "../../../../src/domain/payouts";
 import { env } from "../../config/env";
 import { logger } from "../../lib/logger";
 import { BookingModel, PaymentModel, PayoutModel, ReportModel } from "../../models/Marketplace";
@@ -126,7 +127,7 @@ export async function autoCompleteBookings(now = new Date()): Promise<number> {
 }
 
 /** Bookings whose client has a problem report open: their payout stays held. */
-async function bookingsWithClientReport(): Promise<Types.ObjectId[]> {
+export async function bookingsWithClientReport(): Promise<Types.ObjectId[]> {
   const reports = await ReportModel.find({ targetType: "booking", status: "open" })
     .select("reporterId targetId")
     .limit(1_000)
@@ -143,7 +144,7 @@ async function bookingsWithClientReport(): Promise<Types.ObjectId[]> {
     .map((report) => report.targetId as Types.ObjectId);
 }
 
-/** Marks payouts releasable. Moving the money is a separate job (Prompt 25). */
+/** Marks payouts releasable. Moving the money is the next job step (modules/payouts/release). */
 export async function releaseDuePayouts(now = new Date()): Promise<number> {
   const cutoff = new Date(now.valueOf() - PAYOUT_HOLD_HOURS * 60 * 60 * 1_000);
   const held = await bookingsWithClientReport();
@@ -168,10 +169,12 @@ export async function releaseDuePayouts(now = new Date()): Promise<number> {
           amountPaise: booking.feeSnapshot.artistPayoutPaise,
           mode: env.PAYOUT_MODE,
           status: "releasable",
-          releaseAfter: new Date(booking.completedAt.valueOf() + PAYOUT_HOLD_HOURS * 60 * 60 * 1_000),
+          releaseAfter: payoutReleaseAt(booking.completedAt),
         }], { session });
       } else if (payout.status === "held") {
         payout.status = "releasable";
+        payout.releaseAfter = payoutReleaseAt(booking.completedAt);
+        payout.nextAttemptAt = null;
         await payout.save({ session });
       }
     },

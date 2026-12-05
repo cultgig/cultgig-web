@@ -43,6 +43,7 @@ describe("who may move each state", () => {
     "in_progress>disputed": ["artist", "client"],
     "completion_pending>completed": ["client", "system"],
     "completion_pending>disputed": ["artist", "client"],
+    "completed>disputed": ["artist", "client"],
     "disputed>completed": ["system", "admin"],
     "disputed>cancelled": ["system", "admin"],
   };

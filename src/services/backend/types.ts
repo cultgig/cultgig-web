@@ -1,3 +1,5 @@
+import type { AdminApi } from "./adminTypes";
+import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
 import type { BookingActionFlags } from "../../domain/bookings";
 import type { GigDraftInput } from "../../domain/gigs";
@@ -488,6 +490,63 @@ export interface PaymentVerification {
   paymentStatus: PaymentStatus;
 }
 
+export interface EarningsFilters {
+  group?: EarningsGroup;
+  /** Date range (IST, inclusive) on when the client paid. */
+  from?: string;
+  to?: string;
+  cursor?: string;
+}
+
+export interface EarningsRow {
+  payoutId: string;
+  bookingId: string;
+  eventTitle: string;
+  eventDate: string;
+  city: string;
+  clientName: string;
+  agreedPaise: number;
+  commissionPaise: number;
+  receivePaise: number;
+  status: PayoutStatus;
+  bookedAt: string;
+  releaseAfter: string | null;
+  paidAt: string | null;
+  utr: string;
+}
+
+export interface EarningsLedgerPage {
+  items: EarningsRow[];
+  nextCursor: string | null;
+}
+
+export type EarningsSummaryResult = EarningsSummary & { since: string };
+
+export interface PayoutSettings {
+  mode: PayoutMode;
+  /** Only ever the masked form. */
+  method: { kind: "upi" | "bank"; masked: string; updatedAt: string } | null;
+  /** Route only. */
+  setupStatus: LinkedAccountStatus | null;
+}
+
+export interface CancellationResult {
+  status: "cancelled";
+  /** What goes back to the client. */
+  refundPaise: number;
+  /** An artist cancellation counts against the artist. */
+  strike: boolean;
+  /** This cancellation reached the limit and paused the profile. */
+  profilePaused: boolean;
+}
+
+export interface DisputeStatementInput {
+  bookingId: string;
+  details: string;
+  /** Confirmed `disputeEvidence` uploads (their public ids). */
+  evidenceIds: string[];
+}
+
 export interface MarketplaceApi {
   readonly provider: "demo" | "clerk";
   snapshot(): Promise<MarketplaceSnapshot>;
@@ -577,12 +636,25 @@ export interface MarketplaceApi {
   /** Records a report for support; also opens a dispute when work is under way. */
   reportProblem(bookingId: string, reason: string): Promise<{ disputed: boolean }>;
   transitionBooking(bookingId: string, to: BookingLifecycleStatus, reason?: string): Promise<void>;
+  /** Refunds, strikes and releasing the date follow from who cancels and when. Safe to repeat. */
+  cancelBooking(bookingId: string, reason: string): Promise<CancellationResult>;
+  /** Freezes the payout until staff decide. */
+  openDispute(input: DisputeStatementInput & { reason: string }): Promise<{ status: "disputed" }>;
+  respondToDispute(input: DisputeStatementInput): Promise<{ added: true }>;
   /** Demo mode only: confirm without collecting money. Production confirmation comes from a verified payment webhook. */
   confirmBookingWithoutPayment(bookingId: string): Promise<void>;
   /** The server works out the amount; production confirmation then arrives by webhook. */
   createPaymentOrder(bookingId: string): Promise<PaymentOrder>;
   /** Checks a checkout response and reports where the booking stands. Changes nothing. */
   verifyPayment(response: { orderId: string; paymentId: string; signature: string }): Promise<PaymentVerification>;
+
+  // Earnings & payouts (the signed-in artist's own)
+  getEarningsSummary(): Promise<EarningsSummaryResult>;
+  listEarnings(filters?: EarningsFilters): Promise<EarningsLedgerPage>;
+  getCommissionStatement(bookingId: string): Promise<EarningsRow & { artistName: string }>;
+  getPayoutSettings(): Promise<PayoutSettings>;
+  savePayoutMethod(method: PayoutMethodInput): Promise<PayoutSettings>;
+  startPayoutSetup(): Promise<PayoutSettings>;
 
   // Notifications
   updateNotificationPrefs(patch: { eventReminderEmail: boolean }): Promise<void>;
@@ -605,6 +677,7 @@ export interface MarketplaceApi {
 }
 
 export interface Backend {
+  admin: AdminApi;
   auth: AuthApi;
   market: MarketplaceApi;
   media: MediaApi;

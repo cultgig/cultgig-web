@@ -44,7 +44,8 @@ export const BOOKING_TRANSITIONS: Record<BookingLifecycleStatus, TransitionRule[
     { to: "completed", by: ["client", "system"], label: "Confirm completion" },
     { to: "disputed", by: ["client", "artist"], label: "Raise a dispute", requiresReason: true },
   ],
-  completed: [],
+  // Only within the dispute window: see canOpenDispute.
+  completed: [{ to: "disputed", by: ["client", "artist"], label: "Raise a dispute", requiresReason: true }],
   cancelled: [],
   disputed: [
     { to: "completed", by: ["system", "admin"], label: "Resolve as completed" },
@@ -193,6 +194,14 @@ export function assertCanMarkCompleted(booking: { eventStartsAt: Date | string }
   }
 }
 
+export const DISPUTE_WINDOW_DAYS = 7;
+
+/** From the start of work until seven days after the event. */
+export function canOpenDispute(booking: { status: BookingLifecycleStatus; eventStartsAt: Date | string }, now: Date): boolean {
+  if (!["in_progress", "completion_pending", "completed"].includes(booking.status)) return false;
+  return now.getTime() <= new Date(booking.eventStartsAt).getTime() + DISPUTE_WINDOW_DAYS * 24 * 60 * 60 * 1_000;
+}
+
 /* ------------------------------------------------------------------ */
 /* What a participant can do now                                       */
 /* ------------------------------------------------------------------ */
@@ -205,6 +214,9 @@ export interface BookingActionFlags {
   reportProblem: boolean;
   /** Reporting a problem now also moves the booking to `disputed`. */
   reportOpensDispute: boolean;
+  openDispute: boolean;
+  /** Add your side, or evidence, to the open dispute. */
+  respondDispute: boolean;
 }
 
 const OFFER_STAGES: readonly BookingLifecycleStatus[] = ["inquiry", "proposal_received", "negotiating", "offer_accepted"];
@@ -230,9 +242,14 @@ export function bookingActions(
       && (booking.status === "in_progress" || booking.status === "confirmed")
       && (!timed || started),
     confirmCompletion: role === "client" && booking.status === "completion_pending",
-    cancel: canTransition(booking, "cancelled", role),
+    cancel: canTransition(booking, "cancelled", role) && !(timed && booking.status === "confirmed" && started),
     reportProblem: !isOfferStage(booking.status),
-    reportOpensDispute: canTransition(booking, "disputed", role),
+    // A finished booking is disputed only through the dispute form, which checks the window.
+    reportOpensDispute: booking.status !== "completed" && canTransition(booking, "disputed", role),
+    openDispute: booking.status !== "completed"
+      ? canTransition(booking, "disputed", role)
+      : !timed || (booking.eventStartsAt !== null && canOpenDispute({ status: booking.status, eventStartsAt: booking.eventStartsAt }, now)),
+    respondDispute: booking.status === "disputed",
   };
 }
 

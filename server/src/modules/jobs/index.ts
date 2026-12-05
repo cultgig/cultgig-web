@@ -1,6 +1,7 @@
 import { addCalendarDays, istDateOnly, istDateTimeToDate } from "../../../../src/domain/availability";
 import { acquireLock, releaseLock } from "../../lib/lease";
 import { logger } from "../../lib/logger";
+import { JobRunModel } from "../../models/Marketplace";
 import { autoCompleteBookings, cancelUnpaidBookings, releaseDuePayouts, startDueEvents } from "../bookings/system";
 import { expireInquiries } from "../inquiries/actions";
 import { cleanupMediaAssets, type MediaCloudinaryAdapter } from "../media/actions";
@@ -9,6 +10,7 @@ import {
   queueDailyGigMatchDigests,
   queueDueEventReminders,
 } from "../notifications";
+import { processPayouts } from "../payouts/release";
 import { defaultPaymentGateway, type RazorpayGateway } from "../payments/gateway";
 import { reconcilePayments } from "../payments/reconcile";
 import { expirePendingOffers } from "../proposals/actions";
@@ -27,6 +29,7 @@ export const JOB_STEPS = [
   "eventsStarted",
   "bookingsAutoCompleted",
   "payoutsReleasable",
+  "payoutsProcessed",
   "eventReminders",
   "inquiriesExpired",
   "gigMatchDigests",
@@ -71,6 +74,7 @@ export async function runDueJobs(now = new Date(), dependencies: JobDependencies
     eventsStarted: startDueEvents,
     bookingsAutoCompleted: autoCompleteBookings,
     payoutsReleasable: releaseDuePayouts,
+    payoutsProcessed: (at) => processPayouts(at, dependencies.payments === undefined ? defaultPaymentGateway() : dependencies.payments),
     eventReminders: queueDueEventReminders,
     inquiriesExpired: expireInquiries,
     gigMatchDigests: sendDailyGigDigest,
@@ -89,6 +93,7 @@ export async function runDueJobs(now = new Date(), dependencies: JobDependencies
         logger.error({ step, error: error instanceof Error ? error.message : "Unknown error" }, "Job step failed.");
       }
     }
+    await JobRunModel.updateOne({ name: RUN_LOCK }, { $set: { ranAt: now, summary } }, { upsert: true }).exec();
   } finally {
     await releaseLock(RUN_LOCK, owner);
   }

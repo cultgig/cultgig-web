@@ -3,6 +3,7 @@ import { formatPaise } from "../../../../src/domain/money";
 import { decideCapturedPayment } from "../../../../src/domain/payments";
 import type { BookingLifecycleStatus } from "../../../../src/types/marketplace";
 import { env } from "../../config/env";
+import { DomainError } from "../../lib/errors";
 import { logger } from "../../lib/logger";
 import {
   ArtistProfileModel,
@@ -23,6 +24,7 @@ import {
 } from "../bookings/lifecycle";
 import { unlockContactsForConfirmedBooking } from "../chat/actions";
 import { notify } from "../notifications";
+import { cancelPayout } from "../payouts/shared";
 import { alertAdmins } from "./alerts";
 import { RazorpayError, type RazorpayGateway, type RazorpayPaymentEntity, type RazorpayRefundEntity } from "./gateway";
 
@@ -41,6 +43,8 @@ export interface SettleOutcome {
   changed: boolean;
   /** Refunds to send to Razorpay once the transaction has committed. */
   refundIds: string[];
+  /** Route payouts whose held transfer can be made once the transaction has committed. */
+  transferPayoutIds?: string[];
 }
 
 export const NOTHING: SettleOutcome = { changed: false, refundIds: [] };
@@ -100,6 +104,37 @@ async function queueRefund(
   return String(refund!._id);
 }
 
+/** Money still held for a booking that a cancellation or a dispute can give back. */
+export async function heldPayment(bookingId: Types.ObjectId, session: ClientSession | null = null) {
+  const payment: PaymentDoc = await PaymentModel.findOne({ bookingId, status: "paid" }).session(session).exec();
+  if (!payment) return null;
+  const refundablePaise = Number(payment.capturedPaise || payment.amountPaise) - Number(payment.refundedPaise ?? 0);
+  return { payment, refundablePaise };
+}
+
+/**
+ * Record a decided refund. The caller sends it with `submitRefund` after the transaction commits;
+ * the reconcile job sends anything that gets missed.
+ */
+export async function queuePlannedRefund(
+  held: { payment: PaymentDoc; refundablePaise: number },
+  amountPaise: number,
+  reason: string,
+  session: ClientSession,
+): Promise<string> {
+  const { payment, refundablePaise } = held;
+  const refundId = await queueRefund(payment, payment.razorpayPaymentId, amountPaise, reason, session);
+  if (!refundId) {
+    throw new DomainError("conflict", "This payment already has a refund. Handle the rest from the Razorpay Dashboard.");
+  }
+  await RefundModel.updateOne({ _id: refundId }, { $set: { planned: true } }, { session }).exec();
+  if (amountPaise >= refundablePaise) {
+    payment.status = "refund_pending";
+    await payment.save({ session });
+  }
+  return refundId;
+}
+
 /** The hold placed when the offer was accepted becomes the booking itself. */
 async function convertDateHold(booking: BookingDoc, session: ClientSession): Promise<void> {
   const converted = await BlockedDateModel.updateMany(
@@ -117,14 +152,15 @@ async function convertDateHold(booking: BookingDoc, session: ClientSession): Pro
   ).exec();
 }
 
-async function confirmBooking(booking: BookingDoc, payment: PaymentDoc, { session, now }: SettleContext): Promise<void> {
+async function confirmBooking(booking: BookingDoc, payment: PaymentDoc, { session, now }: SettleContext): Promise<string[]> {
   applyTransition(booking, "confirmed", { actor: "system", actorId: null, now, reason: "Payment received." });
   booking.paymentStatus = "paid";
   await booking.save({ session });
   await convertDateHold(booking, session);
 
+  const transferPayoutIds: string[] = [];
   if (!await PayoutModel.exists({ bookingId: booking._id }).session(session)) {
-    await PayoutModel.create([{
+    const [payout] = await PayoutModel.create([{
       bookingId: booking._id,
       artistId: booking.artistId,
       amountPaise: booking.feeSnapshot.artistPayoutPaise,
@@ -132,6 +168,7 @@ async function confirmBooking(booking: BookingDoc, payment: PaymentDoc, { sessio
       status: "held",
       releaseAfter: null,
     }], { session });
+    if (env.PAYOUT_MODE === "route") transferPayoutIds.push(String(payout!._id));
   }
 
   // Posts the "confirmed" system message itself when it finds a locked thread.
@@ -149,6 +186,7 @@ async function confirmBooking(booking: BookingDoc, payment: PaymentDoc, { sessio
     "Payment is in. Contact details are on the booking.", session);
   await tell(booking, "client", "booking_confirmed", "confirmed", "Booking confirmed",
     `We received ${formatPaise(payment.amountPaise)}. Contact details are on the booking.`, session);
+  return transferPayoutIds;
 }
 
 async function refundUnwantedPayment(
@@ -239,8 +277,7 @@ export async function applyCapturedPayment(entity: RazorpayPaymentEntity, contex
 
   payment.status = "paid";
   await payment.save({ session });
-  await confirmBooking(booking, payment, context);
-  return CHANGED;
+  return { ...CHANGED, transferPayoutIds: await confirmBooking(booking, payment, context) };
 }
 
 export async function applyFailedPayment(entity: RazorpayPaymentEntity, { session, eventId }: SettleContext): Promise<SettleOutcome> {
@@ -325,15 +362,17 @@ export async function applyRefund(entity: RazorpayRefundEntity, { session }: Set
       if (!await paidElsewhere(payment, session)) {
         booking.paymentStatus = "refunded";
         await booking.save({ session });
-        await PayoutModel.updateOne(
-          { bookingId: booking._id, status: { $in: ["held", "releasable"] } },
-          { $set: { status: "reversed" } },
-          { session },
-        ).exec();
+        // The refund alert below puts a person on any payout already sent.
+        await cancelPayout(booking._id, session);
       }
     }
     await payment.save({ session });
-    if (!full || LIVE_STATUSES.includes(booking.status)) {
+    // A cancelled booking whose planned part-refund has gone through is settled.
+    if (!full && booking.status === "cancelled" && booking.paymentStatus === "refund_pending") {
+      booking.paymentStatus = "refunded";
+      await booking.save({ session });
+    }
+    if (!refund.planned && (!full || LIVE_STATUSES.includes(booking.status))) {
       await alertAdmins({
         key: `refund-review:${String(refund._id)}`,
         message: full ? "A live booking was refunded in full." : "A payment was partly refunded.",

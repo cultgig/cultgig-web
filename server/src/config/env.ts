@@ -37,6 +37,8 @@ const environmentSchema = z.object({
   /** Only "true" lets live (rzp_live_) keys take money. */
   PAYMENTS_ENABLED: optionalText,
   PAYOUT_MODE: z.enum(["route", "manual"]).default("manual"),
+  /** 32 random bytes (64 hex characters or base64). Encrypts artists' UPI and bank details. */
+  PAYOUT_DATA_KEY: optionalText,
   RESEND_API_KEY: optionalText,
   EMAIL_FROM: optionalText,
   GRIEVANCE_EMAIL: optionalText,
@@ -88,6 +90,11 @@ if (raw.NODE_ENV === "production" && corsOrigins.includes("*")) {
 }
 if (raw.NODE_ENV === "production" && corsOrigins.length === 0) {
   missingProduction.push("CORS_ORIGINS");
+}
+
+// Optional so a deploy without it still starts; saving a payout method then says "not configured".
+if (raw.PAYOUT_DATA_KEY && !/^([a-f\d]{64}|[A-Za-z\d+/]{43}=)$/i.test(raw.PAYOUT_DATA_KEY)) {
+  missingProduction.push("PAYOUT_DATA_KEY (must be 32 bytes as 64 hex characters or base64)");
 }
 
 if (missingProduction.length) {

@@ -38,6 +38,8 @@ export interface MediaCloudinaryAdapter {
   sign(params: Record<string, string | number | boolean>): string;
   getResource(publicId: string, resourceType: "image" | "video"): Promise<CloudinaryResource>;
   destroy(publicId: string, resourceType: "image" | "video"): Promise<void>;
+  /** Account usage for the staff dashboard. */
+  usage?(): Promise<unknown>;
 }
 
 export interface MediaSignInput {
@@ -56,7 +58,7 @@ export interface MediaAssetResult {
   durationSec?: number;
 }
 
-function configuredCloudinary(): MediaCloudinaryAdapter {
+export function configuredCloudinary(): MediaCloudinaryAdapter {
   if (!env.CLOUDINARY_CLOUD_NAME || !env.CLOUDINARY_API_KEY || !env.CLOUDINARY_API_SECRET) {
     throw new DomainError("not_configured", "Media uploads are not configured.");
   }
@@ -73,6 +75,8 @@ function configuredCloudinary(): MediaCloudinaryAdapter {
     getResource: async (publicId, resourceType) => (
       cloudinary.api.resource(publicId, { resource_type: resourceType }) as Promise<CloudinaryResource>
     ),
+    // GET /usage on the Admin API: rate limited (500 an hour on Free), so only on demand.
+    usage: () => cloudinary.api.usage() as Promise<unknown>,
     destroy: async (publicId, resourceType) => {
       await cloudinary.uploader.destroy(publicId, { resource_type: resourceType, invalidate: true });
     },
@@ -136,9 +140,10 @@ async function validateContext(user: AuthenticatedUser, input: MediaSignInput): 
     const booking = await BookingModel.findOne({
       _id: input.contextId,
       $or: [{ artistId: new Types.ObjectId(user.id) }, { clientId: new Types.ObjectId(user.id) }],
-      status: "disputed",
+      // Evidence is uploaded while writing the dispute, so the booking may not be disputed yet.
+      status: { $in: ["in_progress", "completion_pending", "completed", "disputed"] },
     }).select("_id").lean().exec();
-    if (!booking) throw new DomainError("not_found", "Disputed booking not found.");
+    if (!booking) throw new DomainError("not_found", "Booking not found.");
     return;
   }
   if (input.contextId !== undefined) {

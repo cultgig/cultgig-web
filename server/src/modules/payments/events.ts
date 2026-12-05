@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { WebhookEventModel } from "../../models/Marketplace";
 import { inTransaction } from "../bookings/lifecycle";
-import { paymentEntitySchema, refundEntitySchema } from "./gateway";
+import { applyTransfer } from "../payouts/route";
+import { paymentEntitySchema, refundEntitySchema, transferEntitySchema } from "./gateway";
 import { applyCapturedPayment, applyFailedPayment, applyRefund, NOTHING, type SettleContext, type SettleOutcome } from "./settle";
 
 export const razorpayEventSchema = z.object({
@@ -11,7 +12,7 @@ export const razorpayEventSchema = z.object({
 
 export type RazorpayEvent = z.infer<typeof razorpayEventSchema>;
 
-const entityOf = (event: RazorpayEvent, key: "payment" | "refund"): unknown =>
+const entityOf = (event: RazorpayEvent, key: "payment" | "refund" | "transfer"): unknown =>
   (event.payload[key] as { entity?: unknown } | undefined)?.entity;
 
 async function dispatch(event: RazorpayEvent, context: SettleContext): Promise<SettleOutcome> {
@@ -24,6 +25,9 @@ async function dispatch(event: RazorpayEvent, context: SettleContext): Promise<S
     case "refund.processed":
     case "refund.failed":
       return applyRefund(refundEntitySchema.parse(entityOf(event, "refund")), context);
+    case "transfer.processed":
+    case "transfer.failed":
+      return { changed: await applyTransfer(transferEntitySchema.parse(entityOf(event, "transfer")), context), refundIds: [] };
     default:
       return NOTHING;
   }

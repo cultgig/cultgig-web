@@ -40,6 +40,21 @@ export const refundEntitySchema = z.object({
   notes: z.unknown(),
 });
 
+/** A Route transfer, as returned by the API and carried by transfer.* webhooks. */
+export const transferEntitySchema = z.object({
+  id: z.string().min(1).max(128),
+  source: z.string().max(128).nullish(),
+  recipient: z.string().max(128).nullish(),
+  amount: z.number().int().nonnegative(),
+  /** The API reference calls this `transfer_status` in places and `status` in its examples. */
+  status: z.string().nullish(),
+  transfer_status: z.string().nullish(),
+  settlement_status: z.string().nullish(),
+  on_hold: z.union([z.boolean(), z.number()]).nullish(),
+  notes: z.unknown(),
+});
+
+export type RazorpayTransferEntity = z.infer<typeof transferEntitySchema>;
 export type RazorpayOrder = z.infer<typeof orderSchema>;
 export type RazorpayPaymentEntity = z.infer<typeof paymentEntitySchema>;
 export type RazorpayRefundEntity = z.infer<typeof refundEntitySchema>;
@@ -65,6 +80,18 @@ export interface RazorpayGateway {
     notes: Record<string, string>;
   }): Promise<RazorpayRefundEntity>;
   fetchRefund(refundId: string): Promise<RazorpayRefundEntity>;
+  createTransfer(input: {
+    paymentId: string;
+    accountId: string;
+    amountPaise: number;
+    onHold: boolean;
+    notes: Record<string, string>;
+  }): Promise<RazorpayTransferEntity>;
+  fetchPaymentTransfers(paymentId: string): Promise<RazorpayTransferEntity[]>;
+  fetchTransfer(transferId: string): Promise<RazorpayTransferEntity>;
+  releaseTransfer(transferId: string): Promise<RazorpayTransferEntity>;
+  /** The whole amount goes back to Cultgig's balance. */
+  reverseTransfer(transferId: string): Promise<void>;
 }
 
 /** Hex HMAC-SHA256, compared in constant time. */
@@ -98,6 +125,23 @@ export function createRazorpayGateway(keys: { keyId: string; keySecret: string }
   const sdk = new Razorpay({ key_id: keys.keyId, key_secret: keys.keySecret });
   const authorization = `Basic ${Buffer.from(`${keys.keyId}:${keys.keySecret}`).toString("base64")}`;
 
+  /** For the calls the SDK can't make faithfully. */
+  async function call(method: "GET" | "POST" | "PATCH", path: string, body?: unknown, headers?: Record<string, string>): Promise<unknown> {
+    const response = await fetch(`${API_BASE}${path}`, {
+      method,
+      headers: { Authorization: authorization, ...(body ? { "Content-Type": "application/json" } : {}), ...headers },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    const result: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      const description = (result as { error?: { description?: unknown } } | null)?.error?.description;
+      throw new RazorpayError(response.status, typeof description === "string" ? description : "Razorpay request failed.");
+    }
+    return result;
+  }
+  const transferList = z.object({ items: z.array(transferEntitySchema) });
+
   return {
     keyId: keys.keyId,
     keySecret: keys.keySecret,
@@ -118,22 +162,36 @@ export function createRazorpayGateway(keys: { keyId: string; keySecret: string }
 
     // Not through the SDK: it drops custom headers, and so can't send X-Refund-Idempotency.
     async createRefund({ paymentId, amountPaise, idempotencyKey, notes }) {
-      const response = await fetch(`${API_BASE}/payments/${encodeURIComponent(paymentId)}/refund`, {
-        method: "POST",
-        headers: {
-          Authorization: authorization,
-          "Content-Type": "application/json",
-          "X-Refund-Idempotency": idempotencyKey,
-        },
-        body: JSON.stringify({ amount: amountPaise, receipt: idempotencyKey, notes }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+      return refundEntitySchema.parse(await call(
+        "POST",
+        `/payments/${encodeURIComponent(paymentId)}/refund`,
+        { amount: amountPaise, receipt: idempotencyKey, notes },
+        { "X-Refund-Idempotency": idempotencyKey },
+      ));
+    },
+
+    // Razorpay documents no idempotency key for this one; the caller looks for an earlier transfer first.
+    async createTransfer({ paymentId, accountId, amountPaise, onHold, notes }) {
+      const result = await call("POST", `/payments/${encodeURIComponent(paymentId)}/transfers`, {
+        transfers: [{ account: accountId, amount: amountPaise, currency: "INR", notes, on_hold: onHold }],
       });
-      const body: unknown = await response.json().catch(() => null);
-      if (!response.ok) {
-        const description = (body as { error?: { description?: unknown } } | null)?.error?.description;
-        throw new RazorpayError(response.status, typeof description === "string" ? description : "Refund request failed.");
-      }
-      return refundEntitySchema.parse(body);
+      return transferList.parse(result).items[0] ?? transferEntitySchema.parse(null);
+    },
+
+    async fetchPaymentTransfers(paymentId) {
+      return transferList.parse(await call("GET", `/payments/${encodeURIComponent(paymentId)}/transfers`)).items;
+    },
+
+    async fetchTransfer(transferId) {
+      return transferEntitySchema.parse(await call("GET", `/transfers/${encodeURIComponent(transferId)}`));
+    },
+
+    async releaseTransfer(transferId) {
+      return transferEntitySchema.parse(await call("PATCH", `/transfers/${encodeURIComponent(transferId)}`, { on_hold: false }));
+    },
+
+    async reverseTransfer(transferId) {
+      await call("POST", `/transfers/${encodeURIComponent(transferId)}/reversals`, {});
     },
 
     async fetchRefund(refundId) {

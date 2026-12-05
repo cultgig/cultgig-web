@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { Field, PageHeader, SectionCard } from "@/components/shared/primitives";
 import { clerkEnabled, isDemoMode } from "@/config/env";
+import { PayoutMethodForm } from "@/features/payouts/PayoutMethodForm";
 import { useSignOut } from "@/features/auth/useSignOut";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, useRouter } from "@/lib/router";
@@ -78,6 +79,7 @@ export default function SettingsPage() {
           <TabsTrigger value="account">Account</TabsTrigger>
           <TabsTrigger value="notifications">Notifications</TabsTrigger>
           {settings && <TabsTrigger value="privacy">Privacy & safety</TabsTrigger>}
+          {myArtistProfile && <TabsTrigger value="payout">Payout</TabsTrigger>}
           <TabsTrigger value="roles">Roles</TabsTrigger>
           <TabsTrigger value="security">Security</TabsTrigger>
         </TabsList>
@@ -154,6 +156,10 @@ export default function SettingsPage() {
               Read how we handle personal data in the <Link to="/legal/privacy" className="text-brand">privacy policy</Link>. To request a copy or correction of your data, <Link to="/support" className="text-brand">contact support</Link>.
             </p>
           </SectionCard>
+        </TabsContent>}
+
+        {myArtistProfile && <TabsContent value="payout" className="pt-4">
+          <PayoutMethodForm />
         </TabsContent>}
 
         <TabsContent value="roles" className="pt-4">

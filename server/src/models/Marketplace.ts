@@ -108,15 +108,22 @@ const artistProfileSchema = new Schema({
   },
   tattooHygieneConfirmedAt: { type: Date, default: null },
   status: { type: String, enum: ["draft", "published", "paused", "suspended"], default: "draft" },
+  /** Set by staff or by repeated cancellations. The artist can't publish while it is on. */
+  staffHold: { type: Boolean, default: false },
   publishedAt: { type: Date, default: null },
   slugChangedAt: { type: Date, default: null },
   ratingAvg: { type: Number, min: 0, max: 5, default: 0 },
   ratingCount: { type: Number, min: 0, default: 0, validate: Number.isInteger },
   completedBookings: { type: Number, min: 0, default: 0, validate: Number.isInteger },
   responseStats: { type: responseStatsSchema, default: () => ({}) },
+  /** Razorpay Route. Nothing about KYC or bank details is kept here, by design. */
+  razorpayLinkedAccountId: { type: String, maxlength: 64, default: undefined, select: false },
+  payoutAccountStatus: { type: String, enum: ["created", "needs_clarification", "activated", "rejected"], default: undefined, select: false },
 }, timestamped);
 artistProfileSchema.index({ userId: 1 }, { unique: true });
 artistProfileSchema.index({ slug: 1 }, { unique: true });
+artistProfileSchema.index({ razorpayLinkedAccountId: 1 }, { sparse: true });
+artistProfileSchema.index({ status: 1, _id: 1 });
 export const ArtistProfileModel = models.ArtistProfile ?? model("ArtistProfile", artistProfileSchema, "artistProfiles");
 
 const slugReservationSchema = new Schema({
@@ -459,6 +466,16 @@ const bookingSchema = new Schema({
   statusHistory: { type: [bookingStatusChangeSchema], default: [] },
   cancelledBy: { type: String, enum: ["artist", "client", "system"], default: null },
   cancelReason: { type: String, default: "", maxlength: 600 },
+  /** What a participant's cancellation did, so repeating it answers the same way. */
+  cancellation: {
+    type: new Schema({
+      refundPaise: derivedPaiseField,
+      strike: { type: Boolean, required: true },
+      profilePaused: { type: Boolean, required: true },
+      at: { type: Date, required: true },
+    }, noIdStrict),
+    default: undefined,
+  },
   paymentStatus: { type: String, enum: ["provider_unavailable", "not_collected_demo", "pending", "paid", "failed", "refund_pending", "refunded"], default: "provider_unavailable" },
   version: { type: Number, min: 1, default: 1, validate: Number.isInteger },
 }, timestamped);
@@ -470,6 +487,7 @@ bookingSchema.pre("validate", function deriveEventStartFromIST() {
 bookingSchema.index({ clientId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ artistId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ gigId: 1 });
+bookingSchema.index({ artistId: 1, "cancellation.at": 1 }, { partialFilterExpression: { "cancellation.strike": true } });
 bookingSchema.index({ applicationId: 1 });
 bookingSchema.index({ status: 1, awaitingPaymentUntil: 1 });
 bookingSchema.index({ status: 1, eventStartsAt: 1 });
@@ -522,10 +540,30 @@ const payoutSchema = new Schema({
   paidAt: { type: Date, default: null },
   /** Unknown until the booking completes and the hold period starts. */
   releaseAfter: { type: Date, default: null },
+  /** The release step leaves this payout alone until then. Null means as soon as possible. */
+  nextAttemptAt: { type: Date, default: null },
+  /** Route only: money moved to a linked account has to be pulled back. */
+  reversalDue: { type: Boolean, default: false },
 }, timestamped);
 payoutSchema.index({ bookingId: 1 }, { unique: true });
 payoutSchema.index({ status: 1, releaseAfter: 1 });
+payoutSchema.index({ status: 1, nextAttemptAt: 1 });
+payoutSchema.index({ artistId: 1, createdAt: -1 });
+payoutSchema.index({ reversalDue: 1 }, { partialFilterExpression: { reversalDue: true } });
+payoutSchema.index({ razorpayTransferId: 1 });
 export const PayoutModel = models.Payout ?? model("Payout", payoutSchema, "payouts");
+
+/** Manual mode: one per artist. Only ciphertext and a masked label are ever stored. */
+const payoutMethodSchema = new Schema({
+  userId: { type: objectId, ref: "User", required: true },
+  kind: { type: String, enum: ["upi", "bank"], required: true },
+  ciphertext: { type: String, required: true, maxlength: 2_000 },
+  iv: { type: String, required: true, maxlength: 32 },
+  authTag: { type: String, required: true, maxlength: 32 },
+  masked: { type: String, required: true, maxlength: 120 },
+}, timestamped);
+payoutMethodSchema.index({ userId: 1 }, { unique: true });
+export const PayoutMethodModel = models.PayoutMethod ?? model("PayoutMethod", payoutMethodSchema, "payoutMethods");
 
 const refundSchema = new Schema({
   bookingId: { type: objectId, ref: "Booking", required: true },
@@ -536,6 +574,8 @@ const refundSchema = new Schema({
   reason: { type: String, required: true, maxlength: 600 },
   status: { type: String, enum: ["pending", "processed", "failed"], default: "pending" },
   razorpayRefundId: { type: String, default: "", maxlength: 128 },
+  /** Decided by a cancellation or a dispute, so a partial amount needs no one's review. */
+  planned: { type: Boolean, default: false },
   lastAttemptAt: { type: Date, default: null },
 }, timestamped);
 refundSchema.index({ bookingId: 1, createdAt: -1 });
@@ -598,6 +638,36 @@ reportSchema.index({ status: 1, createdAt: -1 });
 reportSchema.index({ targetType: 1, targetId: 1, status: 1 });
 export const ReportModel = models.Report ?? model("Report", reportSchema, "reports");
 
+const disputeStatementSchema = new Schema({
+  userId: { type: objectId, ref: "User", required: true },
+  role: { type: String, enum: ["artist", "client"], required: true },
+  details: { type: String, required: true, maxlength: 2_000 },
+  evidence: {
+    type: [new Schema({
+      publicId: { type: String, required: true, maxlength: 256 },
+      url: { type: String, required: true, maxlength: 2_048 },
+    }, noIdStrict)],
+    default: [],
+  },
+  at: { type: Date, required: true },
+}, noIdStrict);
+
+const disputeSchema = new Schema({
+  bookingId: { type: objectId, ref: "Booking", required: true },
+  openedBy: { type: objectId, ref: "User", required: true },
+  reason: { type: String, required: true, maxlength: 160 },
+  statements: { type: [disputeStatementSchema], default: [] },
+  status: { type: String, enum: ["open", "resolved"], default: "open" },
+  decision: { type: String, enum: ["release", "refund", "split"], default: undefined },
+  refundPaise: { ...derivedPaiseField, default: 0 },
+  artistPaise: { ...derivedPaiseField, default: 0 },
+  note: { type: String, default: "", maxlength: 600 },
+  resolvedBy: { type: objectId, ref: "User", default: null },
+  resolvedAt: { type: Date, default: null },
+}, timestamped);
+disputeSchema.index({ bookingId: 1 }, { unique: true });
+export const DisputeModel = models.Dispute ?? model("Dispute", disputeSchema, "disputes");
+
 const mediaAssetSchema = new Schema({
   ownerId: { type: objectId, ref: "User", required: true },
   publicId: { type: String, required: true, trim: true, maxlength: 256 },
@@ -653,3 +723,12 @@ const jobLockSchema = new Schema({
 jobLockSchema.index({ name: 1 }, { unique: true });
 jobLockSchema.index({ lockedUntil: 1 });
 export const JobLockModel = models.JobLock ?? model("JobLock", jobLockSchema, "jobLocks");
+
+/** The latest run of each job, for the staff dashboard. */
+const jobRunSchema = new Schema({
+  name: { type: String, required: true, maxlength: 120 },
+  ranAt: { type: Date, required: true },
+  summary: { type: Schema.Types.Mixed, default: () => ({}) },
+}, timestamped);
+jobRunSchema.index({ name: 1 }, { unique: true });
+export const JobRunModel = models.JobRun ?? model("JobRun", jobRunSchema, "jobRuns");

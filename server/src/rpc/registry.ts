@@ -101,6 +101,28 @@ import {
 import { UserModel } from "../models/User";
 import type { AuthenticatedUser, MarketplaceRole } from "../middleware/auth";
 import { assertOwns } from "./ownership";
+import { EARNINGS_GROUPS, LINKED_ACCOUNT_STATUSES } from "../../../src/domain/payouts";
+import { listPayoutQueue, listPayoutSetupRequests, markPayoutPaid, retryPayout, revealPayoutMethod } from "../modules/payouts/admin";
+import { getCommissionStatement, getEarningsSummary, listEarnings } from "../modules/payouts/earnings";
+import { getPayoutSettings, savePayoutMethod, setLinkedAccount, startPayoutSetup } from "../modules/payouts/methods";
+import { MAX_DISPUTE_EVIDENCE } from "../../../src/domain/disputes";
+import {
+  getChatFlag,
+  getDispute,
+  getQuota,
+  listChatFlags,
+  listDisputes,
+  listHeldArtists,
+  listReports,
+  resolveChatFlag,
+  resolveReport,
+  reviewTattooProfile,
+  setArtistHold,
+} from "../modules/admin/actions";
+import { cancelBooking } from "../modules/bookings/cancel";
+import { openDispute, respondToDispute } from "../modules/disputes/actions";
+import { decideDispute } from "../modules/disputes/decide";
+import type { MediaCloudinaryAdapter } from "../modules/media/actions";
 
 export type RpcRole = MarketplaceRole | "admin" | "public";
 
@@ -112,6 +134,7 @@ export interface RpcContext {
   deleteClerkUser: (clerkUserId: string) => Promise<void>;
   confirmMedia: (publicId: string) => Promise<unknown>;
   paymentGateway: RazorpayGateway | null;
+  mediaAdapter?: MediaCloudinaryAdapter;
 }
 
 export interface RpcAction {
@@ -647,6 +670,160 @@ const actions = [
     write: true,
   }),
   defineAction({
+    name: "cancelBooking",
+    roles: ["artist", "client"],
+    input: actionObject({ bookingId: objectId, reason: text(500) }),
+    async handler(context, input) {
+      return cancelBooking(requireUser(context), input.bookingId, input.reason, { gateway: context.paymentGateway });
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "openDispute",
+    roles: ["artist", "client"],
+    input: actionObject({
+      bookingId: objectId,
+      reason: requiredText(160),
+      details: requiredText(2_000),
+      evidenceIds: z.array(requiredText(256)).max(MAX_DISPUTE_EVIDENCE).default([]),
+    }),
+    async handler(context, input) {
+      return openDispute(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "respondToDispute",
+    roles: ["artist", "client"],
+    input: actionObject({
+      bookingId: objectId,
+      details: requiredText(2_000),
+      evidenceIds: z.array(requiredText(256)).max(MAX_DISPUTE_EVIDENCE).default([]),
+    }),
+    async handler(context, input) {
+      return respondToDispute(requireUser(context), input);
+    },
+    write: true,
+  }),
+  // Staff area. Every one is admin-only, and every write leaves an audit record.
+  defineAction({
+    name: "adminListDisputes",
+    roles: ["admin"],
+    input: actionObject({ after: objectId.optional() }),
+    async handler(context, input) {
+      requireUser(context);
+      return listDisputes(input.after);
+    },
+  }),
+  defineAction({
+    name: "adminGetDispute",
+    roles: ["admin"],
+    input: actionObject({ bookingId: objectId }),
+    async handler(context, input) {
+      return getDispute(requireUser(context), input.bookingId);
+    },
+  }),
+  defineAction({
+    name: "adminDecideDispute",
+    roles: ["admin"],
+    input: z.discriminatedUnion("outcome", [
+      actionObject({ outcome: z.literal("release"), bookingId: objectId, note: text(600), acceptLoss: z.boolean().optional() }),
+      actionObject({ outcome: z.literal("refund"), bookingId: objectId, note: text(600), acceptLoss: z.boolean().optional() }),
+      actionObject({
+        outcome: z.literal("split"),
+        bookingId: objectId,
+        note: text(600),
+        acceptLoss: z.boolean().optional(),
+        refundPaise: z.number().int(),
+        artistPaise: z.number().int(),
+      }),
+    ]),
+    async handler(context, input) {
+      return decideDispute(requireUser(context), input, { gateway: context.paymentGateway });
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "adminListReports",
+    roles: ["admin"],
+    input: actionObject({ queue: z.enum(["reports", "tattoo"]), after: objectId.optional() }),
+    async handler(context, input) {
+      requireUser(context);
+      return listReports(input.queue, input.after);
+    },
+  }),
+  defineAction({
+    name: "adminResolveReport",
+    roles: ["admin"],
+    input: actionObject({ reportId: objectId }),
+    async handler(context, input) {
+      return resolveReport(requireUser(context), input.reportId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "adminReviewTattooProfile",
+    roles: ["admin"],
+    input: actionObject({ reportId: objectId, approve: z.boolean() }),
+    async handler(context, input) {
+      return reviewTattooProfile(requireUser(context), input.reportId, input.approve);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "adminListChatFlags",
+    roles: ["admin"],
+    input: actionObject({ after: objectId.optional() }),
+    async handler(context, input) {
+      requireUser(context);
+      return listChatFlags(input.after);
+    },
+  }),
+  defineAction({
+    name: "adminGetChatFlag",
+    roles: ["admin"],
+    input: actionObject({ flagId: objectId }),
+    async handler(context, input) {
+      return getChatFlag(requireUser(context), input.flagId);
+    },
+  }),
+  defineAction({
+    name: "adminResolveChatFlag",
+    roles: ["admin"],
+    input: actionObject({ flagId: objectId }),
+    async handler(context, input) {
+      return resolveChatFlag(requireUser(context), input.flagId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "adminListHeldArtists",
+    roles: ["admin"],
+    input: actionObject({ after: objectId.optional() }),
+    async handler(context, input) {
+      requireUser(context);
+      return listHeldArtists(input.after);
+    },
+  }),
+  defineAction({
+    name: "adminSetArtistHold",
+    roles: ["admin"],
+    input: actionObject({ artistUserId: objectId, action: z.enum(["suspend", "restore"]) }),
+    async handler(context, input) {
+      return setArtistHold(requireUser(context), input.artistUserId, input.action);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "adminGetQuota",
+    roles: ["admin"],
+    input: emptyInput,
+    async handler(context) {
+      requireUser(context);
+      return getQuota(context.mediaAdapter);
+    },
+  }),
+  defineAction({
     name: "getPayout",
     roles: ["artist"],
     input: actionObject({ payoutId: objectId }),
@@ -661,6 +838,125 @@ const actions = [
         releaseAfter: payout.releaseAfter,
       };
     },
+  }),
+  defineAction({
+    name: "getEarningsSummary",
+    roles: ["artist"],
+    input: emptyInput,
+    async handler(context) {
+      return getEarningsSummary(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "listEarnings",
+    roles: ["artist"],
+    input: actionObject({
+      group: z.enum(EARNINGS_GROUPS).optional(),
+      from: z.string().date().optional(),
+      to: z.string().date().optional(),
+      cursor: z.string().max(64).optional(),
+    }),
+    async handler(context, input) {
+      return listEarnings(requireUser(context), input);
+    },
+  }),
+  defineAction({
+    name: "getCommissionStatement",
+    roles: ["artist"],
+    input: actionObject({ bookingId: objectId }),
+    async handler(context, input) {
+      return getCommissionStatement(requireUser(context), input.bookingId);
+    },
+  }),
+  defineAction({
+    name: "getPayoutSettings",
+    roles: ["artist"],
+    input: emptyInput,
+    async handler(context) {
+      return getPayoutSettings(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "savePayoutMethod",
+    roles: ["artist"],
+    input: actionObject({
+      method: z.discriminatedUnion("kind", [
+        actionObject({ kind: z.literal("upi"), upiId: requiredText(120) }),
+        actionObject({ kind: z.literal("bank"), accountHolder: requiredText(120), accountNumber: requiredText(32), ifsc: requiredText(16) }),
+      ]),
+    }),
+    async handler(context, input) {
+      return savePayoutMethod(requireUser(context), input.method);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "startPayoutSetup",
+    roles: ["artist"],
+    input: emptyInput,
+    async handler(context) {
+      return startPayoutSetup(requireUser(context));
+    },
+    write: true,
+  }),
+  // The admin payout queue; its screen comes with the admin area.
+  defineAction({
+    name: "listPayoutQueue",
+    roles: ["admin"],
+    input: actionObject({ status: z.enum(["pending_manual", "failed"]).default("pending_manual"), after: objectId.optional() }),
+    async handler(context, input) {
+      requireUser(context);
+      return listPayoutQueue(input);
+    },
+  }),
+  defineAction({
+    name: "revealPayoutMethod",
+    roles: ["admin"],
+    input: actionObject({ payoutId: objectId }),
+    async handler(context, input) {
+      return revealPayoutMethod(requireUser(context), input.payoutId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "markPayoutPaid",
+    roles: ["admin"],
+    input: actionObject({ payoutId: objectId, utr: requiredText(64) }),
+    async handler(context, input) {
+      return markPayoutPaid(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "retryPayout",
+    roles: ["admin"],
+    input: actionObject({ payoutId: objectId }),
+    async handler(context, input) {
+      return retryPayout(requireUser(context), input.payoutId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "listPayoutSetupRequests",
+    roles: ["admin"],
+    input: emptyInput,
+    async handler(context) {
+      requireUser(context);
+      return listPayoutSetupRequests();
+    },
+  }),
+  defineAction({
+    name: "setLinkedAccount",
+    roles: ["admin"],
+    input: actionObject({
+      artistUserId: objectId,
+      accountId: z.string().trim().regex(/^acc_[A-Za-z0-9]{6,40}$/).optional(),
+      status: z.enum(LINKED_ACCOUNT_STATUSES),
+    }),
+    async handler(context, input) {
+      return setLinkedAccount(requireUser(context), input);
+    },
+    write: true,
   }),
   defineAction({
     name: "getConversationMessages",
@@ -1204,7 +1500,7 @@ const actions = [
     async handler(context, input) {
       const user = requireUser(context);
       await assertOwnsBooking(input.bookingId, user);
-      return transitionBooking(user, input.bookingId, input.to, input.reason);
+      return transitionBooking(user, input.bookingId, input.to, input.reason, new Date(), context.paymentGateway);
     },
     write: true,
   }),

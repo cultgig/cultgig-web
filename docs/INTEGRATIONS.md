@@ -41,7 +41,7 @@ unless `PAYMENTS_ENABLED=true`. Leave it unset until then.
 
 The API creates Razorpay orders from stored fees, confirms bookings only from signed webhooks (or
 the reconcile job reading the same facts from Razorpay), and refunds money that arrives too late.
-Payouts to artists are recorded but not sent.
+Artist payouts (manual or Razorpay Route) are described in [`PAYOUTS.md`](PAYOUTS.md).
 
 Configure `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` in the API
 environment. Checkout receives the public key id from the API. To switch checkout on in the web app,

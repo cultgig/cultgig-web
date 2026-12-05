@@ -30,6 +30,7 @@ import { assertApplicationTransition, assertCanApply, assertGigTransition, valid
 import { INQUIRY_DECLINE_REASONS, INQUIRY_EXPIRY_DAYS, DAILY_INQUIRY_LIMIT, recordReplySample } from "../../domain/inquiries";
 import { maskMessage, maskPreBookingMessage } from "../../domain/masking";
 import { formatPaise } from "../../domain/money";
+import { maskPayoutMethod, normalisePayoutMethod } from "../../domain/payouts";
 import { MEDIA_LIMITS } from "../../domain/mediaLimits";
 import { parsePortfolioLink } from "../../domain/portfolioLinks";
 import {
@@ -54,6 +55,7 @@ import type {
   ServicePackage,
 } from "../../types/marketplace";
 import type { KeyValueStore } from "../storage";
+import { createDemoAdmin } from "./adminApi";
 import { compressImage, readMediaDuration, validateDuration, validateMediaFile } from "../media";
 import type {
   AuthApi,
@@ -64,6 +66,7 @@ import type {
   OnboardingProgress,
   OpenGigFilters,
   OpenGigPage,
+  PayoutSettings,
   OnboardingService,
   ArtistProfilePatch,
   ArtistAvailability,
@@ -295,6 +298,18 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     else store.remove(DEMO_SESSION_KEY);
   }
 
+  function requireViewer(db: DemoDatabase): UserAccount {
+    const viewer = viewerFrom(db);
+    if (!viewer) throw new DomainError("unauthenticated", "Sign in to continue.");
+    return viewer;
+  }
+
+  const demoPayoutSettings = (userId: string): PayoutSettings => ({
+    mode: "manual",
+    method: store.read<PayoutSettings["method"]>(`cultgig-demo-payout:${userId}`),
+    setupStatus: null,
+  });
+
   function viewerFrom(db: DemoDatabase): UserAccount | null {
     const uid = sessionUserId();
     return uid ? db.users.find((u) => u.id === uid) ?? null : null;
@@ -481,6 +496,10 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     audit(db, viewer.id, `booking.${to}`, "booking", booking.id, reason ?? "");
   }
 
+  function fileDemoReport(db: DemoDatabase, booking: BookingRecord, viewer: UserAccount, details: string) {
+    db.reports.unshift({ id: id("report"), reporterUserId: viewer.id, targetType: "booking", targetId: booking.id, reason: "booking_problem", details: clean(details, 2_000), status: "open", createdAt: now() });
+  }
+
   function fileProblem(db: DemoDatabase, booking: BookingRecord, viewer: UserAccount, reason: string): { disputed: boolean } {
     const details = clean(reason, 500);
     if (details.length < 5) throw new DomainError("invalid_input", "Describe the problem in 5 to 500 characters.");
@@ -490,7 +509,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       db.reports.unshift({ id: id("report"), reporterUserId: viewer.id, targetType: "booking", targetId: booking.id, reason: "booking_problem", details, status: "open", createdAt: now() });
       db.supportTickets.unshift({ id: id("ticket"), userId: viewer.id, issueType: "dispute", bookingReference: booking.id, name: viewer.displayName, email: viewer.email, message: details, status: "recorded_demo", createdAt: now() });
     }
-    if (!canTransition(booking, "disputed", bookingRoleFor(booking, viewer.id)!)) return { disputed: booking.status === "disputed" };
+    if (booking.status === "completed" || !canTransition(booking, "disputed", bookingRoleFor(booking, viewer.id)!)) return { disputed: booking.status === "disputed" };
     moveBooking(db, booking, viewer, "disputed", details);
     return { disputed: true };
   }
@@ -2282,6 +2301,39 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       return mutate((db, viewer) => fileProblem(db, findBooking(db, bookingId, viewer), viewer, reason));
     },
 
+    // The demo takes no money, so a cancellation never has anything to refund.
+    async cancelBooking(bookingId, reason) {
+      return mutate((db, viewer) => {
+        const booking = findBooking(db, bookingId, viewer);
+        const strike = bookingRoleFor(booking, viewer.id) === "artist";
+        if (booking.status !== "cancelled") {
+          if (clean(reason, 500).length < 5) throw new DomainError("invalid_input", "Give a reason in 5 to 500 characters.");
+          moveBooking(db, booking, viewer, "cancelled", reason);
+        }
+        return { status: "cancelled" as const, refundPaise: 0, strike, profilePaused: false };
+      });
+    },
+
+    async openDispute({ bookingId, reason, details }) {
+      return mutate((db, viewer) => {
+        const booking = findBooking(db, bookingId, viewer);
+        if (booking.status !== "disputed") {
+          moveBooking(db, booking, viewer, "disputed", reason);
+          fileDemoReport(db, booking, viewer, details);
+        }
+        return { status: "disputed" as const };
+      });
+    },
+
+    async respondToDispute({ bookingId, details }) {
+      return mutate((db, viewer) => {
+        const booking = findBooking(db, bookingId, viewer);
+        if (booking.status !== "disputed") throw new DomainError("invalid_transition", "There is no open dispute on this booking.");
+        fileDemoReport(db, booking, viewer, details);
+        return { added: true as const };
+      });
+    },
+
     async transitionBooking(bookingId, to, reason) {
       mutate((db, viewer) => {
         const booking = findBooking(db, bookingId, viewer);
@@ -2320,6 +2372,37 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         "not_configured",
         "Online payment isn't available yet. Cultgig will enable checkout after a marketplace payment provider approves the account.",
       );
+    },
+
+    // The demo takes no money, so there is never anything to pay out.
+    async getEarningsSummary() {
+      requireViewer(load());
+      return { thisMonthPaise: 0, heldPaise: 0, processingPaise: 0, paidPaise: 0, lifetimePaise: 0, since: clock().toISOString() };
+    },
+
+    async listEarnings() {
+      requireViewer(load());
+      return { items: [], nextCursor: null };
+    },
+
+    async getCommissionStatement() {
+      throw new DomainError("not_found", "Statement not found.");
+    },
+
+    async getPayoutSettings() {
+      return demoPayoutSettings(requireViewer(load()).id);
+    },
+
+    /** Keeps only the masked label: real payout details don't belong in browser storage. */
+    async savePayoutMethod(input) {
+      const viewer = requireViewer(load());
+      const method = normalisePayoutMethod(input);
+      store.write(`cultgig-demo-payout:${viewer.id}`, { kind: method.kind, masked: maskPayoutMethod(method), updatedAt: clock().toISOString() });
+      return demoPayoutSettings(viewer.id);
+    },
+
+    async startPayoutSetup() {
+      throw new DomainError("not_configured", "The demo can't start payout set-up.");
     },
 
     async verifyPayment() {
@@ -2460,5 +2543,5 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     },
   };
 
-  return { auth, market, media };
+  return { admin: createDemoAdmin(), auth, market, media };
 }
