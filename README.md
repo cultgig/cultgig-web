@@ -29,7 +29,7 @@ artist workspaces from the account menu.
 
 ## 1. Quick start
 
-You need **Node.js 20+**. The repository includes a `bun.lock`, so [Bun](https://bun.sh) is the
+You need **Node.js 24** (the tests do not run on Node 20). The repository includes a `bun.lock`, so [Bun](https://bun.sh) is the
 preferred installer, but npm works too.
 
 ```bash

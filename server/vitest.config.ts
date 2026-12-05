@@ -5,6 +5,7 @@ export default defineConfig({
     environment: "node",
     include: ["src/tests/**/*.test.ts"],
     globalSetup: ["src/tests/globalSetup.ts"],
+    setupFiles: ["src/tests/workerPorts.ts"],
     testTimeout: 30_000,
     hookTimeout: 30_000,
     coverage: {
