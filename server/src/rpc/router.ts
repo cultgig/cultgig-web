@@ -4,6 +4,7 @@ import { DomainError, isDomainError } from "../lib/errors";
 import { HTTP_STATUS_BY_DOMAIN_CODE } from "../lib/http";
 import { logger } from "../lib/logger";
 import { clerkUserDeleter, getAuthenticatedUserId, requireUser } from "../middleware/auth";
+import { invalidateDashboard } from "../modules/dashboard/cache";
 import { confirmMediaUpload } from "../modules/media/actions";
 import { paymentGatewayForRequest } from "../modules/payments/gateway";
 import { mediaAdapterForRequest } from "../routes/media";
@@ -80,6 +81,8 @@ rpcRouter.post("/", async (request, response) => {
       outcome = "rate_limited";
       body = { ok: false, error: { code: "rate_limited", message: "Too many requests. Try again shortly." } };
     } else {
+      // The caller's own writes always show up on their next dashboard load.
+      const writer = action.write ? user : null;
       const data = await action.handler({
         userId: user?.clerkUserId ?? clerkUserId,
         mongoUserId: user?.id ?? null,
@@ -92,7 +95,9 @@ rpcRouter.post("/", async (request, response) => {
           if (!user) throw new DomainError("unauthenticated", "Sign in to continue.");
           return confirmMediaUpload(user, publicId, mediaAdapterForRequest(request));
         },
-      }, parsedInput.data);
+      }, parsedInput.data).finally(() => {
+        if (writer) invalidateDashboard(writer.id);
+      });
       status = 200;
       outcome = "success";
       body = { ok: true, data };

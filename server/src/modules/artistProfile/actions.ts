@@ -164,7 +164,7 @@ async function loadOwnedProfile(user: AuthenticatedUser) {
   return { account, profile };
 }
 
-async function getPublishGate(user: AuthenticatedUser, profile: Record<string, any>) {
+export async function getPublishGate(user: AuthenticatedUser, profile: Record<string, any>) {
   const [portfolioCount, services] = await Promise.all([
     PortfolioItemModel.countDocuments({ artistId: profile._id, status: "active" }).exec(),
     ServiceModel.find({ artistId: profile._id, isActive: true })
@@ -457,7 +457,7 @@ export async function unpublishArtistProfile(user: AuthenticatedUser) {
   return { published: false };
 }
 
-function responseSpeedLabel(medianReplyMinutes: number | null): string {
+export function responseSpeedLabel(medianReplyMinutes: number | null): string {
   if (medianReplyMinutes === null) return "Response time not yet available";
   if (medianReplyMinutes <= 60) return "Replies within an hour";
   if (medianReplyMinutes <= 240) return "Replies within a few hours";

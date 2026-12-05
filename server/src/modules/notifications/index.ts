@@ -1,3 +1,4 @@
+import { invalidateDashboard } from "../dashboard/cache";
 import { Resend } from "resend";
 import { Types, type ClientSession } from "mongoose";
 import { istDateOnly } from "../../../../src/domain/availability";
@@ -422,6 +423,8 @@ export async function notify(input: NotifyInput): Promise<{ id: string; created:
     throw new DomainError("invalid_input", "A valid notification recipient is required.");
   }
   const userId = new Types.ObjectId(input.userId);
+  // Nearly every change that matters to someone else tells them, including webhooks and jobs.
+  invalidateDashboard(input.userId);
   const notificationData = {
     userId,
     type: input.type,

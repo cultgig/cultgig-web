@@ -237,9 +237,17 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     provider: "clerk",
     snapshot,
     me: async () => toProfile(await rpc<ServerAccount>("me", {})),
-    updateAccount: async (patch) => {
-      await rpc("updateAccount", patch);
+    updateAccount: async ({ displayName, ...rest }) => {
+      await rpc("updateAccount", { ...rest, ...(displayName !== undefined ? { name: displayName } : {}) });
     },
+    setContactPhone: async (phone) => {
+      await rpc("setContactPhone", { phone });
+    },
+    exportMyData: async () => rpc("exportMyData", {}),
+    deleteAccount: async () => {
+      await rpc("deleteAccount", {});
+    },
+    getArtistDashboard: async () => rpc("getArtistDashboard", {}),
     setActiveRole: async (role) => {
       await rpc("setActiveRole", { role });
     },

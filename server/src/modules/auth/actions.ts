@@ -117,7 +117,7 @@ export async function deleteAccount(
   await PayoutMethodModel.deleteOne({ userId: userObjectId }).exec();
   await UserModel.updateOne(
     { _id: userObjectId, status: "active" },
-    { $set: { status: "deleted", email: "", name: "", avatarUrl: "", roles: [] } },
+    { $set: { status: "deleted", email: "", name: "", avatarUrl: "", city: "", contactPhone: "", roles: [] } },
   ).exec();
   await deleteClerkUser(user.clerkUserId);
   return { deleted: true };

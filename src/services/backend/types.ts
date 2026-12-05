@@ -1,3 +1,4 @@
+import type { ChecklistItem, NextAction } from "../../domain/dashboard";
 import type { AdminApi } from "./adminTypes";
 import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
@@ -550,6 +551,21 @@ export interface PayoutSettings {
   setupStatus: LinkedAccountStatus | null;
 }
 
+export interface ArtistDashboard {
+  nextActions: NextAction[];
+  /** Next confirmed bookings, soonest first, three at most. */
+  upcoming: { bookingId: string; title: string; otherPartyName: string; city: string; eventDate: string; status: BookingLifecycleStatus; amountPaise: number }[];
+  counts: { openApplications: number; pendingInquiries: number; activeBookings: number };
+  earnings: { heldPaise: number; releasablePaise: number; paidThisMonthPaise: number };
+  gigs: { id: string; title: string; city: string; eventDate: string; budgetMinPaise: number; budgetMaxPaise: number; matchReasons: string[] }[];
+  reviews: { ratingAvg: number; ratingCount: number; latest: PublicArtistReview[] };
+  responseLabel: string;
+  checklist: ChecklistItem[] | null;
+  /** Nothing has happened yet. */
+  newArtist: boolean;
+  profileSlug: string | null;
+}
+
 export interface CancellationResult {
   status: "cancelled";
   /** What goes back to the client. */
@@ -573,7 +589,13 @@ export interface MarketplaceApi {
 
   // Account & roles
   me(): Promise<SessionProfile>;
-  updateAccount(patch: Partial<Pick<UserAccount, "displayName" | "contactPhone" | "city" | "avatarUrl">>): Promise<void>;
+  updateAccount(patch: Partial<Pick<UserAccount, "displayName" | "city" | "avatarUrl">>): Promise<void>;
+  /** Optional. Shared only after a booking is confirmed; never used to sign in. */
+  setContactPhone(phone?: string): Promise<void>;
+  /** Everything Cultgig holds about the signed-in person. */
+  exportMyData(): Promise<Record<string, unknown>>;
+  deleteAccount(): Promise<void>;
+  getArtistDashboard(): Promise<ArtistDashboard>;
   setActiveRole(role: MarketplaceRole): Promise<void>;
   addRole(role: MarketplaceRole): Promise<void>;
   updateSettings(patch: Partial<Omit<UserSettings, "userId">>): Promise<void>;

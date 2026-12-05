@@ -359,6 +359,41 @@ export async function listOpenGigs(user: AuthenticatedUser, filters: GigFilters 
   return { items: page, nextCursor };
 }
 
+/** The artist's best matches among the newest open gigs they haven't applied to. */
+export async function topGigMatches(user: AuthenticatedUser, count: number) {
+  const { profile, rules, blockedDates } = await loadArtistContext(user);
+  const applications = await ApplicationModel.find({ artistId: profile._id })
+    .select("gigId")
+    .sort({ createdAt: -1 })
+    .limit(500)
+    .lean()
+    .exec();
+  const query = gigQuery(
+    {},
+    new Types.ObjectId(user.id),
+    [profile.primaryCategory, ...profile.secondaryCategories],
+    applications.map((application) => application.gigId as Types.ObjectId),
+  );
+  const gigs = await GigModel.find(query)
+    .select("clientId title category city venueType eventDate startTime endTime durationHours budgetMinPaise budgetMaxPaise expiresAt createdAt status")
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(100)
+    .lean()
+    .exec();
+  return (await projectGigs(gigs, user, profile, rules, blockedDates))
+    .sort((left, right) => compareGigs(left, right, "best_match"))
+    .slice(0, count)
+    .map((gig) => ({
+      id: gig.id,
+      title: gig.title,
+      city: gig.city,
+      eventDate: gig.eventDate,
+      budgetMinPaise: Math.round(gig.budgetMinInr * 100),
+      budgetMaxPaise: Math.round(gig.budgetMaxInr * 100),
+      matchReasons: gig.matchReasons,
+    }));
+}
+
 export async function getGig(user: AuthenticatedUser, gigId: string) {
   if (!Types.ObjectId.isValid(gigId)) throw new DomainError("not_found", "This gig isn't available.");
   const gig = await GigModel.findOne({

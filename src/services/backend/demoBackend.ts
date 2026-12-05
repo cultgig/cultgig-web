@@ -8,6 +8,8 @@
  *
  * What it never does: send email, collect or simulate a successful payment, or claim to be secure.
  */
+import { demoDashboard } from "./demoDashboard";
+import { normaliseContactPhone } from "@/domain/phone";
 import { assertRating, canWriteReply, publicReviewText, REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_PAGE_SIZE, REVIEW_TEXT_MAX } from "@/domain/reviews";
 import type { MyReview } from "./types";
 import type { Review } from "@/types/marketplace";
@@ -825,12 +827,6 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           if (!patch.displayName.trim()) throw new DomainError("invalid_input", "Your name can't be empty.");
           viewer.displayName = clean(patch.displayName, 80);
         }
-        if (patch.contactPhone !== undefined) {
-          if (patch.contactPhone && !/^\+?[0-9][0-9 ()-]{6,24}$/.test(patch.contactPhone)) {
-            throw new DomainError("invalid_input", "Enter a valid contact phone number.");
-          }
-          viewer.contactPhone = patch.contactPhone.trim();
-        }
         if (patch.city !== undefined) viewer.city = clean(patch.city, 60);
         if (patch.avatarUrl !== undefined) viewer.avatarUrl = patch.avatarUrl;
         audit(db, viewer.id, "account.updated", "user", viewer.id);
@@ -841,6 +837,52 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       const viewer = viewerFrom(load());
       if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
       return { roles: viewer.roles, onboarding: viewer.onboarding };
+    },
+
+    async setContactPhone(phone) {
+      mutate((_db, viewer) => {
+        viewer.contactPhone = normaliseContactPhone(phone);
+      });
+    },
+
+    async exportMyData() {
+      const db = load();
+      const viewer = requireViewer(db);
+      const profile = db.artistProfiles.find((a) => a.ownerUserId === viewer.id) ?? null;
+      return {
+        exportedAt: now(),
+        demo: true,
+        account: viewer,
+        artistProfile: profile,
+        gigs: db.gigs.filter((g) => g.clientId === viewer.id),
+        applications: db.applications.filter((a) => a.artistUserId === viewer.id),
+        bookings: db.bookings
+          .filter((b) => b.clientUserId === viewer.id || b.artistUserId === viewer.id)
+          .map((b) => ({ id: b.id, title: b.title, status: b.status, eventDate: b.eventDate, city: b.city })),
+        messagesSent: db.conversations.flatMap((c) => c.messages.filter((m) => m.senderUserId === viewer.id)),
+        reviewsWritten: db.reviews.filter((r) => r.reviewerUserId === viewer.id),
+      };
+    },
+
+    async deleteAccount() {
+      const db = load();
+      const viewer = requireViewer(db);
+      if (db.bookings.some((b) => (b.clientUserId === viewer.id || b.artistUserId === viewer.id)
+        && ["awaiting_payment", "confirmed", "in_progress", "completion_pending"].includes(b.status))) {
+        throw new DomainError("conflict", "Resolve active bookings and unpaid payouts before deleting your account.");
+      }
+      mutate((current) => {
+        current.users = current.users.filter((u) => u.id !== viewer.id);
+        for (const profile of current.artistProfiles) {
+          if (profile.ownerUserId === viewer.id) profile.published = false;
+        }
+      });
+      setSession(null);
+      emit();
+    },
+
+    async getArtistDashboard() {
+      return demoDashboard(buildSnapshot(load()), clock());
     },
 
     async setActiveRole(role) {

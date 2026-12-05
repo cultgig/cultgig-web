@@ -16,7 +16,7 @@ import { useMarketplace } from "@/state/MarketplaceContext";
 import type { BookingLifecycleStatus, BookingRecord, MarketplaceRole } from "@/types/marketplace";
 import { daysUntil, formatDate, parseDateOnly, toDateOnly } from "@/utils/format";
 
-function BookingCard({
+export function BookingCard({
   id,
   title,
   otherPartyName,

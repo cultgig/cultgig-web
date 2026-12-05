@@ -281,7 +281,7 @@ describe("RPC ownership and public projections", () => {
     for (let index = 0; index < 21; index += 1) {
       responses.push(await request(app).post("/api/rpc").set(headers).send({
         action: "updateAccount",
-        input: { displayName: "Rate Limit User" },
+        input: { name: "Rate Limit User" },
       }));
     }
 

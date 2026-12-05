@@ -125,6 +125,8 @@ import { openDispute, respondToDispute } from "../modules/disputes/actions";
 import { decideDispute } from "../modules/disputes/decide";
 import type { MediaCloudinaryAdapter } from "../modules/media/actions";
 import { REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_TEXT_MAX } from "../../../src/domain/reviews";
+import { exportMyData, setContactPhone } from "../modules/account/actions";
+import { getArtistDashboard } from "../modules/dashboard/actions";
 import { listMyReviews, replyToReview, reportReview, submitReview } from "../modules/reviews/actions";
 
 export type RpcRole = MarketplaceRole | "admin" | "public";
@@ -248,10 +250,9 @@ const noExtraRecord = z.record(z.string().trim().min(1).max(80), z.unknown()).re
 );
 
 const accountPatchInput = actionObject({
-  displayName: text(120).optional(),
+  name: requiredText(120).optional(),
   city: text(80).optional(),
   avatarUrl: text(2_048).optional(),
-  contactPhone: text(32).refine((value) => !value || /^\+?[0-9][0-9 ()-]{6,24}$/.test(value), "Enter a valid contact phone number.").optional(),
 }).refine((value) => Object.keys(value).length > 0, "Provide at least one account field.");
 
 const sendMessageInput = actionObject({
@@ -985,10 +986,9 @@ const actions = [
     async handler(context, input) {
       const user = requireUser(context);
       const update: Record<string, string> = {};
-      if (input.displayName !== undefined) update.name = input.displayName;
+      if (input.name !== undefined) update.name = input.name;
       if (input.city !== undefined) update.city = input.city;
       if (input.avatarUrl !== undefined) update.avatarUrl = input.avatarUrl;
-      if (input.contactPhone !== undefined) update.contactPhone = input.contactPhone;
       const updated = await UserModel.findOneAndUpdate(
         { _id: new Types.ObjectId(user.id), status: "active" },
         { $set: update },
@@ -998,6 +998,33 @@ const actions = [
       return { updated: true };
     },
     write: true,
+  }),
+  defineAction({
+    name: "setContactPhone",
+    roles: [],
+    input: actionObject({ phone: text(32).optional() }),
+    async handler(context, input) {
+      return setContactPhone(requireUser(context), input.phone);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "exportMyData",
+    roles: [],
+    input: emptyInput,
+    async handler(context) {
+      return exportMyData(requireUser(context));
+    },
+    // Heavy, so it counts against the tighter write limit.
+    write: true,
+  }),
+  defineAction({
+    name: "getArtistDashboard",
+    roles: ["artist"],
+    input: emptyInput,
+    async handler(context) {
+      return getArtistDashboard(requireUser(context));
+    },
   }),
   defineAction({
     name: "updateSettings",
