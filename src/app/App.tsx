@@ -14,6 +14,8 @@ import { ClerkSessionBridge } from "@/features/auth/ClerkSessionBridge";
 import { capturePostHogPageView } from "@/lib/posthog";
 import { resolveRoute } from "./routes";
 import { useApiWakeup } from "@/hooks/useApiWakeup";
+import { LegalConsentGate } from "@/components/legal/LegalConsentGate";
+import { AnalyticsConsentBanner } from "@/components/legal/AnalyticsConsentBanner";
 
 function Shell({ wakeupState, retryWakeup }: { wakeupState: ReturnType<typeof useApiWakeup>["state"]; retryWakeup: () => void }) {
   const { pathname, search } = useRouter();
@@ -55,6 +57,8 @@ function Shell({ wakeupState, retryWakeup }: { wakeupState: ReturnType<typeof us
         </ErrorBoundary>
       </div>
       {!bare && route.layout !== "workspace" && <SiteFooter />}
+      <LegalConsentGate />
+      <AnalyticsConsentBanner />
       <DemoModeControl />
       <Toaster richColors closeButton />
     </div>

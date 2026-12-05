@@ -43,6 +43,7 @@ function mapViewer(user: Doc): MarketplaceSnapshot["viewer"] {
   if (!Object.keys(user).length) return null;
   const roles = arrayOf(user.roles).filter((role): role is "artist" | "client" => role === "artist" || role === "client");
   const onboarding = asDoc(user.onboarding);
+  const consents = asDoc(user.consents);
   const stateFor = (role: "artist" | "client"): "not_started" | "draft" | "complete" => {
     const state = asDoc(onboarding[role]);
     if (dateOf(state.completedAt)) return "complete";
@@ -62,6 +63,12 @@ function mapViewer(user: Doc): MarketplaceSnapshot["viewer"] {
       ? user.activeRole as "artist" | "client"
       : roles.includes("artist") && !roles.includes("client") ? "artist" : roles[0] ?? "client",
     onboarding: { artist: stateFor("artist"), client: stateFor("client") },
+    legalConsents: {
+      termsVersion: stringOf(consents.termsVersion),
+      privacyVersion: stringOf(consents.privacyVersion),
+      artistAgreementVersion: stringOf(consents.artistAgreementVersion),
+      adultConfirmed: Boolean(dateOf(consents.adultConfirmedAt)),
+    },
     authProvider: "clerk",
     isSample: false,
     createdAt: iso(user.createdAt),
@@ -116,8 +123,11 @@ function mapArtist(
     consents: {
       termsAt: (ownerConsents.termsAt as Date | null) ?? null,
       privacyAt: (ownerConsents.privacyAt as Date | null) ?? null,
+      artistAgreementAt: (ownerConsents.artistAgreementAt as Date | null) ?? null,
+      adultConfirmedAt: (ownerConsents.adultConfirmedAt as Date | null) ?? null,
       termsVersion: stringOf(ownerConsents.termsVersion),
       privacyVersion: stringOf(ownerConsents.privacyVersion),
+      artistAgreementVersion: stringOf(ownerConsents.artistAgreementVersion),
     },
     tattooHygieneConfirmedAt: (profile.tattooHygieneConfirmedAt as Date | null) ?? null,
   });

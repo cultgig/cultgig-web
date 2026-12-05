@@ -1,4 +1,5 @@
 import { DomainError } from "../../domain/errors";
+import { currentLegalConsent } from "../../domain/legalVersions";
 import {
   mediaUrl,
   cloudinaryVideoPosterUrl,
@@ -246,6 +247,9 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     exportMyData: async () => rpc("exportMyData", {}),
     deleteAccount: async () => {
       await rpc("deleteAccount", {});
+    },
+    acceptTerms: async () => {
+      await rpc("acceptTerms", currentLegalConsent(true));
     },
     getArtistDashboard: async () => rpc("getArtistDashboard", {}),
     setActiveRole: async (role) => {

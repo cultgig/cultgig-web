@@ -32,6 +32,7 @@ import { canPublish } from "../../domain/canPublish";
 import { addCalendarDays, calendarDayDistance, isDateBookable, istDateOnly } from "../../domain/availability";
 import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
 import { DomainError } from "../../domain/errors";
+import { LEGAL_VERSIONS } from "../../domain/legalVersions";
 import { assertApplicationTransition, assertCanApply, assertGigTransition, validateGigForPublish } from "../../domain/gigs";
 import { INQUIRY_DECLINE_REASONS, INQUIRY_EXPIRY_DAYS, DAILY_INQUIRY_LIMIT, recordReplySample } from "../../domain/inquiries";
 import { maskMessage, maskPreBookingMessage } from "../../domain/masking";
@@ -476,10 +477,21 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         ? {
             termsAt: profile.createdAt,
             privacyAt: profile.createdAt,
-            termsVersion: "demo",
-            privacyVersion: "demo",
+            artistAgreementAt: profile.createdAt,
+            adultConfirmedAt: profile.createdAt,
+            termsVersion: LEGAL_VERSIONS.terms,
+            privacyVersion: LEGAL_VERSIONS.privacy,
+            artistAgreementVersion: LEGAL_VERSIONS.artistAgreement,
           }
-        : { termsAt: null, privacyAt: null, termsVersion: "", privacyVersion: "" },
+        : {
+            termsAt: null,
+            privacyAt: null,
+            artistAgreementAt: null,
+            adultConfirmedAt: null,
+            termsVersion: "",
+            privacyVersion: "",
+            artistAgreementVersion: "",
+          },
       tattooHygieneConfirmedAt: profile.tattooHygieneConfirmedAt ?? null,
     });
   }
@@ -865,6 +877,21 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       };
     },
 
+    async acceptTerms() {
+      const viewer = requireViewer(load());
+      mutate((current) => {
+        const account = current.users.find((user) => user.id === viewer.id);
+        if (account) {
+          account.legalConsents = {
+            termsVersion: LEGAL_VERSIONS.terms,
+            privacyVersion: LEGAL_VERSIONS.privacy,
+            artistAgreementVersion: LEGAL_VERSIONS.artistAgreement,
+            adultConfirmed: true,
+          };
+        }
+      });
+    },
+
     async deleteAccount() {
       const db = load();
       const viewer = requireViewer(db);
@@ -1047,7 +1074,12 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           leadTimeDays: 0,
           maxBookingsPerDay: 1,
         },
-        consents: { termsAccepted: viewer.onboarding.artist === "complete", privacyAccepted: viewer.onboarding.artist === "complete" },
+        consents: {
+          termsAccepted: viewer.onboarding.artist === "complete",
+          privacyAccepted: viewer.onboarding.artist === "complete",
+          artistAgreementAccepted: viewer.onboarding.artist === "complete",
+          adultConfirmed: viewer.onboarding.artist === "complete",
+        },
         completedAt: viewer.onboarding.artist === "complete" ? now() : null,
         missing: [],
       };
@@ -1105,7 +1137,12 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           maxBookingsPerDay: typeof data.maxBookingsPerDay === "number" ? data.maxBookingsPerDay : next.availability.maxBookingsPerDay,
         };
       } else if (step === 8) {
-        next.consents = { termsAccepted: true, privacyAccepted: true };
+        next.consents = {
+          termsAccepted: true,
+          privacyAccepted: true,
+          artistAgreementAccepted: true,
+          adultConfirmed: true,
+        };
       }
       next.step = Math.max(2, Math.min(8, step + 1));
       next.completedSteps = Array.from({ length: step }, (_, index) => index + 1);

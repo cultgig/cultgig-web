@@ -97,7 +97,25 @@ describe("app routes", () => {
     for (const kind of ["terms", "privacy", "grievance", "payments-and-fees", "disputes", "cookies"]) {
       document.body.innerHTML = "";
       await renderAt(`/legal/${kind}`);
-      expect(await screen.findByText("Draft — requires legal review")).toBeInTheDocument();
+      expect(await screen.findByText("Draft — pending legal review")).toBeInTheDocument();
+    }
+  });
+
+  it("serves the required legal pages publicly at their production URLs", async () => {
+    const pages = [
+      ["/terms", "Terms & Conditions"],
+      ["/privacy", "Privacy Policy"],
+      ["/refund-policy", "Refund & Cancellation Policy"],
+      ["/community-guidelines", "Community Guidelines"],
+      ["/artist-agreement", "Artist Agreement"],
+      ["/contact", "Contact Cultgig"],
+      ["/eligibility", "18+ Eligibility"],
+    ] as const;
+    for (const [path, title] of pages) {
+      document.body.innerHTML = "";
+      await renderAt(path);
+      expect(await screen.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
+      expect(screen.getByText("Draft — pending legal review")).toBeInTheDocument();
     }
   });
 });

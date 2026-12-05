@@ -1,5 +1,6 @@
 import { isActiveBooking } from "../domain/bookings";
 import { canPublish } from "../domain/canPublish";
+import { LEGAL_VERSIONS } from "../domain/legalVersions";
 import { scoreGigMatch } from "../domain/gigs";
 import type {
   ArtistProfile,
@@ -74,10 +75,21 @@ export function profileCompletion(artist: ArtistProfile | null): { percent: numb
       ? {
           termsAt: artist.createdAt,
           privacyAt: artist.createdAt,
-          termsVersion: "accepted",
-          privacyVersion: "accepted",
+          artistAgreementAt: artist.createdAt,
+          adultConfirmedAt: artist.createdAt,
+          termsVersion: LEGAL_VERSIONS.terms,
+          privacyVersion: LEGAL_VERSIONS.privacy,
+          artistAgreementVersion: LEGAL_VERSIONS.artistAgreement,
         }
-      : { termsAt: null, privacyAt: null, termsVersion: "", privacyVersion: "" },
+      : {
+          termsAt: null,
+          privacyAt: null,
+          artistAgreementAt: null,
+          adultConfirmedAt: null,
+          termsVersion: "",
+          privacyVersion: "",
+          artistAgreementVersion: "",
+        },
     tattooHygieneConfirmedAt: artist.tattooHygieneConfirmedAt ?? null,
   });
   return {

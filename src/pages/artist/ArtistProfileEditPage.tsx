@@ -353,15 +353,15 @@ export default function ArtistProfileEditPage() {
         </SectionCard>
       )}
 
-      <SectionCard title="Publish requirements" description="Terms and privacy acceptance are recorded during onboarding.">
+      <SectionCard title="Publish requirements" description="Terms, privacy, Artist Agreement and 18+ acceptance are recorded during onboarding.">
         <div id="terms" className="scroll-mt-24 flex flex-wrap items-center justify-between gap-3">
           <p className="type-body-sm text-ink-secondary">
             {myArtistProfile.publishGate?.missing.some((item) => item.item === "Terms and privacy acceptance")
-              ? "Accept the current terms and privacy notice to publish."
-              : "Terms and privacy acceptance are recorded."}
+              ? "Accept the current legal documents and confirm you are 18 or older to publish."
+              : "Current legal document versions and 18+ confirmation are recorded."}
           </p>
           <Button asChild variant="outline">
-            <Link to="/onboarding/artist?edit=1&step=8">Review terms</Link>
+            <Link to="/onboarding/artist?edit=1&step=8">Review legal documents</Link>
           </Button>
         </div>
       </SectionCard>

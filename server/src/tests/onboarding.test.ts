@@ -8,6 +8,7 @@ import {
   ONBOARDING_CATEGORIES,
   ONBOARDING_CORE_QUESTIONS,
 } from "../../../src/domain/onboardingQuestions";
+import { LEGAL_VERSIONS } from "../../../src/domain/legalVersions.js";
 import {
   clearCollections,
   createFakeAuthSession,
@@ -117,7 +118,12 @@ async function saveCompleteOnboarding(headers: { Authorization: string }, clerkU
   })).status).toBe(200);
   expect((await call(headers, "saveOnboardingStep", {
     step: 8,
-    data: { termsAccepted: true, privacyAccepted: true },
+    data: {
+      termsAccepted: true,
+      privacyAccepted: true,
+      artistAgreementAccepted: true,
+      adultConfirmed: true,
+    },
   })).status).toBe(200);
 }
 
@@ -374,6 +380,11 @@ describe("server-owned artist onboarding", () => {
       missing: [{ item: "At least 3 active portfolio items", screen: "/artist/portfolio" }],
     });
     expect(user?.onboarding.artist.completedAt).toBeTruthy();
+    expect(user?.consents).toMatchObject({
+      termsVersion: LEGAL_VERSIONS.terms,
+      privacyVersion: LEGAL_VERSIONS.privacy,
+      artistAgreementVersion: LEGAL_VERSIONS.artistAgreement,
+    });
     expect(profile?.status).toBe("draft");
   });
 

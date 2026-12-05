@@ -46,8 +46,11 @@ const userSchema = new Schema(
       type: new Schema({
         termsAt: { type: Date, default: null },
         privacyAt: { type: Date, default: null },
+        artistAgreementAt: { type: Date, default: null },
+        adultConfirmedAt: { type: Date, default: null },
         termsVersion: { type: String, default: "", maxlength: 40 },
         privacyVersion: { type: String, default: "", maxlength: 40 },
+        artistAgreementVersion: { type: String, default: "", maxlength: 40 },
       }, { _id: false, strict: true }),
       default: () => ({}),
     },

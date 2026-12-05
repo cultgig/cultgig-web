@@ -2,6 +2,7 @@ import { Types } from "mongoose";
 import { assertNotOnHold } from "../artistProfile/actions";
 import { z } from "zod";
 import { canPublish, type PublishProfile, type PublishService } from "../../../../src/domain/canPublish";
+import { currentLegalConsent, LEGAL_VERSIONS } from "../../../../src/domain/legalVersions.js";
 import {
   ONBOARDING_CATEGORY_FOLLOW_UPS,
   ONBOARDING_CATEGORIES,
@@ -24,7 +25,6 @@ import { UserModel } from "../../models/User";
 import type { AuthenticatedUser } from "../../middleware/auth";
 import { acceptTerms } from "../auth/actions";
 
-const termsVersion = "2026-12";
 const text = (maximum: number) => z.string().trim().max(maximum);
 const requiredText = (maximum: number, minimum = 1) => z.string().trim().min(minimum).max(maximum);
 const categories = z.enum(ONBOARDING_CATEGORIES);
@@ -144,6 +144,8 @@ const availabilitySchema = z.object({
 const termsSchema = z.object({
   termsAccepted: z.literal(true),
   privacyAccepted: z.literal(true),
+  artistAgreementAccepted: z.literal(true),
+  adultConfirmed: z.literal(true),
 }).strict();
 
 interface OnboardingImageRecord {
@@ -176,8 +178,11 @@ interface OnboardingUserRecord {
   consents: {
     termsAt: Date | null;
     privacyAt: Date | null;
+    artistAgreementAt: Date | null;
+    adultConfirmedAt: Date | null;
     termsVersion: string;
     privacyVersion: string;
+    artistAgreementVersion: string;
   };
 }
 
@@ -240,13 +245,24 @@ function isValidQuickAnswers(profile: { primaryCategory?: string; quickAnswers?:
 }
 
 function consentIsValid(user: {
-  consents: { termsAt?: Date | null; privacyAt?: Date | null; termsVersion?: string; privacyVersion?: string };
+  consents: {
+    termsAt?: Date | null;
+    privacyAt?: Date | null;
+    artistAgreementAt?: Date | null;
+    adultConfirmedAt?: Date | null;
+    termsVersion?: string;
+    privacyVersion?: string;
+    artistAgreementVersion?: string;
+  };
 }): boolean {
   return Boolean(
     user.consents.termsAt
     && user.consents.privacyAt
-    && user.consents.termsVersion
-    && user.consents.privacyVersion,
+    && user.consents.artistAgreementAt
+    && user.consents.adultConfirmedAt
+    && user.consents.termsVersion === LEGAL_VERSIONS.terms
+    && user.consents.privacyVersion === LEGAL_VERSIONS.privacy
+    && user.consents.artistAgreementVersion === LEGAL_VERSIONS.artistAgreement,
   );
 }
 
@@ -343,8 +359,11 @@ async function progressFor(user: AuthenticatedUser) {
     consents: {
       termsAt: record.consents.termsAt,
       privacyAt: record.consents.privacyAt,
+      artistAgreementAt: record.consents.artistAgreementAt,
+      adultConfirmedAt: record.consents.adultConfirmedAt,
       termsVersion: record.consents.termsVersion,
       privacyVersion: record.consents.privacyVersion,
+      artistAgreementVersion: record.consents.artistAgreementVersion,
     },
     tattooHygieneConfirmedAt: profile?.tattooHygieneConfirmedAt ?? null,
   };
@@ -390,8 +409,10 @@ async function progressFor(user: AuthenticatedUser) {
       maxBookingsPerDay: availability?.maxBookingsPerDay ?? 1,
     },
     consents: {
-      termsAccepted: Boolean(record.consents.termsAt && record.consents.termsVersion),
-      privacyAccepted: Boolean(record.consents.privacyAt && record.consents.privacyVersion),
+      termsAccepted: Boolean(record.consents.termsAt && record.consents.termsVersion === LEGAL_VERSIONS.terms),
+      privacyAccepted: Boolean(record.consents.privacyAt && record.consents.privacyVersion === LEGAL_VERSIONS.privacy),
+      artistAgreementAccepted: Boolean(record.consents.artistAgreementAt && record.consents.artistAgreementVersion === LEGAL_VERSIONS.artistAgreement),
+      adultConfirmed: Boolean(record.consents.adultConfirmedAt),
     },
     completedAt: record.onboarding.artist.completedAt?.toISOString() ?? null,
     missing: canPublish(publicProfile).missing,
@@ -576,8 +597,8 @@ async function applyStep(user: AuthenticatedUser, step: number, data: unknown): 
     return;
   }
   if (step === 8) {
-    parseStepData(termsSchema, data);
-    await acceptTerms(user, { termsVersion, privacyVersion: termsVersion });
+    const values = parseStepData(termsSchema, data);
+    await acceptTerms(user, currentLegalConsent(values.adultConfirmed));
     return;
   }
   invalidInput("Unknown onboarding step.");
