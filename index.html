@@ -32,7 +32,17 @@
   </head>
   <body>
     <noscript>Cultgig needs JavaScript to run. Please enable it in your browser.</noscript>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Painted before the app's script arrives. Keep in step with BootShell in src/app/App.tsx. -->
+      <div class="min-h-screen bg-background">
+        <div class="border-b border-line">
+          <div class="page-container flex h-16 items-center">
+            <span class="font-display text-wordmark font-semibold text-ink-strong">cultgig<span class="text-brand">.</span></span>
+          </div>
+        </div>
+        <div class="page-container py-10"><p class="type-body-sm text-ink-secondary" role="status">Loading…</p></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

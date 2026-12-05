@@ -227,7 +227,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
         </Breadcrumb>
 
         <div className="relative h-44 overflow-hidden rounded-2xl bg-surface-container sm:h-72">
-          <SafeImage src={artist.coverUrl} alt={artist.coverAlt} width={1080} height={360} loading="eager" className="size-full object-cover" />
+          <SafeImage src={artist.coverUrl} alt={artist.coverAlt} width={1080} height={360} loading="eager" {...{ fetchpriority: "high" }} className="size-full object-cover" />
         </div>
         <div className="flex items-start justify-between gap-4">
           <UserAvatar name={artist.displayName} src={artist.avatarUrl} className="-mt-12 ml-4 size-24 border-4 border-surface shadow-md sm:-mt-14 sm:ml-6 sm:size-28" />

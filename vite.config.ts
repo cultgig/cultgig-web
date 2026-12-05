@@ -90,7 +90,7 @@ function cloudflareHeadersPlugin(env: Record<string, string>) {
 
 /** Preload the two fonts the first screen always needs: body text and headings. */
 function preloadFontsPlugin() {
-	const critical = [/poppins-latin-400-normal.*\.woff2$/, /bricolage-grotesque-latin-opsz-normal.*\.woff2$/];
+	const critical = [/poppins-latin-400-normal.*\.woff2$/, /bricolage-grotesque-latin-600.*\.woff2$/];
 	return {
 		name: 'cultgig-preload-fonts',
 		transformIndexHtml: {
@@ -141,6 +141,18 @@ export default defineConfig(({ mode }) => {
 		},
 		build: {
 			sourcemap: 'hidden',
+			rolldownOptions: {
+				output: {
+					// The libraries every screen needs travel together: fewer requests, and they stay
+					// cached when only our own code changes.
+					codeSplitting: {
+						groups: [
+							{ name: 'react', test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+							{ name: 'icons', test: /node_modules[\\/]@phosphor-icons[\\/]/, minShareCount: 2 },
+						],
+					},
+				},
+			},
 		},
 		preview: {
 			headers: {

@@ -67,6 +67,22 @@ function Shell({ wakeupState, retryWakeup }: { wakeupState: ReturnType<typeof us
   );
 }
 
+/** What index.html already shows, kept on screen until the backend is ready. */
+function BootShell() {
+  return (
+    <div className="min-h-screen bg-background" aria-busy="true">
+      <div className="border-b border-line">
+        <div className="page-container flex h-16 items-center">
+          <span className="font-display text-wordmark font-semibold text-ink-strong">cultgig<span className="text-brand">.</span></span>
+        </div>
+      </div>
+      <div className="page-container py-10">
+        <p className="type-body-sm text-ink-secondary" role="status">Loading…</p>
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [init, setInit] = useState<BackendInit | null>(null);
   const { state: wakeupState, retry: retryWakeup } = useApiWakeup();
@@ -77,7 +93,7 @@ export default function App() {
       active = false;
     };
   }, []);
-  if (!init) return <div className="min-h-screen bg-background" aria-busy="true" aria-label="Loading Cultgig" />;
+  if (!init) return <BootShell />;
   if (!init.ok) return <ConfigurationErrorPage reason={init.reason} />;
   return (
     <RouterProvider>

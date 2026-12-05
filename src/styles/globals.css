@@ -8,7 +8,7 @@
 /* Hallmark · dismissed 58 · the hero paragraph is the owner's copy (two short sentences); a polish does not cut words */
 /* Primary: Bricolage Grotesque (variable, weight + optical size axes). Secondary: Poppins.
    Both are bundled locally, so the strict font-src 'self' policy holds and no third party sees visitors. */
-@import "@fontsource-variable/bricolage-grotesque/opsz.css";
+@import "../assets/fonts/bricolage.css";
 @import "@fontsource/poppins/400.css";
 @import "@fontsource/poppins/500.css";
 @import "@fontsource/poppins/600.css";
