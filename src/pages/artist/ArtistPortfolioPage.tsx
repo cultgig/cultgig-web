@@ -94,7 +94,7 @@ function SortablePortfolioCard({
     >
       <div className="relative aspect-[4/3] bg-surface-low">
         {item.type === "image" ? (
-          <SafeImage src={item.mediaUrl} alt={item.title} className="h-full w-full object-cover" />
+          <SafeImage src={item.mediaUrl} alt={item.title} width={640} height={480} className="h-full w-full object-cover" />
         ) : item.type === "video" ? (
           <button
             type="button"
@@ -103,7 +103,7 @@ function SortablePortfolioCard({
             aria-label={`Play ${item.title}`}
           >
             {item.posterUrl
-              ? <SafeImage src={item.posterUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+              ? <SafeImage src={item.posterUrl} alt="" width={640} height={480} className="absolute inset-0 h-full w-full object-cover" />
               : <VideoCamera size={36} aria-hidden />}
             <span className="relative rounded-full bg-overlay-scrim px-4 py-2 text-sm font-medium text-ink-inverse">Play video</span>
           </button>
@@ -121,7 +121,7 @@ function SortablePortfolioCard({
             aria-label={`Open ${item.title} link in a new tab`}
           >
             {item.posterUrl
-              ? <SafeImage src={item.posterUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+              ? <SafeImage src={item.posterUrl} alt="" width={640} height={480} className="absolute inset-0 h-full w-full object-cover" />
               : <LinkSimple size={36} aria-hidden />}
             <span className="relative rounded-full bg-overlay-scrim px-3 py-2 text-sm font-medium text-ink-inverse">Open link ↗</span>
           </a>

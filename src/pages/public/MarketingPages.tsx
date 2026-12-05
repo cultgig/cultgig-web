@@ -20,7 +20,7 @@ function SplitIntro({ title, lede, actions, image }: { title: ReactNode; lede: R
         {actions && <div className="flex flex-wrap gap-3 pt-1">{actions}</div>}
       </div>
       <div className="aspect-[16/10] overflow-hidden rounded-2xl border border-line bg-surface-container lg:col-span-6">
-        <SafeImage src={image.src} alt={image.alt} loading="eager" className="size-full object-cover" />
+        <SafeImage src={image.src} alt={image.alt} width={1080} height={675} loading="eager" className="size-full object-cover" />
       </div>
     </section>
   );
@@ -310,6 +310,8 @@ export function GuidesIndexPage() {
           >
             <div className="aspect-[16/9] overflow-hidden bg-surface-container">
               <SafeImage
+                width={640}
+                height={360}
                 src={guide.imageUrl}
                 alt={guide.imageAlt}
                 className="size-full object-cover transition-transform duration-enter group-hover:scale-[1.02]"
@@ -350,7 +352,7 @@ export function GuideDetailPage({ slug }: { slug: string }) {
           </p>
         </header>
         <div className="aspect-[16/9] overflow-hidden rounded-2xl border border-line bg-surface-container">
-          <SafeImage src={guide.imageUrl} alt={guide.imageAlt} loading="eager" className="size-full object-cover" />
+          <SafeImage src={guide.imageUrl} alt={guide.imageAlt} width={1080} height={608} loading="eager" className="size-full object-cover" />
         </div>
         <div className="space-y-8">
           {guide.sections.map((sec) => (

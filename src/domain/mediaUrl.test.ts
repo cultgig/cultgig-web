@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mediaUrl, cloudinaryVideoPosterUrl } from "./mediaUrl";
+import { mediaUrl, cloudinaryVideoPosterUrl, resizedImageUrl } from "./mediaUrl";
 import type { MediaWidth } from "./mediaLimits";
 
 describe("Cloudinary media URLs", () => {
@@ -12,6 +12,14 @@ describe("Cloudinary media URLs", () => {
     expect(() => mediaUrl("photo", { kind: "image", w: 321 as MediaWidth }, "my-cloud")).toThrow(
       "Unsupported Cloudinary delivery width.",
     );
+  });
+
+  it("asks for a smaller copy of our own images only", () => {
+    const stored = mediaUrl("cultgig/test/photo", { kind: "image", w: 1080 }, "my-cloud");
+    expect(resizedImageUrl(stored, 300)).toContain("f_auto,q_auto,w_320/cultgig/test/photo");
+    expect(resizedImageUrl(stored, 640)).toContain("w_640/");
+    expect(resizedImageUrl(stored, 4000)).toBe(stored);
+    expect(resizedImageUrl("https://example.com/photo.jpg", 320)).toBe("https://example.com/photo.jpg");
   });
 
   it("delivers video without eager transformations and uses one fixed poster frame", () => {

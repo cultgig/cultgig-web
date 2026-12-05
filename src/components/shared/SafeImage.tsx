@@ -1,5 +1,6 @@
 import { useState, type ImgHTMLAttributes } from "react";
 import { ImageBroken } from "@phosphor-icons/react";
+import { resizedImageUrl } from "@/domain/mediaUrl";
 import { cn } from "@/lib/utils";
 
 interface SafeImageProps extends ImgHTMLAttributes<HTMLImageElement> {
@@ -8,7 +9,10 @@ interface SafeImageProps extends ImgHTMLAttributes<HTMLImageElement> {
   fallbackLabel?: string;
 }
 
-/** Image with a graceful fallback when the source is missing or fails to load. Lazy by default. */
+/**
+ * Image with a graceful fallback when the source is missing or fails to load. Lazy by default.
+ * Pass `width` and `height`: they reserve the space, and our own images are fetched at that width.
+ */
 export function SafeImage({ src, alt, fallbackLabel, className, loading = "lazy", ...props }: SafeImageProps) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   if (!src || failedSrc === src) {
@@ -23,5 +27,5 @@ export function SafeImage({ src, alt, fallbackLabel, className, loading = "lazy"
       </div>
     );
   }
-  return <img src={src} alt={alt} loading={loading} decoding="async" referrerPolicy="no-referrer" onError={() => setFailedSrc(src)} className={className} {...props} />;
+  return <img src={typeof props.width === "number" ? resizedImageUrl(src, props.width) : src} alt={alt} loading={loading} decoding="async" referrerPolicy="no-referrer" onError={() => setFailedSrc(src)} className={className} {...props} />;
 }

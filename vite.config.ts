@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import posthog from '@posthog/rollup-plugin';
+import { visualizer } from 'rollup-plugin-visualizer';
 import { fileURLToPath, URL } from 'node:url';
 
 const productionClerkFrontendApi = 'clerk.cultgig.com';
@@ -87,10 +88,36 @@ function cloudflareHeadersPlugin(env: Record<string, string>) {
 	};
 }
 
+/** Preload the two fonts the first screen always needs: body text and headings. */
+function preloadFontsPlugin() {
+	const critical = [/poppins-latin-400-normal.*\.woff2$/, /bricolage-grotesque-latin-opsz-normal.*\.woff2$/];
+	return {
+		name: 'cultgig-preload-fonts',
+		transformIndexHtml: {
+			order: 'post' as const,
+			handler(_html: string, context: { bundle?: Record<string, unknown> }) {
+				return Object.keys(context.bundle ?? {})
+					.filter((file) => critical.some((pattern) => pattern.test(file)))
+					.map((file) => ({
+						tag: 'link',
+						attrs: { rel: 'preload', as: 'font', type: 'font/woff2', href: `/${file}`, crossorigin: '' },
+						injectTo: 'head' as const,
+					}));
+			},
+		},
+	};
+}
+
 export default defineConfig(({ mode }) => {
 	const env = loadEnv(mode, process.cwd(), '');
-	const plugins = [react(), cloudflareHeadersPlugin(env)];
+	const plugins = [react(), preloadFontsPlugin(), cloudflareHeadersPlugin(env)];
 	const csp = contentSecurityPolicy(env);
+
+	// `npm run build:report` writes a treemap of what is in each chunk.
+	if (mode === 'report') {
+		plugins.push(visualizer({ filename: 'reports/bundle.html', gzipSize: true, template: 'treemap' }));
+		plugins.push(visualizer({ filename: 'reports/bundle.json', gzipSize: true, template: 'raw-data' }));
+	}
 
 	if (env.POSTHOG_API_KEY && env.POSTHOG_PROJECT_ID) {
 		plugins.push(posthog({

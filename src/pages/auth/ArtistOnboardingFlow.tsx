@@ -752,7 +752,7 @@ export function ArtistOnboardingFlow() {
                 {!profile.avatar.url && <p role="alert" className="type-caption text-status-error">Add a profile photo to continue.</p>}
               </div>
               <div className="space-y-3">
-                {profile.cover.url ? <img src={profile.cover.url} alt="Cover preview" className="aspect-[16/9] w-full rounded-xl object-cover" /> : <div className="aspect-[16/9] rounded-xl border border-dashed border-line bg-surface-low" />}
+                {profile.cover.url ? <img src={profile.cover.url} alt="Cover preview" width={640} height={360} className="aspect-[16/9] w-full rounded-xl object-cover" /> : <div className="aspect-[16/9] rounded-xl border border-dashed border-line bg-surface-low" />}
                 <MediaUploader
                   purpose="cover"
                   currentCount={profile.cover.publicId ? 1 : 0}

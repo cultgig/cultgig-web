@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, CalendarBlank, Star } from "@phosphor-icons/react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Calendar } from "@/components/ui/calendar";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Link } from "@/lib/router";
@@ -159,6 +159,9 @@ export function RatingInput({ id, label, value, onChange }: { id: string; label:
   );
 }
 
+/* The calendar library is only fetched when a date picker is opened. */
+const Calendar = lazy(() => import("@/components/ui/calendar").then((module) => ({ default: module.Calendar })));
+
 /** Date picker (YYYY-MM-DD in/out) built from shadcn Popover + Calendar. */
 export function DatePicker({
   id,
@@ -195,6 +198,7 @@ export function DatePicker({
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0" align="start">
+        <Suspense fallback={<Skeleton className="size-72" />}>
         <Calendar
           mode="single"
           selected={selected}
@@ -205,6 +209,7 @@ export function DatePicker({
           }}
           disabled={(d) => (min ? d < min : false) || disabledDates.includes(toDateOnly(d))}
         />
+        </Suspense>
       </PopoverContent>
     </Popover>
   );

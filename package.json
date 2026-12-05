@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "tsc --noEmit && vite build",
+    "build:report": "tsc --noEmit && vite build --mode report && node scripts/bundle-size.mjs",
+    "test:e2e": "playwright test",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "lint": "tsc --noEmit && node scripts/check-no-raw-html.mjs && node scripts/check-design-tokens.mjs",
     "test": "vitest run",
@@ -21,8 +23,6 @@
   "type": "module",
   "dependencies": {
     "@clerk/clerk-react": "^5.61.12",
-    "@clerk/express": "^2.1.102",
-    "@clerk/react": "^6.20.0",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
@@ -50,19 +50,15 @@
     "@radix-ui/react-toggle-group": "^1.2.1",
     "@radix-ui/react-tooltip": "^1.4.1",
     "class-variance-authority": "^0.7.1",
-    "cloudinary": "^2.11.0",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
-    "date-fns": "^4.4.0",
     "posthog-js": "^1.455.4",
-    "razorpay": "^2.9.8",
     "react": "^18.3.1",
     "react-day-picker": "^10.0.2",
     "react-dom": "^18.3.1",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.0",
-    "tailwindcss-animate": "^1.0.7",
-    "zustand": "^5.1.0"
+    "tailwindcss-animate": "^1.0.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
@@ -77,6 +73,7 @@
     "autoprefixer": "^10.5.4",
     "jsdom": "^31.0.1",
     "postcss": "^8.5.26",
+    "rollup-plugin-visualizer": "^7.3.0",
     "tailwindcss": "^3.4.19",
     "typescript": "^7.0.2",
     "vite": "^8.2.1",

@@ -73,7 +73,7 @@ function PortfolioTile({ item, onOpen }: { item: PortfolioItem; onOpen: () => vo
         className="group relative flex aspect-[4/3] flex-col items-center justify-center overflow-hidden rounded-xl border border-line bg-surface-container text-center focus-visible:outline-2"
       >
         {item.posterUrl
-          ? <SafeImage src={item.posterUrl} alt="" className="absolute inset-0 size-full object-cover" />
+          ? <SafeImage src={item.posterUrl} alt="" width={640} height={480} className="absolute inset-0 size-full object-cover" />
           : <LinkSimple size={32} aria-hidden />}
         <span className="relative rounded-full bg-overlay-scrim px-3 py-2 type-label text-ink-inverse">Open link ↗</span>
         <span className="absolute inset-x-0 bottom-0 bg-surface/90 p-3 text-left">
@@ -86,7 +86,7 @@ function PortfolioTile({ item, onOpen }: { item: PortfolioItem; onOpen: () => vo
   return (
     <button type="button" onClick={onOpen} className="group relative overflow-hidden rounded-xl border border-line bg-surface-container text-left focus-visible:outline-2">
       {item.type === "image" ? (
-        <SafeImage src={item.mediaUrl} alt={item.title} className="aspect-[4/3] w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
+        <SafeImage src={item.mediaUrl} alt={item.title} width={640} height={480} className="aspect-[4/3] w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
       ) : (
         <div className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-2 text-ink-secondary">
           {item.type === "audio" ? <MusicNotes size={32} aria-hidden /> : <VideoCamera size={32} aria-hidden />}
@@ -227,7 +227,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
         </Breadcrumb>
 
         <div className="relative h-44 overflow-hidden rounded-2xl bg-surface-container sm:h-72">
-          <SafeImage src={artist.coverUrl} alt={artist.coverAlt} loading="eager" className="size-full object-cover" />
+          <SafeImage src={artist.coverUrl} alt={artist.coverAlt} width={1080} height={360} loading="eager" className="size-full object-cover" />
         </div>
         <div className="flex items-start justify-between gap-4">
           <UserAvatar name={artist.displayName} src={artist.avatarUrl} className="-mt-12 ml-4 size-24 border-4 border-surface shadow-md sm:-mt-14 sm:ml-6 sm:size-28" />
@@ -491,7 +491,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
                 <DialogDescription>{lightbox.caption}</DialogDescription>
               </DialogHeader>
               {lightbox.type === "image" ? (
-                <SafeImage src={lightbox.mediaUrl} alt={lightbox.title} className="max-h-[70vh] w-full rounded-lg object-contain" />
+                <SafeImage src={lightbox.mediaUrl} alt={lightbox.title} width={1080} height={810} className="max-h-[70vh] w-full rounded-lg object-contain" />
               ) : lightbox.type === "audio" ? (
                 <audio controls preload="none" src={lightbox.mediaUrl} className="w-full">
                   Your browser can't play this audio sample.

@@ -245,7 +245,7 @@ export default function ArtistProfileEditPage() {
             </Button>
           </div>
           <div className="space-y-2">
-            {form.coverUrl && <img src={form.coverUrl} alt="Current profile cover" className="h-24 w-full rounded-lg object-cover" />}
+            {form.coverUrl && <img src={form.coverUrl} alt="Current profile cover" width={640} height={96} className="h-24 w-full rounded-lg object-cover" />}
             <input ref={coverInput} aria-label="Choose cover image" tabIndex={-1} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => void uploadImage(event.target.files?.[0], "cover")} />
             <Button type="button" variant="outline" className="min-h-11" disabled={uploading === "cover"} onClick={() => coverInput.current?.click()}>
               {uploading === "cover" ? "Uploading…" : "Change cover photo"}

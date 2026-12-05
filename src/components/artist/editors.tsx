@@ -370,7 +370,7 @@ export function PortfolioGrid({
         <li key={item.id} className="overflow-hidden rounded-xl border border-line bg-surface">
           <div className="relative">
             {item.type === "image" ? (
-              <SafeImage src={item.mediaUrl} alt={item.title} className="aspect-[4/3] w-full object-cover" />
+              <SafeImage src={item.mediaUrl} alt={item.title} width={640} height={480} className="aspect-[4/3] w-full object-cover" />
             ) : item.type === "video" && item.mediaUrl.startsWith("https://res.cloudinary.com/") ? (
               <video
                 src={item.mediaUrl}

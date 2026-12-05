@@ -520,7 +520,9 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
                         src={attachment.url}
                         alt="Image attachment"
                         loading="lazy"
-                        className="mt-2 max-h-72 max-w-full rounded-lg object-contain"
+                        width={320}
+                        height={240}
+                        className="mt-2 h-56 w-72 max-w-full rounded-lg bg-surface-low object-contain"
                       />
                     ))}
                     <div className="mt-1 flex items-center justify-end gap-2 type-metadata text-ink-secondary">
@@ -556,7 +558,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
           <div className="mb-3 flex flex-wrap gap-2" aria-label="Attached images">
             {attachments.map((attachment) => (
               <div key={attachment.publicId} className="relative">
-                <img src={attachment.url} alt="Image ready to send" className="size-16 rounded-lg object-cover" />
+                <img src={attachment.url} alt="Image ready to send" width={64} height={64} className="size-16 rounded-lg object-cover" />
                 <Button
                   type="button"
                   size="icon"

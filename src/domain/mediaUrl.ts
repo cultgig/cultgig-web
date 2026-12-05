@@ -36,6 +36,18 @@ export function mediaUrl(
   return `https://res.cloudinary.com/${cloudName}/${resourceType}/upload/${transform ? `${transform}/` : ""}${assetPath}${extension}`;
 }
 
+/**
+ * The same delivery URL at the smallest supported width that covers `width` CSS pixels. Anything
+ * that is not one of our image delivery URLs is returned unchanged.
+ */
+export function resizedImageUrl(url: string, width: number): string {
+  const target = MEDIA_WIDTHS.find((candidate) => candidate >= width) ?? Math.max(...MEDIA_WIDTHS);
+  return url.replace(
+    /^(https:\/\/res\.cloudinary\.com\/[\w-]+\/image\/upload\/f_auto,q_auto,w_)\d+(?=\/)/,
+    `$1${target}`,
+  );
+}
+
 export function cloudinaryVideoPosterUrl(publicId: string, cloudName: string): string {
   if (!/^[a-zA-Z0-9_-]+$/.test(cloudName)) {
     throw new Error("Cloudinary cloud name is not configured.");

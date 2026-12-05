@@ -38,7 +38,7 @@ export function CategoriesIndexPage() {
                   <li key={c.slug}>
                     <Link to={`/categories/${c.slug}`} className="group flex h-full flex-col overflow-hidden rounded-xl border border-line bg-surface transition-colors hover:border-line-strong">
                       <div className="overflow-hidden">
-                        <SafeImage src={c.imageUrl} alt={c.imageAlt} className="aspect-[16/10] w-full object-cover transition-transform duration-enter group-hover:scale-[1.02]" />
+                        <SafeImage src={c.imageUrl} alt={c.imageAlt} width={640} height={400} className="aspect-[16/10] w-full object-cover transition-transform duration-enter group-hover:scale-[1.02]" />
                       </div>
                       <div className="flex flex-1 flex-col gap-2 p-5">
                         <div className="flex items-center gap-2">
@@ -99,7 +99,7 @@ export function CategoryDetailPage({ slug }: { slug: string }) {
             </div>
             {openGigs > 0 && <p className="type-body-sm text-ink-secondary">{openGigs} open {openGigs === 1 ? "gig" : "gigs"} in this category right now.</p>}
           </div>
-          <SafeImage src={category.imageUrl} alt={category.imageAlt} loading="eager" className="hidden aspect-[16/10] w-full rounded-2xl object-cover lg:block" />
+          <SafeImage src={category.imageUrl} alt={category.imageAlt} width={640} height={400} loading="eager" className="hidden aspect-[16/10] w-full rounded-2xl object-cover lg:block" />
         </div>
       </section>
 
