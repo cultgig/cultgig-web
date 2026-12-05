@@ -49,6 +49,18 @@ describe("cancellation and the staff area", () => {
     expect((await backend.market.getBooking("booking-zoe-rohan")).status).toBe("cancelled");
   });
 
+  it("raises a dispute from a booking that is under way, then takes more detail", async () => {
+    const backend = await renderAt("/bookings/booking-zoe-rohan");
+    await backend.market.markEventStarted("booking-zoe-rohan");
+    await userEvent.click(await screen.findByRole("button", { name: "Raise a dispute" }));
+    expect(screen.queryByRole("button", { name: "Report a problem" })).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Problem"), "Venue closed");
+    await userEvent.type(screen.getByLabelText("What happened?"), "The venue was locked when I arrived.");
+    await userEvent.click(screen.getByRole("button", { name: "Raise dispute" }));
+    expect(await screen.findByRole("button", { name: "Add your side of the dispute" })).toBeInTheDocument();
+    expect((await backend.market.getBooking("booking-zoe-rohan")).status).toBe("disputed");
+  });
+
   it("shows nothing from the staff area to a non-admin", async () => {
     await renderAt("/admin/payouts");
     expect(await screen.findAllByText("The staff area isn't part of the demo.")).not.toHaveLength(0);
