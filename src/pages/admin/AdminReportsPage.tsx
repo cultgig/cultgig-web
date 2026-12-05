@@ -28,10 +28,13 @@ function Queue({ queue, title }: { queue: "reports" | "tattoo"; title: string })
                     <TableCell>
                       {report.artistSlug ? <Link to={`/artists/${report.artistSlug}`} className="text-brand underline">{report.artistName}</Link>
                         : report.targetType === "booking" ? <Link to={`/admin/disputes/${report.targetId}`} className="text-brand underline">Booking</Link>
-                          : report.review ? `Review, ${report.review.rating}/5` : `${report.targetType} ${report.targetId}`}
+                          : report.review ? `Review, ${report.review.rating}/5`
+                            : report.message ? `Message from ${report.message.senderName}`
+                              : report.userName ?? `${report.targetType} ${report.targetId}`}
                     </TableCell>
                     <TableCell className="max-w-md whitespace-pre-wrap">
                       {report.reason}: {report.details}
+                      {report.message && <p className="mt-1 text-ink-secondary">Message: {report.message.body}</p>}
                       {report.review && <p className="mt-1 text-ink-secondary">Review: {report.review.text || "(no text)"}</p>}
                       {report.review?.reply && <p className="text-ink-secondary">Reply: {report.review.reply}</p>}
                     </TableCell>

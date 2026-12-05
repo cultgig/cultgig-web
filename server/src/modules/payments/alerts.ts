@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import type { ClientSession, Types } from "mongoose";
 import { env } from "../../config/env";
 import { logger } from "../../lib/logger";
@@ -26,7 +27,7 @@ export async function alertAdmins(input: {
     meta: { key: input.key, message: input.message },
   }], { session: input.session });
   if (!env.ADMIN_USER_IDS.length) return;
-  const admins = await UserModel.find({ clerkUserId: { $in: env.ADMIN_USER_IDS } })
+  const admins = await UserModel.find({ clerkUserId: trusted({ $in: env.ADMIN_USER_IDS }) })
     .select("_id")
     .limit(20)
     .session(input.session ?? null)

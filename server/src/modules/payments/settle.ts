@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types, type ClientSession } from "mongoose";
 import { formatPaise } from "../../../../src/domain/money";
 import { decideCapturedPayment } from "../../../../src/domain/payments";
@@ -81,7 +82,7 @@ async function paidElsewhere(payment: PaymentDoc, session: ClientSession): Promi
   return Boolean(await PaymentModel.exists({
     bookingId: payment.bookingId,
     status: "paid",
-    _id: { $ne: payment._id },
+    _id: trusted({ $ne: payment._id }),
   }).session(session));
 }
 

@@ -22,6 +22,8 @@ const environmentSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65_535).default(4000),
   APP_URL: optionalUrl,
   CORS_ORIGINS: optionalText,
+  /** Proxies in front of the server. Defaults to 1 in production (the host's load balancer). */
+  TRUST_PROXY_HOPS: z.preprocess((value) => value === "" ? undefined : value, z.coerce.number().int().min(0).max(5).optional()),
   MONGODB_URI: optionalText,
   MONGODB_DB: optionalText,
   CLERK_SECRET_KEY: optionalText,
@@ -46,11 +48,12 @@ const environmentSchema = z.object({
   ADMIN_USER_IDS: z.string().default(""),
 });
 
-export type ServerEnvironment = Omit<z.infer<typeof environmentSchema>, "APP_URL" | "MONGODB_DB" | "CORS_ORIGINS" | "ADMIN_USER_IDS"> & {
+export type ServerEnvironment = Omit<z.infer<typeof environmentSchema>, "APP_URL" | "MONGODB_DB" | "CORS_ORIGINS" | "ADMIN_USER_IDS" | "TRUST_PROXY_HOPS"> & {
   APP_URL: string;
   MONGODB_DB: string;
   CORS_ORIGINS: string[];
   ADMIN_USER_IDS: string[];
+  TRUST_PROXY_HOPS: number;
 };
 
 const parsed = environmentSchema.safeParse(process.env);
@@ -106,5 +109,6 @@ export const env: ServerEnvironment = {
   APP_URL: raw.APP_URL ?? "http://localhost:3000",
   MONGODB_DB: raw.MONGODB_DB ?? "cultgig",
   CORS_ORIGINS: corsOrigins,
+  TRUST_PROXY_HOPS: raw.TRUST_PROXY_HOPS ?? (raw.NODE_ENV === "production" ? 1 : 0),
   ADMIN_USER_IDS: raw.ADMIN_USER_IDS.split(",").map((id) => id.trim()).filter(Boolean),
 };

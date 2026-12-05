@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { scoreGigMatch, type GigMatchResult } from "../../../../src/domain/gigs";
 import { isDateBookable, type AvailabilityRules } from "../../../../src/domain/availability";
@@ -222,13 +223,13 @@ async function projectGigs(
   const clientIds = [...new Map(gigs.map((gig) => [String(gig.clientId), gig.clientId])).values()];
   const dates = [...new Set(gigs.map((gig) => gig.eventDate))];
   const [clients, counts, savedDocs, applications, bookings] = await Promise.all([
-    UserModel.find({ _id: { $in: clientIds }, status: "active" }).select("_id name").lean().exec(),
+    UserModel.find({ _id: trusted({ $in: clientIds }), status: "active" }).select("_id name").lean().exec(),
     GigModel.aggregate<{ _id: Types.ObjectId; count: number }>([
       { $match: { clientId: { $in: clientIds } } },
       { $group: { _id: "$clientId", count: { $sum: 1 } } },
     ]),
-    SavedGigModel.find({ artistId: profile._id, gigId: { $in: gigIds } }).select("gigId").lean().exec(),
-    ApplicationModel.find({ artistId: profile._id, gigId: { $in: gigIds } })
+    SavedGigModel.find({ artistId: profile._id, gigId: trusted({ $in: gigIds }) }).select("gigId").lean().exec(),
+    ApplicationModel.find({ artistId: profile._id, gigId: trusted({ $in: gigIds }) })
       .select("gigId")
       .lean()
       .exec(),
@@ -308,20 +309,20 @@ function compareGigs(
 function gigQuery(filters: GigFilters, userId: Types.ObjectId, categories: string[], appliedIds: Types.ObjectId[]) {
   const query: Record<string, unknown> = {
     status: "open",
-    expiresAt: { $gt: new Date() },
-    clientId: { $ne: userId },
-    category: filters.category ? filters.category : { $in: categories },
+    expiresAt: trusted({ $gt: new Date() }),
+    clientId: trusted({ $ne: userId }),
+    category: filters.category ? filters.category : trusted({ $in: categories }),
   };
-  if (filters.q) query.$text = { $search: filters.q };
+  if (filters.q) query.$text = trusted({ $search: filters.q });
   if (filters.city) query.city = filters.city;
   if (filters.from || filters.to) {
-    query.eventDate = {
+    query.eventDate = trusted({
       ...(filters.from ? { $gte: filters.from } : {}),
       ...(filters.to ? { $lte: filters.to } : {}),
-    };
+    });
   }
-  if (filters.minimumBudgetPaise !== undefined) query.budgetMaxPaise = { $gte: filters.minimumBudgetPaise };
-  if (!filters.includeApplied && appliedIds.length) query._id = { $nin: appliedIds };
+  if (filters.minimumBudgetPaise !== undefined) query.budgetMaxPaise = trusted({ $gte: filters.minimumBudgetPaise });
+  if (!filters.includeApplied && appliedIds.length) query._id = trusted({ $nin: appliedIds });
   return query;
 }
 
@@ -399,8 +400,8 @@ export async function getGig(user: AuthenticatedUser, gigId: string) {
   const gig = await GigModel.findOne({
     _id: new Types.ObjectId(gigId),
     status: "open",
-    expiresAt: { $gt: new Date() },
-    clientId: { $ne: new Types.ObjectId(user.id) },
+    expiresAt: trusted({ $gt: new Date() }),
+    clientId: trusted({ $ne: new Types.ObjectId(user.id) }),
   }).select("clientId title category description city venueType venueArea eventDate startTime endTime durationHours durationSummary artistsNeeded requirements deliverables specialInstructions references equipmentAndSpaceNotes budgetMode budgetMinPaise budgetMaxPaise travelCovered experiencePreference locationPreference workingMode expiresAt createdAt status").lean().exec();
   if (!gig) throw new DomainError("not_found", "This gig isn't available.");
   const { profile, rules, blockedDates } = await loadArtistContext(user);
@@ -415,8 +416,8 @@ export async function saveGig(user: AuthenticatedUser, gigId: string) {
   const gig = await GigModel.findOne({
     _id: new Types.ObjectId(gigId),
     status: "open",
-    expiresAt: { $gt: new Date() },
-    clientId: { $ne: new Types.ObjectId(user.id) },
+    expiresAt: trusted({ $gt: new Date() }),
+    clientId: trusted({ $ne: new Types.ObjectId(user.id) }),
   })
     .select("_id")
     .lean()
@@ -446,10 +447,10 @@ export async function listSavedGigs(user: AuthenticatedUser) {
   const saved = await SavedGigModel.find({ artistId: profile._id }).sort({ createdAt: -1, _id: -1 }).limit(100).lean().exec();
   if (!saved.length) return [];
   const gigs = await GigModel.find({
-    _id: { $in: saved.map((entry) => entry.gigId) },
+    _id: trusted({ $in: saved.map((entry) => entry.gigId) }),
     status: "open",
-    expiresAt: { $gt: new Date() },
-    clientId: { $ne: new Types.ObjectId(user.id) },
+    expiresAt: trusted({ $gt: new Date() }),
+    clientId: trusted({ $ne: new Types.ObjectId(user.id) }),
   }).select("clientId title category description city venueType venueArea eventDate startTime endTime durationHours durationSummary artistsNeeded requirements deliverables specialInstructions references equipmentAndSpaceNotes budgetMode budgetMinPaise budgetMaxPaise travelCovered experiencePreference locationPreference workingMode expiresAt createdAt status").lean().exec();
   const savedOrder = new Map(saved.map((entry, index) => [String(entry.gigId), index]));
   const ordered = [...gigs].sort((a, b) => (savedOrder.get(String(a._id)) ?? 0) - (savedOrder.get(String(b._id)) ?? 0));

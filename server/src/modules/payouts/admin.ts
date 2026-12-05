@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { formatPaise } from "../../../../src/domain/money";
 import { normaliseUtr, type PayoutMethodInput } from "../../../../src/domain/payouts";
@@ -16,7 +17,7 @@ const PAGE_SIZE = 25;
 type QueueRow = { _id: Types.ObjectId; bookingId: Types.ObjectId; artistId: Types.ObjectId; amountPaise: number };
 
 export async function listPayoutQueue(input: { status: "pending_manual" | "failed"; after?: string }) {
-  const rows = await PayoutModel.find({ status: input.status, ...(input.after ? { _id: { $gt: input.after } } : {}) })
+  const rows = await PayoutModel.find({ status: input.status, ...(input.after ? { _id: trusted({ $gt: input.after }) } : {}) })
     .sort({ _id: 1 })
     .limit(PAGE_SIZE + 1)
     .select("bookingId artistId amountPaise")
@@ -25,8 +26,8 @@ export async function listPayoutQueue(input: { status: "pending_manual" | "faile
   const page = rows.slice(0, PAGE_SIZE);
   const artistIds = page.map((row) => row.artistId);
   const [users, methods] = await Promise.all([
-    UserModel.find({ _id: { $in: artistIds } }).select("name").lean().exec(),
-    PayoutMethodModel.find({ userId: { $in: artistIds } }).select("userId masked").lean().exec(),
+    UserModel.find({ _id: trusted({ $in: artistIds }) }).select("name").lean().exec(),
+    PayoutMethodModel.find({ userId: trusted({ $in: artistIds }) }).select("userId masked").lean().exec(),
   ]);
   const names = new Map(users.map((user) => [String(user._id), String(user.name)]));
   const masked = new Map(methods.map((method) => [String(method.userId), String(method.masked)]));
@@ -44,12 +45,12 @@ export async function listPayoutQueue(input: { status: "pending_manual" | "faile
 }
 
 export async function listPayoutSetupRequests() {
-  const profiles = await ArtistProfileModel.find({ payoutAccountStatus: { $in: ["created", "needs_clarification"] } })
+  const profiles = await ArtistProfileModel.find({ payoutAccountStatus: trusted({ $in: ["created", "needs_clarification"] }) })
     .select("userId payoutAccountStatus")
     .limit(100)
     .lean<{ userId: Types.ObjectId; payoutAccountStatus: string }[]>()
     .exec();
-  const users = await UserModel.find({ _id: { $in: profiles.map((profile) => profile.userId) } }).select("name email").lean().exec();
+  const users = await UserModel.find({ _id: trusted({ $in: profiles.map((profile) => profile.userId) }) }).select("name email").lean().exec();
   const byId = new Map(users.map((user) => [String(user._id), user]));
   return profiles.map((profile) => ({
     artistUserId: String(profile.userId),

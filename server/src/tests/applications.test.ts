@@ -1,3 +1,4 @@
+import { UserModel } from "../models/User";
 import mongoose from "mongoose";
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import request from "supertest";
@@ -234,9 +235,11 @@ describe("gig applications", () => {
 
   it("allows 15 applications a day and refuses the 16th", async () => {
     const { artist, client, input } = await scenario();
+    // Accounts under a day old have a lower limit, and one note can't go to every gig.
+    await UserModel.collection.updateOne({ _id: artist.user._id }, { $set: { createdAt: new Date(Date.now() - 2 * 86_400_000) } });
     for (let index = 0; index < 15; index += 1) {
       const gig = await createGig(client.user._id, { title: `Gig ${index}` });
-      const response = await rpc(artist.headers, "applyToGig", { ...input, gigId: String(gig._id) });
+      const response = await rpc(artist.headers, "applyToGig", { ...input, gigId: String(gig._id), coverNote: `${NOTE} Set list number ${index + 1}.` });
       expect(response.status, JSON.stringify(response.body)).toBe(200);
     }
     const response = await rpc(artist.headers, "applyToGig", input);

@@ -1,3 +1,4 @@
+import { trusted } from "../lib/db";
 import { SHOWN_REVIEW_STATUSES } from "../../../src/domain/reviews";
 import { Types } from "mongoose";
 import type { CategorySlug, ConversationThread, MarketplaceRole, PortfolioKind, ProposalStatus } from "../../../src/types/marketplace";
@@ -307,8 +308,8 @@ function beforeCursor(cursor: SnapshotCursorPart | undefined): Record<string, un
   if (Number.isNaN(createdAt.valueOf())) return {};
   return {
     $or: [
-      { createdAt: { $lt: createdAt } },
-      { createdAt, _id: { $lt: new Types.ObjectId(cursor.id) } },
+      { createdAt: trusted({ $lt: createdAt }) },
+      { createdAt, _id: trusted({ $lt: new Types.ObjectId(cursor.id) }) },
     ],
   };
 }
@@ -339,16 +340,16 @@ async function latestSnapshotVersion(
     ? { $or: [{ status: "published" }, { userId: viewerId }] }
     : { status: "published" };
   const gigQuery = role === "client" && viewerId
-    ? { $or: [{ status: "open", expiresAt: { $gt: new Date() } }, { clientId: viewerId }] }
-    : { status: "open", expiresAt: { $gt: new Date() } };
+    ? { $or: [{ status: "open", expiresAt: trusted({ $gt: new Date() }) }, { clientId: viewerId }] }
+    : { status: "open", expiresAt: trusted({ $gt: new Date() }) };
 
   const timestamps = await Promise.all([
     viewer ? latestTimestamp(Promise.resolve(viewer)) : Promise.resolve(0),
     latestTimestamp(ArtistProfileModel.findOne(profileQuery).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec()),
     latestTimestamp(GigModel.findOne(gigQuery).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec()),
     latestTimestamp(ReviewModel.findOne(role === "client" && viewerId
-      ? { $or: [{ status: { $in: SHOWN_REVIEW_STATUSES } }, { clientId: viewerId }] }
-      : { status: { $in: SHOWN_REVIEW_STATUSES } }).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec()),
+      ? { $or: [{ status: trusted({ $in: SHOWN_REVIEW_STATUSES }) }, { clientId: viewerId }] }
+      : { status: trusted({ $in: SHOWN_REVIEW_STATUSES }) }).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec()),
     viewerId
       ? latestTimestamp(ConversationModel.findOne({ participants: viewerId }).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec())
       : Promise.resolve(0),
@@ -373,13 +374,13 @@ async function latestSnapshotVersion(
       ]).then((rows) => dateOf(rows[0]?.updatedAt)?.valueOf() ?? 0)
       : Promise.resolve(0),
     profileIds.length
-      ? latestTimestamp(ServiceModel.findOne({ artistId: { $in: profileIds } }).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec())
+      ? latestTimestamp(ServiceModel.findOne({ artistId: trusted({ $in: profileIds }) }).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec())
       : Promise.resolve(0),
     profileIds.length
-      ? latestTimestamp(PortfolioItemModel.findOne({ artistId: { $in: profileIds } }).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec())
+      ? latestTimestamp(PortfolioItemModel.findOne({ artistId: trusted({ $in: profileIds }) }).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec())
       : Promise.resolve(0),
     profileIds.length
-      ? latestTimestamp(BlockedDateModel.findOne({ artistId: { $in: profileIds } }).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec())
+      ? latestTimestamp(BlockedDateModel.findOne({ artistId: trusted({ $in: profileIds }) }).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec())
       : Promise.resolve(0),
   ]);
   const latest = Math.max(...timestamps);
@@ -405,7 +406,7 @@ export async function buildSnapshot(
       : Promise.resolve([]),
     options.role === "client" ? Promise.resolve([]) : GigModel.find({
       status: "open",
-      expiresAt: { $gt: now },
+      expiresAt: trusted({ $gt: now }),
       ...beforeCursor(options.cursor?.gigs),
     }).sort({ createdAt: -1, _id: -1 }).limit(50).lean().exec(),
     viewerId && options.role !== "artist" && options.role !== "public"
@@ -425,8 +426,8 @@ export async function buildSnapshot(
       ? NotificationModel.find({ userId: viewerId }).sort({ createdAt: -1 }).limit(100).lean().exec()
       : Promise.resolve([]),
     ReviewModel.find(viewerId && options.role !== "public"
-      ? { $or: [{ status: { $in: SHOWN_REVIEW_STATUSES } }, { clientId: viewerId }] }
-      : { status: { $in: SHOWN_REVIEW_STATUSES } }).sort({ createdAt: -1 }).limit(500).lean().exec(),
+      ? { $or: [{ status: trusted({ $in: SHOWN_REVIEW_STATUSES }) }, { clientId: viewerId }] }
+      : { status: trusted({ $in: SHOWN_REVIEW_STATUSES }) }).sort({ createdAt: -1 }).limit(500).lean().exec(),
     viewerId && options.role !== "public"
       ? NotificationModel.countDocuments({ userId: viewerId, readAt: null }).exec()
       : Promise.resolve(0),
@@ -448,8 +449,8 @@ export async function buildSnapshot(
   const ownGigObjectIds = [...ownedGigIdSet].map(objectId).filter((id): id is Types.ObjectId => id !== null);
 
   const applicationConditions: Doc[] = [];
-  if (ownProfileObjectIds.length) applicationConditions.push({ artistId: { $in: ownProfileObjectIds } });
-  if (ownGigObjectIds.length) applicationConditions.push({ gigId: { $in: ownGigObjectIds } });
+  if (ownProfileObjectIds.length) applicationConditions.push({ artistId: trusted({ $in: ownProfileObjectIds }) });
+  if (ownGigObjectIds.length) applicationConditions.push({ gigId: trusted({ $in: ownGigObjectIds }) });
   const applications = viewerId && applicationConditions.length
     ? await ApplicationModel.find({
       $and: [
@@ -466,9 +467,9 @@ export async function buildSnapshot(
   const bookingContextIds = contexts.filter((context) => context.type === "booking").map((context) => objectId(idOf(context.refId))).filter((id): id is Types.ObjectId => id !== null);
 
   const [contextGigs, contextInquiries, contextBookings] = await Promise.all([
-    gigContextIds.length ? GigModel.find({ _id: { $in: gigContextIds } }).lean().exec() : Promise.resolve([]),
-    inquiryContextIds.length ? InquiryModel.find({ _id: { $in: inquiryContextIds } }).lean().exec() : Promise.resolve([]),
-    bookingContextIds.length ? BookingModel.find({ _id: { $in: bookingContextIds } }).lean().exec() : Promise.resolve([]),
+    gigContextIds.length ? GigModel.find({ _id: trusted({ $in: gigContextIds }) }).lean().exec() : Promise.resolve([]),
+    inquiryContextIds.length ? InquiryModel.find({ _id: trusted({ $in: inquiryContextIds }) }).lean().exec() : Promise.resolve([]),
+    bookingContextIds.length ? BookingModel.find({ _id: trusted({ $in: bookingContextIds }) }).lean().exec() : Promise.resolve([]),
   ]);
   const contextGigDocs = contextGigs.map(asDoc);
   const contextInquiryDocs = contextInquiries.map(asDoc);
@@ -477,14 +478,14 @@ export async function buildSnapshot(
     .map((booking) => objectId(idOf(booking.inquiryId)))
     .filter((id): id is Types.ObjectId => id !== null);
   if (linkedInquiryIds.length) {
-    const linkedInquiries = await InquiryModel.find({ _id: { $in: linkedInquiryIds } }).lean().exec();
+    const linkedInquiries = await InquiryModel.find({ _id: trusted({ $in: linkedInquiryIds }) }).lean().exec();
     contextInquiryDocs.push(...linkedInquiries.map(asDoc));
   }
   // Booking threads take their subject, city and category from the booking's gig.
   const bookingGigIds = [...bookingDocs, ...contextBookingDocs]
     .map((booking) => objectId(idOf(booking.gigId))).filter((id): id is Types.ObjectId => id !== null);
   if (bookingGigIds.length) {
-    contextGigDocs.push(...(await GigModel.find({ _id: { $in: bookingGigIds } }).lean().exec()).map(asDoc));
+    contextGigDocs.push(...(await GigModel.find({ _id: trusted({ $in: bookingGigIds }) }).lean().exec()).map(asDoc));
   }
   const conversationIdByContext = new Map(conversationDocs.map((conversation) => [idOf(asDoc(conversation.context).refId), idOf(conversation._id)]));
   const conversationIdByApplication = new Map(contextBookingDocs
@@ -501,9 +502,9 @@ export async function buildSnapshot(
   const relatedProfiles = viewerId
     ? await ArtistProfileModel.find({
       $or: [
-        ...(contextualArtistUserIds.length ? [{ userId: { $in: contextualArtistUserIds } }] : []),
-        ...(contextualArtistProfileIds.length ? [{ _id: { $in: contextualArtistProfileIds } }] : []),
-        ...(appProfileObjectIds.length ? [{ _id: { $in: appProfileObjectIds } }] : []),
+        ...(contextualArtistUserIds.length ? [{ userId: trusted({ $in: contextualArtistUserIds }) }] : []),
+        ...(contextualArtistProfileIds.length ? [{ _id: trusted({ $in: contextualArtistProfileIds }) }] : []),
+        ...(appProfileObjectIds.length ? [{ _id: trusted({ $in: appProfileObjectIds }) }] : []),
       ],
     }).limit(500).lean().exec()
     : [];
@@ -525,16 +526,16 @@ export async function buildSnapshot(
   });
   notifications.forEach((notification) => addUserId(asDoc(notification).userId));
   const userObjectIds = [...userIds].map(objectId).filter((id): id is Types.ObjectId => id !== null);
-  const userDocs = userObjectIds.length ? (await UserModel.find({ _id: { $in: userObjectIds } }).limit(3_000).lean().exec()).map(asDoc) : [];
+  const userDocs = userObjectIds.length ? (await UserModel.find({ _id: trusted({ $in: userObjectIds }) }).limit(3_000).lean().exec()).map(asDoc) : [];
   const usersById = new Map(userDocs.map((user) => [idOf(user._id), user]));
   if (viewerDocument) usersById.set(idOf(viewer._id), viewer);
   const profilesById = new Map(allProfileDocs.map((profile) => [idOf(profile._id), profile]));
   const profilesByUserId = new Map(allProfileDocs.map((profile) => [idOf(profile.userId), profile]));
   const profileIdsForListings = profileDocs.map((profile) => objectId(idOf(profile._id))).filter((id): id is Types.ObjectId => id !== null);
   const [services, portfolio, blockedDates] = await Promise.all([
-    profileIdsForListings.length ? ServiceModel.find({ artistId: { $in: profileIdsForListings }, isActive: true }).sort({ artistId: 1, createdAt: 1 }).limit(10_000).lean().exec() : Promise.resolve([]),
-    profileIdsForListings.length ? PortfolioItemModel.find({ artistId: { $in: profileIdsForListings }, status: "active" }).sort({ artistId: 1, order: 1 }).limit(20_000).lean().exec() : Promise.resolve([]),
-    profileIdsForListings.length ? BlockedDateModel.find({ artistId: { $in: profileIdsForListings }, date: { $gte: todayIst } }).sort({ artistId: 1, date: 1 }).limit(20_000).lean().exec() : Promise.resolve([]),
+    profileIdsForListings.length ? ServiceModel.find({ artistId: trusted({ $in: profileIdsForListings }), isActive: true }).sort({ artistId: 1, createdAt: 1 }).limit(10_000).lean().exec() : Promise.resolve([]),
+    profileIdsForListings.length ? PortfolioItemModel.find({ artistId: trusted({ $in: profileIdsForListings }), status: "active" }).sort({ artistId: 1, order: 1 }).limit(20_000).lean().exec() : Promise.resolve([]),
+    profileIdsForListings.length ? BlockedDateModel.find({ artistId: trusted({ $in: profileIdsForListings }), date: trusted({ $gte: todayIst }) }).sort({ artistId: 1, date: 1 }).limit(20_000).lean().exec() : Promise.resolve([]),
   ]);
   const servicesByArtist = new Map<string, Doc[]>();
   const portfolioByArtist = new Map<string, Doc[]>();
@@ -596,7 +597,7 @@ export async function buildSnapshot(
     messagesByConversation.set(idOf(group._id), [asDoc(group.message)]);
   }
   const offerBookingIds = [...new Set(bookingContextIds.map(String))].map(objectId).filter((id): id is Types.ObjectId => id !== null);
-  const offers = offerBookingIds.length ? await OfferModel.find({ bookingId: { $in: offerBookingIds } }).sort({ bookingId: 1, version: 1 }).limit(10_000).lean().exec() : [];
+  const offers = offerBookingIds.length ? await OfferModel.find({ bookingId: trusted({ $in: offerBookingIds }) }).sort({ bookingId: 1, version: 1 }).limit(10_000).lean().exec() : [];
   for (const row of offers) {
     const offer = asDoc(row);
     const key = idOf(offer.bookingId);

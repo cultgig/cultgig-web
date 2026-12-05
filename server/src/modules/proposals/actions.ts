@@ -1,3 +1,5 @@
+import { trusted } from "../../lib/db";
+import { assertNotBlocked } from "../safety/blocks";
 import { startSession, Types, type ClientSession } from "mongoose";
 import {
   isDateBookable,
@@ -97,6 +99,7 @@ async function sendOfferForBooking(
     }).session(session).exec();
     if (!booking || !conversation) throw new DomainError("not_found", "This booking conversation isn't available.");
     const role = assertOfferActor(user, booking);
+    await assertNotBlocked(user.id, role === "artist" ? booking.clientId : booking.artistId, session);
     if (!["proposal_received", "negotiating"].includes(booking.status)) {
       throw new DomainError("already_accepted", "This booking's offer stage is closed.");
     }
@@ -235,8 +238,8 @@ async function checkDateBookable(
   const otherBookings = await BookingModel.countDocuments({
     artistId: booking.artistId,
     eventDate: booking.eventDate,
-    status: { $in: LIVE_BOOKING_STATUSES },
-    _id: { $ne: booking._id },
+    status: trusted({ $in: LIVE_BOOKING_STATUSES }),
+    _id: trusted({ $ne: booking._id }),
   }).session(session).exec();
 
   const rules: AvailabilityRules & { maxBookingsPerDay: number } = {
@@ -277,6 +280,7 @@ export async function acceptOffer(user: AuthenticatedUser, input: OfferActionInp
     const booking = await BookingModel.findById(offer.bookingId).session(session).exec();
     if (!booking) throw new DomainError("not_found", "The booking for this offer no longer exists.");
     const role = assertOfferActor(user, booking);
+    await assertNotBlocked(user.id, role === "artist" ? booking.clientId : booking.artistId, session);
     if (!["proposal_received", "negotiating"].includes(booking.status)) {
       throw new DomainError("already_accepted", "This booking's offer stage is closed.");
     }
@@ -298,7 +302,7 @@ export async function acceptOffer(user: AuthenticatedUser, input: OfferActionInp
     const artistProfileId = await checkDateBookable(booking, now, session);
 
     const conversation = await ConversationModel.findOne({
-      participants: { $all: [booking.artistId, booking.clientId] },
+      participants: trusted({ $all: [booking.artistId, booking.clientId] }),
       "context.refId": booking._id,
     }).session(session).exec();
     if (!conversation) throw new DomainError("not_found", "The booking conversation could not be found.");
@@ -307,7 +311,7 @@ export async function acceptOffer(user: AuthenticatedUser, input: OfferActionInp
     offer.status = "accepted";
     await offer.save({ session });
     await OfferModel.updateMany(
-      { bookingId: booking._id, _id: { $ne: offer._id }, status: "pending" },
+      { bookingId: booking._id, _id: trusted({ $ne: offer._id }), status: "pending" },
       { $set: { status: "superseded" } },
       { session },
     ).exec();
@@ -388,6 +392,7 @@ async function loadCurrentOffer(
   const booking = await BookingModel.findById(offer.bookingId).session(session).exec();
   if (!booking) throw new DomainError("not_found", "The booking for this offer no longer exists.");
   const role = assertOfferActor(user, booking);
+  await assertNotBlocked(user.id, role === "artist" ? booking.clientId : booking.artistId, session);
   if (!["proposal_received", "negotiating"].includes(booking.status)) {
     throw new DomainError("already_accepted", "This booking's offer stage is closed.");
   }
@@ -398,7 +403,7 @@ async function loadCurrentOffer(
   if (!latest || !latest._id.equals(offer._id)) throw new DomainError("stale_proposal", "A newer offer exists.");
   if (offer.fromRole === role) throw new DomainError("own_proposal", "You can't respond to your own offer.");
   const conversation = await ConversationModel.findOne({
-    participants: { $all: [booking.artistId, booking.clientId] },
+    participants: trusted({ $all: [booking.artistId, booking.clientId] }),
     "context.refId": booking._id,
   }).session(session).exec();
   if (!conversation) throw new DomainError("not_found", "The booking conversation could not be found.");
@@ -450,6 +455,7 @@ export async function withdrawOffer(user: AuthenticatedUser, offerId: string): P
     const booking = await BookingModel.findById(offer.bookingId).session(session).exec();
     if (!booking) throw new DomainError("not_found", "The booking for this offer no longer exists.");
     const role = assertOfferActor(user, booking);
+    await assertNotBlocked(user.id, role === "artist" ? booking.clientId : booking.artistId, session);
     if (!["proposal_received", "negotiating"].includes(booking.status)) {
       throw new DomainError("already_accepted", "This booking's offer stage is closed.");
     }
@@ -468,7 +474,7 @@ export async function withdrawOffer(user: AuthenticatedUser, offerId: string): P
     const latest = await OfferModel.findOne({ bookingId: booking._id }).sort({ version: -1 }).session(session).exec();
     if (!latest || !latest._id.equals(offer._id)) throw new DomainError("stale_proposal", "A newer offer exists.");
     const conversation = await ConversationModel.findOne({
-      participants: { $all: [booking.artistId, booking.clientId] },
+      participants: trusted({ $all: [booking.artistId, booking.clientId] }),
       "context.refId": booking._id,
     }).session(session).exec();
     if (!conversation) throw new DomainError("not_found", "The booking conversation could not be found.");
@@ -498,7 +504,7 @@ export async function withdrawOffer(user: AuthenticatedUser, offerId: string): P
 /** Scheduled job: offers nobody answered in time. Safe to run repeatedly. */
 export async function expirePendingOffers(now = new Date()): Promise<number> {
   const result = await OfferModel.updateMany(
-    { status: "pending", expiresAt: { $lte: now } },
+    { status: "pending", expiresAt: trusted({ $lte: now }) },
     { $set: { status: "expired" } },
   ).exec();
   return result.modifiedCount;

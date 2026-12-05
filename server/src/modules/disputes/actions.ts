@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types, type ClientSession } from "mongoose";
 import { canOpenDispute } from "../../../../src/domain/bookings";
 import { MAX_DISPUTE_EVIDENCE } from "../../../../src/domain/disputes";
@@ -41,7 +42,7 @@ async function evidenceFor(user: AuthenticatedUser, bookingId: string, ids: stri
   }
   if (!unique.length) return [];
   const assets = await MediaAssetModel.find({
-    publicId: { $in: unique },
+    publicId: trusted({ $in: unique }),
     ownerId: new Types.ObjectId(user.id),
     purpose: "disputeEvidence",
     contextId: bookingId,

@@ -10,10 +10,10 @@ import type { ReportTargetType } from "@/types/marketplace";
 
 const reasons: Record<ReportTargetType, string[]> = {
   user: ["Harassment or abuse", "Asking to pay outside Cultgig", "Spam or scam", "Impersonation", "Something else"],
-  artist_profile: ["Stolen or misleading portfolio", "Fake profile or impersonation", "Inappropriate content", "Asking to pay outside Cultgig", "Something else"],
+  profile: ["Stolen or misleading portfolio", "Fake profile or impersonation", "Inappropriate content", "Asking to pay outside Cultgig", "Something else"],
   gig: ["Scam or suspicious payment terms", "Unsafe or illegal request", "Discriminatory requirements", "Spam", "Something else"],
   review: ["Not a genuine booking", "Abusive or hateful language", "Contains personal information", "Something else"],
-  booking: ["Safety concern", "No-show", "Payment issue", "Something else"],
+  message: ["Harassment or abuse", "Asking to pay outside Cultgig", "Spam or scam", "Something else"],
 };
 
 export function ReportDialog({ targetType, targetId, targetLabel, trigger }: { targetType: ReportTargetType; targetId: string; targetLabel: string; trigger: ReactNode }) {

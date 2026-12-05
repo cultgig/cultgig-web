@@ -235,7 +235,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
             <SaveArtistButton artistId={artist.id} withLabel />
             {!isOwner && (
               <ReportDialog
-                targetType="artist_profile"
+                targetType="profile"
                 targetId={artist.id}
                 targetLabel="this profile"
                 trigger={

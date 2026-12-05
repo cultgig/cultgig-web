@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { DomainError } from "../../lib/errors";
 import { ArtistProfileModel, BookingModel, MediaAssetModel, PayoutMethodModel, PayoutModel } from "../../models/Marketplace";
@@ -37,7 +38,7 @@ export async function addRole(user: AuthenticatedUser, role: MarketplaceRole) {
     throw new DomainError("not_found", "Your account could not be found.");
   }
   const updated = await UserModel.findOneAndUpdate(
-    { _id: new Types.ObjectId(user.id), status: "active", roles: { $ne: role } },
+    { _id: new Types.ObjectId(user.id), status: "active", roles: trusted({ $ne: role }) },
     {
       $addToSet: { roles: role },
       $set: {
@@ -95,11 +96,11 @@ export async function deleteAccount(
   const [activeBooking, unpaidPayout] = await Promise.all([
     BookingModel.exists({
       $or: [{ clientId: userObjectId }, { artistId: userObjectId }],
-      status: { $in: activeBookingStatuses },
+      status: trusted({ $in: activeBookingStatuses }),
     }),
     PayoutModel.exists({
       artistId: userObjectId,
-      status: { $in: unpaidPayoutStatuses },
+      status: trusted({ $in: unpaidPayoutStatuses }),
     }),
   ]);
   if (activeBooking || unpaidPayout) {

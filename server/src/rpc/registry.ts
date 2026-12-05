@@ -16,7 +16,6 @@ import {
   withdrawOffer,
 } from "../modules/proposals/actions";
 import {
-  blockConversation,
   getMessages,
   listConversations,
   markRead,
@@ -99,6 +98,7 @@ import {
   ServiceModel,
 } from "../models/Marketplace";
 import { UserModel } from "../models/User";
+import { env } from "../config/env";
 import type { AuthenticatedUser, MarketplaceRole } from "../middleware/auth";
 import { assertOwns } from "./ownership";
 import { EARNINGS_GROUPS, LINKED_ACCOUNT_STATUSES } from "../../../src/domain/payouts";
@@ -125,6 +125,8 @@ import { openDispute, respondToDispute } from "../modules/disputes/actions";
 import { decideDispute } from "../modules/disputes/decide";
 import type { MediaCloudinaryAdapter } from "../modules/media/actions";
 import { REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_TEXT_MAX } from "../../../src/domain/reviews";
+import { REPORT_TARGET_TYPES } from "../../../src/domain/safety";
+import { blockConversation, blockUser, createReport } from "../modules/safety/actions";
 import { exportMyData, setContactPhone } from "../modules/account/actions";
 import { getArtistDashboard } from "../modules/dashboard/actions";
 import { listMyReviews, replyToReview, reportReview, submitReview } from "../modules/reviews/actions";
@@ -147,6 +149,8 @@ export interface RpcAction {
   input: z.ZodType;
   roles: readonly RpcRole[];
   write: boolean;
+  /** A tighter cap per user, for actions worth abusing: on top of the per-minute limits. */
+  limitPerHour?: number;
   handler: (context: RpcContext, input: unknown) => Promise<unknown>;
 }
 
@@ -155,6 +159,7 @@ export function defineAction<T extends z.ZodType>(definition: {
   roles: readonly RpcRole[];
   input: T;
   write?: boolean;
+  limitPerHour?: number;
   handler: (context: RpcContext, input: z.output<T>) => Promise<unknown> | unknown;
 }): RpcAction {
   return {
@@ -162,6 +167,7 @@ export function defineAction<T extends z.ZodType>(definition: {
     input: definition.input,
     roles: definition.roles,
     write: definition.write ?? false,
+    limitPerHour: definition.limitPerHour,
     handler: async (context, input) => definition.handler(context, definition.input.parse(input)),
   };
 }
@@ -249,10 +255,21 @@ const noExtraRecord = z.record(z.string().trim().min(1).max(80), z.unknown()).re
   "Input is too large.",
 );
 
+/** Shown to other people, so it can't point at a server of the user's choosing. */
+function isHostedAvatarUrl(value: string): boolean {
+  if (!value) return true;
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.username || url.password) return false;
+  if (url.hostname === "img.clerk.com") return true;
+  return url.hostname === "res.cloudinary.com"
+    && (!env.CLOUDINARY_CLOUD_NAME || url.pathname.startsWith(`/${env.CLOUDINARY_CLOUD_NAME}/`));
+}
+
 const accountPatchInput = actionObject({
   name: requiredText(120).optional(),
   city: text(80).optional(),
-  avatarUrl: text(2_048).optional(),
+  avatarUrl: text(2_048).refine(isHostedAvatarUrl, "Choose an image uploaded to Cultgig.").optional(),
 }).refine((value) => Object.keys(value).length > 0, "Provide at least one account field.");
 
 const sendMessageInput = actionObject({
@@ -512,6 +529,7 @@ const actions = [
   }),
   defineAction({
     name: "deleteAccount",
+    limitPerHour: 5,
     roles: [],
     input: emptyInput,
     async handler(context) {
@@ -891,6 +909,7 @@ const actions = [
   }),
   defineAction({
     name: "savePayoutMethod",
+    limitPerHour: 10,
     roles: ["artist"],
     input: actionObject({
       method: z.discriminatedUnion("kind", [
@@ -924,6 +943,7 @@ const actions = [
   }),
   defineAction({
     name: "revealPayoutMethod",
+    limitPerHour: 30,
     roles: ["admin"],
     input: actionObject({ payoutId: objectId }),
     async handler(context, input) {
@@ -1001,6 +1021,7 @@ const actions = [
   }),
   defineAction({
     name: "setContactPhone",
+    limitPerHour: 10,
     roles: [],
     input: actionObject({ phone: text(32).optional() }),
     async handler(context, input) {
@@ -1010,6 +1031,7 @@ const actions = [
   }),
   defineAction({
     name: "exportMyData",
+    limitPerHour: 5,
     roles: [],
     input: emptyInput,
     async handler(context) {
@@ -1648,19 +1670,23 @@ const actions = [
     name: "report",
     roles: [],
     input: actionObject({
-      targetType: z.enum(["user", "artist_profile", "gig", "review", "booking"]),
+      targetType: z.enum(REPORT_TARGET_TYPES),
       targetId: requiredText(80),
       reason: requiredText(120),
       details: text(2_000),
     }),
-    handler: unavailable,
+    async handler(context, input) {
+      return createReport(requireUser(context), input);
+    },
     write: true,
   }),
   defineAction({
     name: "blockUser",
-    roles: [],
+    roles: ["artist"],
     input: actionObject({ userId: requiredText(80) }),
-    handler: unavailable,
+    async handler(context, input) {
+      return blockUser(requireUser(context), input.userId);
+    },
     write: true,
   }),
   defineAction({

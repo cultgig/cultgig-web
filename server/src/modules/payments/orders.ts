@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { assertPayable, chargeablePaise } from "../../../../src/domain/payments";
 import type { PaymentOrder, PaymentVerification } from "../../../../src/services/backend/types";
@@ -62,7 +63,7 @@ export async function createPaymentOrder(
     await alertAdmins({ key: `fees:${bookingId}`, message: "Stored fees don't match the agreed amount, so payment is blocked.", bookingId: booking._id });
     throw new DomainError("conflict", "We couldn't confirm the amount for this booking. Support has been told.");
   }
-  if (await PaymentModel.exists({ bookingId: booking._id, $or: [{ status: "paid" }, { flagReason: { $gt: "" }, status: "captured" }] })) {
+  if (await PaymentModel.exists({ bookingId: booking._id, $or: [{ status: "paid" }, { flagReason: trusted({ $gt: "" }), status: "captured" }] })) {
     throw new DomainError("conflict", "A payment for this booking is already with us. Please don't pay again.");
   }
 
@@ -73,7 +74,7 @@ export async function createPaymentOrder(
     const open = await PaymentModel.findOne({
       bookingId: booking._id,
       amountPaise,
-      status: { $in: ["created", "pending", "failed"] },
+      status: trusted({ $in: ["created", "pending", "failed"] }),
     }).sort({ _id: -1 }).select("razorpayOrderId").lean<{ razorpayOrderId: string }>().exec();
 
     const orderId = open?.razorpayOrderId

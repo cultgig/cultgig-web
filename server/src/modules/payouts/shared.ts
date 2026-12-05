@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import type { ClientSession, Types } from "mongoose";
 import { BookingModel, PayoutModel, ReportModel } from "../../models/Marketplace";
 import { notify } from "../notifications";
@@ -11,12 +12,12 @@ export type PayoutDoc = any; // any: see above
  */
 export async function cancelPayout(bookingId: Types.ObjectId, session: ClientSession): Promise<void> {
   await PayoutModel.updateOne(
-    { bookingId, razorpayTransferId: "", status: { $in: ["held", "releasable", "pending_manual", "failed"] } },
+    { bookingId, razorpayTransferId: "", status: trusted({ $in: ["held", "releasable", "pending_manual", "failed"] }) },
     { $set: { status: "reversed" } },
     { session },
   ).exec();
   await PayoutModel.updateOne(
-    { bookingId, razorpayTransferId: { $ne: "" }, status: { $ne: "reversed" } },
+    { bookingId, razorpayTransferId: trusted({ $ne: "" }), status: trusted({ $ne: "reversed" }) },
     { $set: { status: "reversed", reversalDue: true } },
     { session },
   ).exec();

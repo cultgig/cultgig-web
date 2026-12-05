@@ -1,3 +1,4 @@
+import "../lib/db";
 import mongoose, { model, Schema } from "mongoose";
 
 // `models` is not a named export under Node's ESM loader, so read it from the default export.

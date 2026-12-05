@@ -1,8 +1,14 @@
+import { trusted } from "../../lib/db";
+import { createHash } from "node:crypto";
 import { startSession, Types, type ClientSession } from "mongoose";
 import {
   assertApplicationDraft,
   DAILY_APPLICATION_LIMIT,
+  dailyApplicationLimit,
   DUPLICATE_APPLICATION_MESSAGE,
+  IDENTICAL_NOTE_LIMIT,
+  IDENTICAL_NOTE_MESSAGE,
+  normaliseCoverNote,
 } from "../../../../src/domain/applications";
 import { istDateOnly } from "../../../../src/domain/availability";
 import { computeBookingFees } from "../../../../src/domain/fees";
@@ -22,12 +28,14 @@ import {
   GigModel,
   MessageModel,
   OfferModel,
+  ReportModel,
   ServiceModel,
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
 import { assertOwns } from "../../rpc/ownership";
 import { availabilityData } from "../availability/actions";
 import { notify } from "../notifications";
+import { isBlockedBy } from "../safety/blocks";
 
 const PAGE_SIZE = 20;
 const STATUSES: readonly ApplicationStatus[] = ["submitted", "shortlisted", "in_negotiation", "accepted", "declined", "withdrawn"];
@@ -82,6 +90,22 @@ async function postSystemMessage(
   ).exec();
 }
 
+class IdenticalNoteError extends DomainError {
+  constructor() {
+    super("rate_limited", IDENTICAL_NOTE_MESSAGE);
+  }
+}
+
+/** One open flag per person is enough for staff to look. */
+async function flagIdenticalNotes(userId: Types.ObjectId): Promise<void> {
+  const flag = { targetType: "user", targetId: userId, reason: "spam_identical_applications", status: "open" };
+  await ReportModel.updateOne(
+    flag,
+    { $setOnInsert: { ...flag, reporterId: userId, automatic: true, details: "Automatic: the same application note was sent to several gigs within 24 hours." } },
+    { upsert: true },
+  ).exec();
+}
+
 export async function applyToGig(user: AuthenticatedUser, input: ApplyInput, now = new Date()): Promise<GigApplication> {
   const artistUserId = new Types.ObjectId(user.id);
   const profile = await ownProfile(user);
@@ -94,7 +118,9 @@ export async function applyToGig(user: AuthenticatedUser, input: ApplyInput, now
   const client = gig
     ? await UserModel.findOne({ _id: gig.clientId, status: "active" }).select("_id").lean().exec()
     : null;
-  if (!gig || !client || gig.status === "draft") throw new DomainError("not_found", "This gig isn't available.");
+  if (!gig || !client || gig.status === "draft" || await isBlockedBy(gig.clientId, artistUserId)) {
+    throw new DomainError("not_found", "This gig isn't available.");
+  }
 
   const existing = await ApplicationModel.exists({ gigId: gig._id, artistId: profile._id });
   assertCanApply({
@@ -123,6 +149,9 @@ export async function applyToGig(user: AuthenticatedUser, input: ApplyInput, now
   if (!date.available) throw new DomainError("conflict", DATE_PROBLEMS[date.reason!]);
 
   const fees = computeBookingFees(input.quotePaise);
+  const account = await UserModel.findById(artistUserId).select("createdAt").lean<{ createdAt: Date }>().exec();
+  const dailyLimit = dailyApplicationLimit(account?.createdAt ?? now, now);
+  const coverNoteHash = createHash("sha256").update(normaliseCoverNote(coverNote)).digest("hex");
   const quota = { artistId: profile._id, day: istDateOnly(now) };
   // Created outside the transaction: two first-time upserts inside one would abort instead of retrying.
   await ApplicationQuotaModel.updateOne(quota, { $setOnInsert: { ...quota, count: 0 } }, { upsert: true })
@@ -132,18 +161,28 @@ export async function applyToGig(user: AuthenticatedUser, input: ApplyInput, now
   try {
     return await inTransaction(async (session) => {
       const counted = await ApplicationQuotaModel.updateOne(
-        { ...quota, count: { $lt: DAILY_APPLICATION_LIMIT } },
+        { ...quota, count: trusted({ $lt: dailyLimit }) },
         { $inc: { count: 1 } },
         { session },
       ).exec();
       if (!counted.modifiedCount) {
-        throw new DomainError("rate_limited", `You can send up to ${DAILY_APPLICATION_LIMIT} applications a day. Try again tomorrow.`);
+        const why = dailyLimit < DAILY_APPLICATION_LIMIT ? " while your account is less than a day old" : "";
+        throw new DomainError("rate_limited", `You can send up to ${dailyLimit} applications a day${why}. Try again tomorrow.`);
       }
+
+      // The quota write above makes one artist's concurrent applications take turns here.
+      const sameNote = await ApplicationModel.countDocuments({
+        artistId: profile._id,
+        coverNoteHash,
+        createdAt: trusted({ $gte: new Date(Date.now() - 24 * 3_600_000) }),
+      }).session(session).exec();
+      if (sameNote >= IDENTICAL_NOTE_LIMIT) throw new IdenticalNoteError();
 
       const [application] = await ApplicationModel.create([{
         gigId: gig._id,
         artistId: profile._id,
         coverNote,
+        coverNoteHash,
         quotePaise: input.quotePaise,
         serviceId,
         status: "submitted",
@@ -218,6 +257,8 @@ export async function applyToGig(user: AuthenticatedUser, input: ApplyInput, now
       };
     });
   } catch (error) {
+    // Written here because the transaction that found it was rolled back.
+    if (error instanceof IdenticalNoteError) await flagIdenticalNotes(artistUserId);
     const duplicate = error as { code?: number; keyPattern?: Record<string, unknown> };
     if (duplicate.code === 11000 && duplicate.keyPattern?.gigId) {
       throw new DomainError("duplicate", DUPLICATE_APPLICATION_MESSAGE);
@@ -288,7 +329,7 @@ export async function listMyApplications(
     ApplicationModel.find({
       artistId: profile._id,
       ...(input.status ? { status: input.status } : {}),
-      ...(cursor ? { $or: [{ createdAt: { $lt: cursor.createdAt } }, { createdAt: cursor.createdAt, _id: { $lt: cursor.id } }] } : {}),
+      ...(cursor ? { $or: [{ createdAt: trusted({ $lt: cursor.createdAt }) }, { createdAt: cursor.createdAt, _id: trusted({ $lt: cursor.id }) }] } : {}),
     }).sort({ createdAt: -1, _id: -1 }).limit(PAGE_SIZE + 1).lean().exec(),
     ApplicationModel.aggregate<{ _id: ApplicationStatus; count: number }>([
       { $match: { artistId: profile._id } },
@@ -298,14 +339,14 @@ export async function listMyApplications(
   const page = rows.slice(0, PAGE_SIZE);
 
   const [gigs, bookings] = await Promise.all([
-    GigModel.find({ _id: { $in: page.map((row) => row.gigId) } })
+    GigModel.find({ _id: trusted({ $in: page.map((row) => row.gigId) }) })
       .select("_id clientId title eventDate city status").lean().exec(),
-    BookingModel.find({ applicationId: { $in: page.map((row) => row._id) } })
+    BookingModel.find({ applicationId: trusted({ $in: page.map((row) => row._id) }) })
       .select("_id applicationId").lean().exec(),
   ]);
   const [clients, conversations] = await Promise.all([
-    UserModel.find({ _id: { $in: gigs.map((gig) => gig.clientId) } }).select("_id name").lean().exec(),
-    ConversationModel.find({ participants: new Types.ObjectId(user.id), "context.refId": { $in: bookings.map((b) => b._id) } })
+    UserModel.find({ _id: trusted({ $in: gigs.map((gig) => gig.clientId) }) }).select("_id name").lean().exec(),
+    ConversationModel.find({ participants: new Types.ObjectId(user.id), "context.refId": trusted({ $in: bookings.map((b) => b._id) }) })
       .select("_id context lastMessageAt").lean().exec(),
   ]);
   const gigById = new Map(gigs.map((gig) => [String(gig._id), gig]));

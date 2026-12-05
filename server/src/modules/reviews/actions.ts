@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types, type ClientSession } from "mongoose";
 import {
   addRating,
@@ -35,7 +36,7 @@ interface ReviewRow {
 export function reviewsAfter(cursor?: ReviewCursor) {
   if (!cursor) return {};
   const createdAt = new Date(cursor.createdAt);
-  return { $or: [{ createdAt: { $lt: createdAt } }, { createdAt, _id: { $lt: new Types.ObjectId(cursor.id) } }] };
+  return { $or: [{ createdAt: trusted({ $lt: createdAt }) }, { createdAt, _id: trusted({ $lt: new Types.ObjectId(cursor.id) }) }] };
 }
 
 /** Moves the artist's average by one review, inside the same transaction as the review itself. */
@@ -112,7 +113,7 @@ export async function listMyReviews(user: AuthenticatedUser, cursor?: ReviewCurs
   const artistId = new Types.ObjectId(user.id);
   const [profile, rows] = await Promise.all([
     ArtistProfileModel.findOne({ userId: artistId }).select("ratingAvg ratingCount").lean<RatingTotals>().exec(),
-    ReviewModel.find({ artistId, status: { $in: SHOWN_REVIEW_STATUSES }, ...reviewsAfter(cursor) })
+    ReviewModel.find({ artistId, status: trusted({ $in: SHOWN_REVIEW_STATUSES }), ...reviewsAfter(cursor) })
       .select("rating text artistReply artistRepliedAt status createdAt")
       .sort({ createdAt: -1, _id: -1 })
       .limit(REVIEW_PAGE_SIZE + 1)
@@ -134,7 +135,7 @@ async function ownReview(user: AuthenticatedUser, reviewId: string, session: Cli
   const review = await ReviewModel.findOne({
     _id: new Types.ObjectId(reviewId),
     artistId: new Types.ObjectId(user.id),
-    status: { $in: SHOWN_REVIEW_STATUSES },
+    status: trusted({ $in: SHOWN_REVIEW_STATUSES }),
   }).session(session).exec();
   if (!review) throw new DomainError("not_found", "Review not found.");
   return review;

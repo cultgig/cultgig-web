@@ -8,6 +8,7 @@
  *
  * What it never does: send email, collect or simulate a successful payment, or claim to be secure.
  */
+import { READ_ONLY_MESSAGE } from "@/domain/safety";
 import { demoDashboard } from "./demoDashboard";
 import { normaliseContactPhone } from "@/domain/phone";
 import { assertRating, canWriteReply, publicReviewText, REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_PAGE_SIZE, REVIEW_TEXT_MAX } from "@/domain/reviews";
@@ -1872,7 +1873,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         const artistUserId = profile.ownerUserId;
         if (!artistUserId) throw new DomainError("not_found", "Artist not found.");
         if (artistUserId === viewer.id) throw new DomainError("forbidden", "You can't send an inquiry to your own profile.");
-        if (isBlocked(db, artistUserId, viewer.id)) throw new DomainError("forbidden", "This artist isn't accepting messages from you.");
+        if (isBlocked(db, artistUserId, viewer.id)) throw new DomainError("not_found", "This artist isn't accepting inquiries.");
         if (!inquiry.eventTitle.trim()) throw new DomainError("invalid_input", "Add a short title for your event.");
         if (!inquiry.eventDate) throw new DomainError("invalid_input", "Add the event date.");
         if (message.trim().length < 10) throw new DomainError("invalid_input", "Write a short message to the artist.");
@@ -2066,9 +2067,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         if (!text && attachments.length === 0) throw new DomainError("invalid_input", "Write a message or attach an image first.");
         if (attachments.length > 3) throw new DomainError("invalid_input", "Attach no more than 3 images per message.");
         const other = otherParticipant(thread, viewer.id);
-        if (isBlocked(db, other, viewer.id) || isBlocked(db, viewer.id, other)) {
-          throw new DomainError("forbidden", "You can't send messages in this conversation.");
-        }
+        if (isBlocked(db, other, viewer.id)) throw new DomainError("forbidden", READ_ONLY_MESSAGE);
         const role = participantRole(thread, viewer.id)!;
         const ts = now();
         const masked = text ? maskMessage(text, { contactsUnlocked: thread.contactsUnlocked === true }) : null;

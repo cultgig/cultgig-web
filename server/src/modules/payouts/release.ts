@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { formatPaise } from "../../../../src/domain/money";
 import { logger } from "../../lib/logger";
@@ -12,7 +13,7 @@ import { releasableBooking, tellArtist, type PayoutDoc } from "./shared";
 const BATCH = 25;
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
-const due = (now: Date) => ({ $or: [{ nextAttemptAt: null }, { nextAttemptAt: { $lte: now } }] });
+const due = (now: Date) => ({ $or: [{ nextAttemptAt: null }, { nextAttemptAt: trusted({ $lte: now }) }] });
 
 const ids = async (filter: Record<string, unknown>): Promise<string[]> => {
   const rows = await PayoutModel.find(filter).sort({ nextAttemptAt: 1, _id: 1 }).limit(BATCH).select("_id").lean().exec();
@@ -54,7 +55,7 @@ async function markDisputedTransfers(): Promise<void> {
   const bookingIds = [...(disputed as Types.ObjectId[]), ...reported];
   if (!bookingIds.length) return;
   await PayoutModel.updateMany(
-    { bookingId: { $in: bookingIds }, mode: "route", status: { $in: ["held", "releasable"] }, razorpayTransferId: { $ne: "" } },
+    { bookingId: trusted({ $in: bookingIds }), mode: "route", status: trusted({ $in: ["held", "releasable"] }), razorpayTransferId: trusted({ $ne: "" }) },
     { $set: { reversalDue: true } },
   ).exec();
 }

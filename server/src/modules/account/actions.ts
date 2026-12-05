@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { normaliseContactPhone } from "../../../../src/domain/phone";
 import { DomainError } from "../../lib/errors";
@@ -23,6 +24,7 @@ import {
   PortfolioItemModel,
   RefundModel,
   ReportModel,
+  BlockModel,
   ReviewModel,
   SavedGigModel,
   ServiceModel,
@@ -92,26 +94,27 @@ export async function exportMyData(user: AuthenticatedUser, now = new Date()): P
     read("inquiriesSent", InquiryModel, { clientId: userId }, "eventTitle eventType eventDate eventTime city venue duration requirements budgetPaise message status createdAt"),
     read("bookings", BookingModel, { $or: [{ clientId: userId }, { artistId: userId }] }, "clientId status eventDate eventTime city agreedPaise feeSnapshot cancelledBy cancelReason statusHistory createdAt completedAt"),
     read("conversations", ConversationModel, { participants: userId }, "_id"),
-    read("media", MediaAssetModel, { ownerId: userId, status: { $in: ["pending", "linked"] } }, "purpose url resourceType bytes status createdAt"),
+    read("media", MediaAssetModel, { ownerId: userId, status: trusted({ $in: ["pending", "linked"] }) }, "purpose url resourceType bytes status createdAt"),
     // Titles and bodies can quote other people, so only the fact of each notification is listed.
     read("notifications", NotificationModel, { userId }, "type readAt createdAt"),
     read("reviewsWritten", ReviewModel, { clientId: userId }, "bookingId rating text status createdAt"),
     read("reviewsReceived", ReviewModel, { artistId: userId }, "rating text artistReply status createdAt"),
     read("payouts", PayoutModel, { artistId: userId }, "bookingId amountPaise status utr paidAt createdAt"),
     PayoutMethodModel.findOne({ userId }).select("kind masked updatedAt -_id").lean().exec(),
-    read("reports", ReportModel, { reporterId: userId }, "targetType reason details status createdAt"),
+    read("reports", ReportModel, { reporterId: userId, automatic: trusted({ $ne: true }) }, "targetType reason details status createdAt"),
+    read("blocks", BlockModel, { blockerId: userId }, "blockedId createdAt"),
     read("disputes", DisputeModel, { "statements.userId": userId }, "bookingId openedBy reason statements status decision createdAt"),
   ]);
 
   const bookedAsClient = new Set(bookings.filter((row) => String(row.clientId) === user.id).map((row) => String(row._id)));
   const asClientIds = bookings.filter((row) => bookedAsClient.has(String(row._id))).map((row) => row._id);
   const [messages, offers, payments, refunds] = await Promise.all([
-    read("messages", MessageModel, { senderId: userId, conversationId: { $in: conversations.map((row) => row._id) } }, "conversationId body createdAt"),
-    read("offers", OfferModel, { bookingId: { $in: bookings.map((row) => row._id) } }, "bookingId fromRole amountPaise message status createdAt"),
-    read("payments", PaymentModel, { bookingId: { $in: asClientIds } }, "bookingId amountPaise capturedPaise refundedPaise status razorpayPaymentId createdAt"),
-    read("refunds", RefundModel, { bookingId: { $in: asClientIds } }, "bookingId amountPaise status createdAt"),
+    read("messages", MessageModel, { senderId: userId, conversationId: trusted({ $in: conversations.map((row) => row._id) }) }, "conversationId body createdAt"),
+    read("offers", OfferModel, { bookingId: trusted({ $in: bookings.map((row) => row._id) }) }, "bookingId fromRole amountPaise message status createdAt"),
+    read("payments", PaymentModel, { bookingId: trusted({ $in: asClientIds }) }, "bookingId amountPaise capturedPaise refundedPaise status razorpayPaymentId createdAt"),
+    read("refunds", RefundModel, { bookingId: trusted({ $in: asClientIds }) }, "bookingId amountPaise status createdAt"),
   ]);
-  const originals = await read("messageOriginals", MessageOriginalModel, { messageId: { $in: messages.map((row) => row._id) } }, "+body messageId");
+  const originals = await read("messageOriginals", MessageOriginalModel, { messageId: trusted({ $in: messages.map((row) => row._id) }) }, "+body messageId");
   const typed = new Map(originals.map((row) => [String(row.messageId), row.body]));
 
   return {

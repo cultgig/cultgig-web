@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { addCalendarDays, istDateOnly } from "../../../../src/domain/availability";
 import { formatTimeLeft, isOfferStage } from "../../../../src/domain/bookings";
@@ -70,15 +71,15 @@ async function buildDashboard(user: AuthenticatedUser, now = new Date()): Promis
     openApplications, totalApplications, pendingInquiries, earnings, payoutMethod, anyPayout,
     unread, reviews, gate,
   ] = await Promise.all([
-    bookings({ status: { $in: OFFER_STAGE_STATUSES } }, SCAN_LIMIT),
+    bookings({ status: trusted({ $in: OFFER_STAGE_STATUSES }) }, SCAN_LIMIT),
     bookings({ status: "awaiting_payment" }, NEXT_ACTIONS_PER_KIND),
-    bookings({ status: "confirmed", eventStartsAt: { $gt: now }, eventDate: { $in: [today, tomorrow] } }, NEXT_ACTIONS_PER_KIND),
-    bookings({ status: { $in: ["confirmed", "in_progress"] }, eventStartsAt: { $lte: now } }, NEXT_ACTIONS_PER_KIND),
-    bookings({ status: "confirmed", eventStartsAt: { $gt: now } }, 3),
-    BookingModel.countDocuments({ artistId: userId, status: { $in: ACTIVE } }).exec(),
-    profile ? ApplicationModel.countDocuments({ artistId: profile._id, status: { $in: OPEN_APPLICATIONS } }).exec() : 0,
+    bookings({ status: "confirmed", eventStartsAt: trusted({ $gt: now }), eventDate: trusted({ $in: [today, tomorrow] }) }, NEXT_ACTIONS_PER_KIND),
+    bookings({ status: trusted({ $in: ["confirmed", "in_progress"] }), eventStartsAt: trusted({ $lte: now }) }, NEXT_ACTIONS_PER_KIND),
+    bookings({ status: "confirmed", eventStartsAt: trusted({ $gt: now }) }, 3),
+    BookingModel.countDocuments({ artistId: userId, status: trusted({ $in: ACTIVE }) }).exec(),
+    profile ? ApplicationModel.countDocuments({ artistId: profile._id, status: trusted({ $in: OPEN_APPLICATIONS }) }).exec() : 0,
     profile ? ApplicationModel.countDocuments({ artistId: profile._id }).limit(100).exec() : 0,
-    profile ? InquiryModel.countDocuments({ artistId: profile._id, status: "open", expiresAt: { $gt: now } }).exec() : 0,
+    profile ? InquiryModel.countDocuments({ artistId: profile._id, status: "open", expiresAt: trusted({ $gt: now }) }).exec() : 0,
     PayoutModel.aggregate<{ _id: null; heldPaise: number; releasablePaise: number; paidThisMonthPaise: number }>([
       { $match: { artistId: userId, createdAt: { $gte: new Date(now.valueOf() - 5 * 366 * 86_400_000) } } },
       {
@@ -98,7 +99,7 @@ async function buildDashboard(user: AuthenticatedUser, now = new Date()): Promis
       { $match: { participants: userId } },
       { $group: { _id: null, count: { $sum: { $ifNull: [`$unread.${user.id}`, 0] } } } },
     ]).exec(),
-    ReviewModel.find({ artistId: userId, status: { $in: SHOWN_REVIEW_STATUSES } })
+    ReviewModel.find({ artistId: userId, status: trusted({ $in: SHOWN_REVIEW_STATUSES }) })
       .select("rating text artistReply createdAt")
       .sort({ createdAt: -1, _id: -1 })
       .limit(3)
@@ -108,7 +109,7 @@ async function buildDashboard(user: AuthenticatedUser, now = new Date()): Promis
   ]);
 
   const offers = negotiating.length
-    ? await OfferModel.find({ bookingId: { $in: negotiating.map((row) => row._id) }, status: "pending", fromRole: "client", expiresAt: { $gt: now } })
+    ? await OfferModel.find({ bookingId: trusted({ $in: negotiating.map((row) => row._id) }), status: "pending", fromRole: "client", expiresAt: trusted({ $gt: now }) })
       .select("bookingId amountPaise expiresAt")
       .sort({ expiresAt: 1 })
       .limit(NEXT_ACTIONS_PER_KIND)
@@ -119,9 +120,9 @@ async function buildDashboard(user: AuthenticatedUser, now = new Date()): Promis
   // Names and titles for every booking mentioned, in one batch each.
   const shown = [...negotiating, ...awaitingPayment, ...soon, ...toComplete, ...upcoming];
   const [clients, gigTitles, inquiryTitles, gigs] = await Promise.all([
-    UserModel.find({ _id: { $in: shown.map((row) => row.clientId) } }).select("name").lean().exec(),
-    GigModel.find({ _id: { $in: shown.map((row) => row.gigId).filter(Boolean) } }).select("title").lean().exec(),
-    InquiryModel.find({ _id: { $in: shown.map((row) => row.inquiryId).filter(Boolean) } }).select("eventTitle").lean().exec(),
+    UserModel.find({ _id: trusted({ $in: shown.map((row) => row.clientId) }) }).select("name").lean().exec(),
+    GigModel.find({ _id: trusted({ $in: shown.map((row) => row.gigId).filter(Boolean) }) }).select("title").lean().exec(),
+    InquiryModel.find({ _id: trusted({ $in: shown.map((row) => row.inquiryId).filter(Boolean) }) }).select("eventTitle").lean().exec(),
     profile ? topGigMatches(user, 3) : [],
   ]);
   const names = new Map(clients.map((client) => [String(client._id), String(client.name)]));

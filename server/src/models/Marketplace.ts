@@ -1,3 +1,4 @@
+import "../lib/db";
 import mongoose, { model, Schema } from "mongoose";
 
 // `models` is not a named export under Node's ESM loader, so read it from the default export.
@@ -264,10 +265,13 @@ const applicationSchema = new Schema({
   gigId: { type: objectId, ref: "Gig", required: true },
   artistId: { type: objectId, ref: "ArtistProfile", required: true },
   coverNote: { type: String, default: "", maxlength: 800 },
+  /** Digest of the note with case, spacing and punctuation removed, to spot copy-paste spam. */
+  coverNoteHash: { type: String, default: "", maxlength: 64 },
   quotePaise: agreedPaiseField,
   serviceId: { type: objectId, ref: "Service", default: undefined },
   status: { type: String, enum: ["submitted", "shortlisted", "in_negotiation", "accepted", "declined", "withdrawn"], default: "submitted" },
 }, timestamped);
+applicationSchema.index({ artistId: 1, coverNoteHash: 1, createdAt: -1 });
 applicationSchema.index({ gigId: 1, artistId: 1 }, { unique: true });
 applicationSchema.index({ gigId: 1, status: 1 });
 applicationSchema.index({ artistId: 1, status: 1, createdAt: -1, _id: -1 });
@@ -629,6 +633,24 @@ emailDeliverySchema.index({ notificationId: 1 }, { unique: true });
 emailDeliverySchema.index({ status: 1, createdAt: 1 });
 export const EmailDeliveryModel = models.EmailDelivery ?? model("EmailDelivery", emailDeliverySchema, "emailDeliveries");
 
+/** Who has blocked whom. Never shown to the blocked person. */
+const blockSchema = new Schema({
+  blockerId: { type: objectId, ref: "User", required: true },
+  blockedId: { type: objectId, ref: "User", required: true },
+}, timestamped);
+blockSchema.index({ blockerId: 1, blockedId: 1 }, { unique: true });
+export const BlockModel = models.Block ?? model("Block", blockSchema, "blocks");
+
+/** Reports filed by one person on one IST day. Counted atomically to enforce the daily limit. */
+const reportQuotaSchema = new Schema({
+  userId: { type: objectId, ref: "User", required: true },
+  day: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+  count: { type: Number, required: true, min: 0, default: 0, validate: Number.isInteger },
+}, timestamped);
+reportQuotaSchema.index({ userId: 1, day: 1 }, { unique: true });
+reportQuotaSchema.index({ createdAt: 1 }, { expireAfterSeconds: 3 * 24 * 60 * 60 });
+export const ReportQuotaModel = models.ReportQuota ?? model("ReportQuota", reportQuotaSchema, "reportQuotas");
+
 const reportSchema = new Schema({
   reporterId: { type: objectId, ref: "User", required: true },
   targetType: { type: String, required: true, maxlength: 60 },
@@ -637,6 +659,8 @@ const reportSchema = new Schema({
   details: { type: String, default: "", maxlength: 2_000 },
   status: { type: String, required: true, maxlength: 40, default: "open" },
   resolvedBy: { type: objectId, ref: "User", default: null },
+  /** Filed by a system check, not by the person in `reporterId`. */
+  automatic: { type: Boolean, default: false },
 }, timestamped);
 reportSchema.index({ status: 1, createdAt: -1 });
 reportSchema.index({ status: 1, _id: 1 });

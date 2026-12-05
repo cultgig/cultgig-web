@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types, type ClientSession } from "mongoose";
 import {
   ARTIST_STRIKE_LIMIT,
@@ -46,7 +47,7 @@ async function addStrike(artistId: Types.ObjectId, now: Date, session: ClientSes
   const earlier = await BookingModel.countDocuments({
     artistId,
     "cancellation.strike": true,
-    "cancellation.at": { $gte: since },
+    "cancellation.at": trusted({ $gte: since }),
   }).session(session).exec();
   if (earlier + 1 < ARTIST_STRIKE_LIMIT) return false;
 

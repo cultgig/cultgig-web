@@ -1,3 +1,5 @@
+import { trusted } from "../../lib/db";
+import { UserModel } from "../../models/User";
 import { Types } from "mongoose";
 import {
   addCalendarDays,
@@ -53,14 +55,14 @@ export async function availabilityData(profileId: Types.ObjectId, userId: Types.
   assertRange(range);
   const [ruleRecord, blockedRecords, bookings] = await Promise.all([
     AvailabilityRuleModel.findOne({ artistId: profileId }).select("weekly leadTimeDays maxBookingsPerDay").lean().exec(),
-    BlockedDateModel.find({ artistId: profileId, date: { $gte: range.from, $lte: range.to } })
+    BlockedDateModel.find({ artistId: profileId, date: trusted({ $gte: range.from, $lte: range.to }) })
       .select("date reason note")
       .lean()
       .exec() as Promise<BlockedRecord[]>,
     BookingModel.find({
       artistId: userId,
-      eventDate: { $gte: range.from, $lte: range.to },
-      status: { $in: LIVE_BOOKING_STATUSES },
+      eventDate: trusted({ $gte: range.from, $lte: range.to }),
+      status: trusted({ $in: LIVE_BOOKING_STATUSES }),
     }).select("_id eventDate status gigId serviceId").lean().exec() as Promise<BookingRecord[]>,
   ]);
   const rules = rulesFromRecord(ruleRecord);
@@ -87,8 +89,8 @@ export async function getMyAvailability(user: AuthenticatedUser, range: DateRang
   const gigIds = data.bookings.flatMap((booking) => booking.gigId ? [booking.gigId] : []);
   const serviceIds = data.bookings.flatMap((booking) => booking.serviceId ? [booking.serviceId] : []);
   const [gigs, services] = await Promise.all([
-    GigModel.find({ _id: { $in: gigIds } }).select("title").lean().exec(),
-    ServiceModel.find({ _id: { $in: serviceIds } }).select("title").lean().exec(),
+    GigModel.find({ _id: trusted({ $in: gigIds }) }).select("title").lean().exec(),
+    ServiceModel.find({ _id: trusted({ $in: serviceIds }) }).select("title").lean().exec(),
   ]);
   const titles = new Map<string, string>([
     ...gigs.map((gig) => [String(gig._id), gig.title] as [string, string]),
@@ -134,16 +136,16 @@ export async function blockDates(
   const dates = [...new Set(input.dates)];
   const activeBookings = await BookingModel.find({
     artistId: new Types.ObjectId(user.id),
-    eventDate: { $in: dates },
-    status: { $in: LIVE_BOOKING_STATUSES },
+    eventDate: trusted({ $in: dates }),
+    status: trusted({ $in: LIVE_BOOKING_STATUSES }),
   }).select("eventDate").lean().exec();
   if (activeBookings.length) {
     throw new DomainError("conflict", `A booking already holds ${activeBookings[0].eventDate}; it can't be manually blocked.`);
   }
   const protectedBlocks = await BlockedDateModel.find({
     artistId: profile._id,
-    date: { $in: dates },
-    reason: { $in: ["booking", "hold"] },
+    date: trusted({ $in: dates }),
+    reason: trusted({ $in: ["booking", "hold"] }),
   }).select("date").lean().exec();
   if (protectedBlocks.length) {
     throw new DomainError("conflict", `A booking or hold already blocks ${protectedBlocks[0].date}.`);
@@ -161,15 +163,15 @@ export async function unblockDates(user: AuthenticatedUser, dates: string[]) {
   const uniqueDates = [...new Set(dates)];
   const protectedBlock = await BlockedDateModel.findOne({
     artistId: profile._id,
-    date: { $in: uniqueDates },
-    reason: { $in: ["booking", "hold"] },
+    date: trusted({ $in: uniqueDates }),
+    reason: trusted({ $in: ["booking", "hold"] }),
   }).select("date").lean().exec();
   if (protectedBlock) {
     throw new DomainError("forbidden", `The ${protectedBlock.reason} block on ${protectedBlock.date} can't be removed manually.`);
   }
   await BlockedDateModel.deleteMany({
     artistId: profile._id,
-    date: { $in: uniqueDates },
+    date: trusted({ $in: uniqueDates }),
     reason: "manual",
   }).exec();
   return { unblocked: uniqueDates };
@@ -178,7 +180,9 @@ export async function unblockDates(user: AuthenticatedUser, dates: string[]) {
 export async function getPublicAvailability(slug: string, range: DateRange, now = new Date()) {
   assertRange(range);
   const profile = await ArtistProfileModel.findOne({ slug }).select("_id userId status").lean().exec();
-  if (!profile || profile.status !== "published") throw new DomainError("not_found", "This artist profile isn't available.");
+  if (!profile || profile.status !== "published" || !(await UserModel.exists({ _id: profile.userId, status: "active" }))) {
+    throw new DomainError("not_found", "This artist profile isn't available.");
+  }
   const data = await availabilityData(profile._id, profile.userId, range);
   const today = istDateOnly(now);
   return {

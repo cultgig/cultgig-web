@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types, startSession } from "mongoose";
 import { z } from "zod";
 import { MEDIA_LIMITS, mediaByteLimit, mediaDurationLimit } from "../../../../src/domain/mediaLimits";
@@ -338,7 +339,7 @@ export async function removePortfolioItem(
         const stillReferenced = await PortfolioItemModel.exists({
           publicId: item.publicId,
           status: "active",
-          _id: { $ne: item._id },
+          _id: trusted({ $ne: item._id }),
         }).session(session);
         if (!stillReferenced) {
           await MediaAssetModel.updateOne(

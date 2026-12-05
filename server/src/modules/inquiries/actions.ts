@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { startSession, Types, type ClientSession } from "mongoose";
 import {
   DAILY_INQUIRY_LIMIT,
@@ -28,6 +29,7 @@ import {
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
 import { notify } from "../notifications";
+import { assertNotBlocked, isBlockedBy } from "../safety/blocks";
 
 const DATE_PROBLEMS = {
   past: "The event date has already passed.",
@@ -133,7 +135,12 @@ export async function createInquiry(user: AuthenticatedUser, input: CreateInquir
       .exec(),
     UserModel.findOne({ _id: clientId, status: "active" }).select("_id name").lean().exec(),
   ]);
-  if (!profile || !client) throw new DomainError("not_found", "This artist isn't accepting inquiries.");
+  const unavailable = () => new DomainError("not_found", "This artist isn't accepting inquiries.");
+  if (!profile || !client) throw unavailable();
+  // A suspended artist and a block look the same from here, so neither is given away.
+  if (!(await UserModel.exists({ _id: profile.userId, status: "active" })) || await isBlockedBy(profile.userId, clientId)) {
+    throw unavailable();
+  }
   if (String(profile.userId) === String(clientId)) {
     throw new DomainError("forbidden", "You can't send an inquiry to your own profile.");
   }
@@ -190,7 +197,7 @@ export async function createInquiry(user: AuthenticatedUser, input: CreateInquir
       }
 
       const quota = await InquiryQuotaModel.updateOne(
-        { clientId, day, count: { $lt: DAILY_INQUIRY_LIMIT } },
+        { clientId, day, count: trusted({ $lt: DAILY_INQUIRY_LIMIT }) },
         { $inc: { count: 1 } },
         { session },
       ).exec();
@@ -255,14 +262,14 @@ export async function listMyInquiries(user: AuthenticatedUser, now = new Date())
   const inquiries = await InquiryModel.find({
     artistId: profile._id,
     status: "open",
-    expiresAt: { $gt: now },
+    expiresAt: trusted({ $gt: now }),
   }).sort({ createdAt: 1, _id: 1 }).limit(100).lean().exec();
   if (!inquiries.length) return [];
   const ids = inquiries.map((inquiry) => inquiry._id);
   const clientIds = [...new Map(inquiries.map((inquiry) => [String(inquiry.clientId), inquiry.clientId])).values()];
   const [clients, conversations] = await Promise.all([
-    UserModel.find({ _id: { $in: clientIds }, status: "active" }).select("_id name").lean().exec(),
-    ConversationModel.find({ "context.type": "inquiry", "context.refId": { $in: ids } }).select("_id context.refId").lean().exec(),
+    UserModel.find({ _id: trusted({ $in: clientIds }), status: "active" }).select("_id name").lean().exec(),
+    ConversationModel.find({ "context.type": "inquiry", "context.refId": trusted({ $in: ids }) }).select("_id context.refId").lean().exec(),
   ]);
   const clientNames = new Map(clients.map((client) => [String(client._id), client.name.split(/\s+/)[0] ?? "Client"]));
   const conversationIds = new Map(conversations.map((conversation) => [String(conversation.context.refId), String(conversation._id)]));
@@ -336,7 +343,7 @@ export async function respondToInquiry(
     _id: new Types.ObjectId(input.inquiryId),
     artistId: profile._id,
     status: "open",
-    expiresAt: { $gt: now },
+    expiresAt: trusted({ $gt: now }),
   }).lean().exec();
   if (!inquiry) throw new DomainError("not_found", "This inquiry isn't available.");
 
@@ -355,11 +362,12 @@ export async function respondToInquiry(
     }
   }
 
+  await assertNotBlocked(artistUserId, inquiry.clientId);
   const maskedMessage = safeMessage(input.message);
   const client = await UserModel.findOne({ _id: inquiry.clientId, status: "active" }).select("_id name").lean().exec();
   if (!client) throw new DomainError("not_found", "This inquiry isn't available.");
   const conversation = await ConversationModel.findOne({
-    participants: { $all: [artistUserId, inquiry.clientId] },
+    participants: trusted({ $all: [artistUserId, inquiry.clientId] }),
     "context.type": "inquiry",
     "context.refId": inquiry._id,
   }).select("_id").lean().exec();
@@ -370,7 +378,7 @@ export async function respondToInquiry(
       _id: inquiry._id,
       artistId: profile._id,
       status: "open",
-      expiresAt: { $gt: now },
+      expiresAt: trusted({ $gt: now }),
     }).session(session).exec();
     if (!currentInquiry) throw new DomainError("not_found", "This inquiry isn't available.");
     const currentConversation = await ConversationModel.findOne({ _id: conversation._id }).session(session).exec();
@@ -469,7 +477,7 @@ export async function respondToInquiry(
 }
 
 export async function expireInquiries(now = new Date()): Promise<number> {
-  const due = await InquiryModel.find({ status: "open", expiresAt: { $lte: now } })
+  const due = await InquiryModel.find({ status: "open", expiresAt: trusted({ $lte: now }) })
     .sort({ expiresAt: 1, _id: 1 })
     .limit(500)
     .select("_id clientId eventTitle")
@@ -479,7 +487,7 @@ export async function expireInquiries(now = new Date()): Promise<number> {
   for (const inquiry of due) {
     const changed = await inTransaction(async (session) => {
       const result = await InquiryModel.updateOne(
-        { _id: inquiry._id, status: "open", expiresAt: { $lte: now } },
+        { _id: inquiry._id, status: "open", expiresAt: trusted({ $lte: now }) },
         { $set: { status: "expired" } },
         { session },
       ).exec();

@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types, type ClientSession } from "mongoose";
 import { AUTO_COMPLETE_HOURS, AWAITING_PAYMENT_HOURS, PAYOUT_HOLD_HOURS } from "../../../../src/domain/timers";
 import { payoutReleaseAt } from "../../../../src/domain/payouts";
@@ -72,18 +73,18 @@ async function notifyBoth(
 export async function cancelUnpaidBookings(now = new Date()): Promise<number> {
   const overdue = {
     status: "awaiting_payment",
-    awaitingPaymentUntil: { $ne: null, $lte: now },
-    paymentStatus: { $ne: "paid" },
+    awaitingPaymentUntil: trusted({ $ne: null, $lte: now }),
+    paymentStatus: trusted({ $ne: "paid" }),
   };
   // Money may already have moved even though the booking was never confirmed; leave those alone.
   const candidates = await BookingModel.find(overdue).limit(BATCH).distinct("_id").exec();
   const withMoney = await PaymentModel.find({
-    bookingId: { $in: candidates },
-    status: { $in: ["authorized", "captured", "paid"] },
+    bookingId: trusted({ $in: candidates }),
+    status: trusted({ $in: ["authorized", "captured", "paid"] }),
   }).distinct("bookingId").exec();
 
   return eachBooking(
-    { ...overdue, _id: { $nin: withMoney } },
+    { ...overdue, _id: trusted({ $nin: withMoney }) },
     { awaitingPaymentUntil: 1 },
     "unpaidBookingsCancelled",
     async (booking, session) => {
@@ -99,7 +100,7 @@ export async function cancelUnpaidBookings(now = new Date()): Promise<number> {
 
 export async function startDueEvents(now = new Date()): Promise<number> {
   return eachBooking(
-    { status: "confirmed", eventStartsAt: { $lte: now } },
+    { status: "confirmed", eventStartsAt: trusted({ $lte: now }) },
     { eventStartsAt: 1 },
     "eventsStarted",
     async (booking, session) => {
@@ -112,7 +113,7 @@ export async function startDueEvents(now = new Date()): Promise<number> {
 export async function autoCompleteBookings(now = new Date()): Promise<number> {
   // A disputed booking is no longer `completion_pending`, so it is never picked up here.
   return eachBooking(
-    { status: "completion_pending", completionDueAt: { $ne: null, $lte: now } },
+    { status: "completion_pending", completionDueAt: trusted({ $ne: null, $lte: now }) },
     { completionDueAt: 1 },
     "bookingsAutoCompleted",
     async (booking, session) => {
@@ -134,7 +135,7 @@ export async function bookingsWithClientReport(): Promise<Types.ObjectId[]> {
     .lean()
     .exec();
   if (!reports.length) return [];
-  const bookings = await BookingModel.find({ _id: { $in: reports.map((report) => report.targetId) } })
+  const bookings = await BookingModel.find({ _id: trusted({ $in: reports.map((report) => report.targetId) }) })
     .select("clientId")
     .lean()
     .exec();
@@ -153,8 +154,8 @@ export async function releaseDuePayouts(now = new Date()): Promise<number> {
       status: "completed",
       paymentStatus: "paid",
       payoutReleasableAt: null,
-      completedAt: { $ne: null, $lte: cutoff },
-      _id: { $nin: held },
+      completedAt: trusted({ $ne: null, $lte: cutoff }),
+      _id: trusted({ $nin: held }),
     },
     { completedAt: 1 },
     "payoutsReleasable",

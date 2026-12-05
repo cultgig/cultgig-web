@@ -61,6 +61,10 @@ export interface AdminReport {
   at: string;
   /** For reported reviews. */
   review: { rating: number; text: string; reply: string } | null;
+  /** For reported messages, as the other person saw it. */
+  message: { senderName: string; body: string } | null;
+  /** For reported accounts. */
+  userName: string | null;
   /** For artist profiles. */
   artistName: string | null;
   artistSlug: string | null;

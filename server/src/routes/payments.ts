@@ -1,8 +1,8 @@
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { DomainError } from "../lib/errors";
 import { requireUser } from "../middleware/auth";
+import { limitPerMinute } from "../middleware/rateLimit";
 import { paymentGatewayForRequest } from "../modules/payments/gateway";
 import { verifyCheckout } from "../modules/payments/orders";
 
@@ -14,13 +14,7 @@ const verifyInput = z.object({
 
 export function createPaymentsRouter(): Router {
   const router = Router();
-  router.use(rateLimit({
-    windowMs: 60_000,
-    limit: 30,
-    standardHeaders: "draft-8",
-    legacyHeaders: false,
-    handler: (_request, _response, next) => next(new DomainError("rate_limited", "Too many requests. Try again shortly.")),
-  }));
+  router.use(limitPerMinute(30));
   router.post("/verify", async (request, response, next) => {
     try {
       const user = await requireUser(request);

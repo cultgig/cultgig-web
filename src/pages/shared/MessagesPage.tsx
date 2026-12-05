@@ -513,6 +513,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
                     ))}
                     <div className="mt-1 flex items-center justify-end gap-2 type-metadata text-ink-secondary">
                       <span>{formatRelative(m.createdAt)}</span>
+                      {!mine && <ReportDialog targetType="message" targetId={m.id} targetLabel="this message" trigger={<button type="button" className="underline underline-offset-2">Report</button>} />}
                       {m.deliveryStatus === "sending" && <span>Sending…</span>}
                       {m.deliveryStatus === "sent" && <span>Sent</span>}
                       {m.deliveryStatus === "failed" && (

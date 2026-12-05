@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import {
   EARNINGS_GROUP_STATUSES,
@@ -51,14 +52,14 @@ type PayoutRow = {
 
 /** One batch of lookups for a page of payouts. */
 async function describePayouts(payouts: PayoutRow[]): Promise<EarningsRow[]> {
-  const bookings = await BookingModel.find({ _id: { $in: payouts.map((payout) => payout.bookingId) } })
+  const bookings = await BookingModel.find({ _id: trusted({ $in: payouts.map((payout) => payout.bookingId) }) })
     .select("clientId gigId inquiryId eventDate city feeSnapshot")
     .lean()
     .exec();
   const [users, gigs, inquiries] = await Promise.all([
-    UserModel.find({ _id: { $in: bookings.map((booking) => booking.clientId) } }).select("name").lean().exec(),
-    GigModel.find({ _id: { $in: bookings.map((booking) => booking.gigId).filter(Boolean) } }).select("title").lean().exec(),
-    InquiryModel.find({ _id: { $in: bookings.map((booking) => booking.inquiryId).filter(Boolean) } }).select("eventTitle").lean().exec(),
+    UserModel.find({ _id: trusted({ $in: bookings.map((booking) => booking.clientId) }) }).select("name").lean().exec(),
+    GigModel.find({ _id: trusted({ $in: bookings.map((booking) => booking.gigId).filter(Boolean) }) }).select("title").lean().exec(),
+    InquiryModel.find({ _id: trusted({ $in: bookings.map((booking) => booking.inquiryId).filter(Boolean) }) }).select("eventTitle").lean().exec(),
   ]);
   const byId = new Map(bookings.map((booking) => [String(booking._id), booking]));
   const names = new Map(users.map((user) => [String(user._id), String(user.name)]));
@@ -90,15 +91,15 @@ async function describePayouts(payouts: PayoutRow[]): Promise<EarningsRow[]> {
 export async function listEarnings(user: AuthenticatedUser, filters: EarningsFilters = {}, now = new Date()): Promise<EarningsLedgerPage> {
   const floor = earliest(now);
   const from = filters.from ? istDateTimeToDate(filters.from, "00:00") : floor;
-  const range: Record<string, Date> = { $gte: from > floor ? from : floor };
-  if (filters.to) range.$lt = new Date(istDateTimeToDate(filters.to, "00:00").valueOf() + 24 * 60 * 60 * 1_000);
+  const range: Record<string, Date> = trusted({ $gte: from > floor ? from : floor });
+  if (filters.to) range.$lt = trusted(new Date(istDateTimeToDate(filters.to, "00:00").valueOf() + 24 * 60 * 60 * 1_000));
   const conditions: Record<string, unknown>[] = [{ artistId: new Types.ObjectId(user.id), createdAt: range }];
-  if (filters.group) conditions.push({ status: { $in: EARNINGS_GROUP_STATUSES[filters.group] } });
+  if (filters.group) conditions.push({ status: trusted({ $in: EARNINGS_GROUP_STATUSES[filters.group] }) });
   if (filters.cursor) {
     const match = /^(\d{1,15})_([a-f\d]{24})$/i.exec(filters.cursor);
     if (!match) throw new DomainError("invalid_input", "That page link is no longer valid.");
     const at = new Date(Number(match[1]));
-    conditions.push({ $or: [{ createdAt: { $lt: at } }, { createdAt: at, _id: { $lt: new Types.ObjectId(match[2]) } }] });
+    conditions.push({ $or: [{ createdAt: trusted({ $lt: at }) }, { createdAt: at, _id: trusted({ $lt: new Types.ObjectId(match[2]) }) }] });
   }
   const found = await PayoutModel.find({ $and: conditions })
     .sort({ createdAt: -1, _id: -1 })
