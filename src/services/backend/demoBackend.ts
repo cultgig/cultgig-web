@@ -49,6 +49,7 @@ import {
 } from "../../domain/proposals";
 import type {
   ArtistProfile,
+  CategorySlug,
   BookingLifecycleStatus,
   BookingRecord,
   EventGig,
@@ -457,6 +458,52 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     leadTimeDays: 0,
     maxBookingsPerDay: 1,
   };
+
+  /** The unpublished profile that a first run through onboarding leaves behind. */
+  function draftProfileFrom(onboarding: OnboardingProgress, viewer: UserAccount): ArtistProfile {
+    const { profile, services, availability } = onboarding;
+    const packages = services.map((service) => managedToPackage(
+      { ...service, category: service.category as CategorySlug },
+      id("service"),
+      service.isActive !== false,
+    ));
+    const prices = packages.flatMap((pkg) => pkg.priceInr === null ? [] : [pkg.priceInr]);
+    const displayName = clean(profile.displayName || viewer.displayName, 80);
+    const profileId = id("artist");
+    if (profile.avatar.url) viewer.avatarUrl = profile.avatar.url;
+    return {
+      id: profileId,
+      ownerUserId: viewer.id,
+      slug: `${slugify(displayName)}-${profileId.slice(-4)}`,
+      isSample: false,
+      published: false,
+      displayName,
+      tagline: clean(profile.tagline, 140),
+      primaryCategory: profile.primaryCategory as CategorySlug,
+      secondaryCategories: [],
+      artistFormat: "solo",
+      experienceYears: profile.experienceYears,
+      languages: profile.languages,
+      bio: clean(profile.bio, 2000),
+      city: clean(profile.city, 60),
+      packages,
+      portfolio: [],
+      pricingMode: packages[0]?.pricingMode ?? "quote_required",
+      startingPriceInr: prices.length ? Math.min(...prices) : null,
+      priceMaxInr: prices.length > 1 ? Math.max(...prices) : null,
+      unavailableDates: [],
+      travelRadiusKm: 0,
+      travelCities: [],
+      workingMode: "on_site",
+      equipmentNotes: "",
+      avatarUrl: profile.avatar.url || viewer.avatarUrl,
+      avatarAlt: `${displayName}, profile photo`,
+      coverUrl: profile.cover.url || profile.avatar.url || viewer.avatarUrl,
+      coverAlt: "",
+      createdAt: now(),
+      updatedAt: now(),
+    };
+  }
 
   function artistPublishGate(profile: ArtistProfile, viewer: UserAccount) {
     const accepted = demoOnboarding?.consents.termsAccepted
@@ -1154,16 +1201,20 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     async completeOnboarding() {
       const current = await market.getOnboarding();
       if (current.completedSteps.length < 8) throw new DomainError("invalid_input", `Complete step ${current.completedSteps.length + 1} first.`);
-      const missing = current.profile.bio.trim().length < 80
-        ? [{ item: "Bio of at least 80 characters", screen: "/onboarding/artist?step=5" }]
-        : [];
-      mutate((_db, viewer) => {
+      const gate = mutate((db, viewer) => {
         ensureRole(viewer, "artist");
-        viewer.onboarding = { ...viewer.onboarding, artist: "complete" };
         viewer.activeRole = "artist";
+        const existing = db.artistProfiles.find((p) => p.ownerUserId === viewer.id);
+        const profile = existing ?? draftProfileFrom(current, viewer);
+        if (!existing) db.artistProfiles.push(profile);
+        viewer.onboarding = { ...viewer.onboarding, artist: "complete" };
+        // As on the server: setup completes either way, and goes live only if nothing is missing.
+        const result = artistPublishGate(profile, viewer);
+        if (result.canPublish) profile.published = true;
+        return result;
       });
-      demoOnboarding = { ...current, completedAt: now(), missing };
-      return { completed: true, published: missing.length === 0, missing };
+      demoOnboarding = { ...current, completedAt: now(), missing: gate.missing };
+      return { completed: true, published: gate.canPublish, missing: gate.missing };
     },
 
     async publishProfile() {

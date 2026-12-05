@@ -1,7 +1,7 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Suspense } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveRoute } from "@/app/routes";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { RouterProvider, useRouter } from "@/lib/router";
@@ -64,5 +64,37 @@ describe("dashboard and settings", () => {
     expect(remove).toBeDisabled();
     await userEvent.type(screen.getByLabelText("Type DELETE to confirm"), "delete");
     expect(remove).toBeDisabled();
+  });
+
+  it("downloads a copy of the account's data", async () => {
+    const created: Blob[] = [];
+    URL.createObjectURL = (blob) => (created.push(blob as Blob), "blob:data");
+    URL.revokeObjectURL = () => undefined;
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await renderAt("/settings?tab=privacy");
+    await userEvent.click(await screen.findByRole("button", { name: "Download my data" }));
+    await waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect(await created[0]!.text()).toContain("meera@demo.cultgig.local");
+    click.mockRestore();
+  });
+
+  it("keeps analytics off until switched on, and remembers the choice", async () => {
+    localStorage.clear();
+    await renderAt("/settings?tab=privacy");
+    const toggle = await screen.findByRole("switch", { name: "Share optional usage analytics" });
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    expect(localStorage.getItem("cultgig.analytics-consent")).toBe("accepted");
+    await userEvent.click(toggle);
+    expect(localStorage.getItem("cultgig.analytics-consent")).toBe("rejected");
+  });
+
+  it("deletes the account once DELETE is typed", async () => {
+    const backend = await renderAt("/settings?tab=privacy");
+    const remove = vi.spyOn(backend.market, "deleteAccount").mockResolvedValue();
+    vi.spyOn(backend.auth, "signOut").mockResolvedValue();
+    await userEvent.type(await screen.findByLabelText("Type DELETE to confirm"), "DELETE");
+    await userEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledOnce());
   });
 });

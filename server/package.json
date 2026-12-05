@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "npm run typecheck && node scripts/check-domain-boundaries.mjs && node scripts/check-trusted-filters.mjs",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "sync:indexes": "tsx src/scripts/syncIndexes.ts"
   },
   "dependencies": {
@@ -35,6 +36,7 @@
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
     "@types/supertest": "^7.2.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "mongodb-memory-server": "^11.4.0",
     "rolldown": "^1.4.0",
     "supertest": "^7.3.2",
