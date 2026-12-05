@@ -373,8 +373,8 @@ export default function ArtistProfileEditPage() {
         </div>
       </SectionCard>
 
-      <div className="fixed inset-x-0 bottom-0 z-header border-t border-line bg-surface/95 p-3 pb-safe backdrop-blur">
-        <div className="page-container flex flex-wrap items-center justify-between gap-3">
+      <div className="sticky bottom-[var(--bottom-nav-height)] z-header -mx-4 border-t border-line bg-surface/95 p-3 backdrop-blur sm:mx-0">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <p aria-live="polite" className="type-caption text-ink-secondary">{dirty ? "Unsaved changes" : "All changes saved"}</p>
           <div className="flex gap-2">
             <Button asChild variant="outline"><Link to="/artist/profile" onClick={warnUnsaved}>Back to profile</Link></Button>

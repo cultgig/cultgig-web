@@ -480,7 +480,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
       </div>
 
       {/* Mobile sticky actions */}
-      <div className="pb-safe fixed inset-x-0 bottom-0 z-header border-t border-line bg-surface p-3 lg:hidden">{ctas}</div>
+      <div className="action-bar pb-safe fixed inset-x-0 bottom-0 z-header border-t border-line bg-surface p-3 lg:hidden">{ctas}</div>
 
       <Dialog open={Boolean(lightbox)} onOpenChange={(o) => !o && setLightbox(null)}>
         <DialogContent className="sm:max-w-3xl">

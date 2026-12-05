@@ -114,6 +114,23 @@
     --radius: 0.75rem;
 
     --header-height: 64px;
+    --bottom-nav-height: 0px; /* set while the workspace bottom navigation is on screen */
+  }
+
+  @media (max-width: 1023px) {
+    body:has(.bottom-nav) { --bottom-nav-height: calc(60px + env(safe-area-inset-bottom)); }
+    /* A focused field is never left hidden under a bar pinned to the bottom. */
+    html { scroll-padding-bottom: 144px; }
+    /* The public profile's action bar must not cover the end of the footer. */
+    body:has(.action-bar) footer { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+  }
+
+  /* With the on-screen keyboard up, the bottom navigation gives its space back. */
+  @media (max-width: 1023px) and (pointer: coarse) {
+    body:has(.bottom-nav):has(textarea:focus, input:not([type="checkbox"], [type="radio"], [type="file"]):focus) {
+      --bottom-nav-height: 0px;
+    }
+    body:has(textarea:focus, input:not([type="checkbox"], [type="radio"], [type="file"]):focus) .bottom-nav { display: none; }
   }
 
   * {

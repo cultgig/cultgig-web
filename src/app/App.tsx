@@ -53,6 +53,7 @@ function Shell({ wakeupState, retryWakeup }: { wakeupState: ReturnType<typeof us
       )}
       <SiteHeader />
       <OfflineBanner />
+      <AnalyticsConsentBanner />
       <div className="flex-1">
         <ErrorBoundary resetKey={pathname}>
           <Suspense fallback={<PageSkeleton />}>{route.element}</Suspense>
@@ -60,7 +61,6 @@ function Shell({ wakeupState, retryWakeup }: { wakeupState: ReturnType<typeof us
       </div>
       {!bare && route.layout !== "workspace" && <SiteFooter />}
       <LegalConsentGate />
-      <AnalyticsConsentBanner />
       <DemoModeControl />
       <Toaster richColors closeButton />
     </div>

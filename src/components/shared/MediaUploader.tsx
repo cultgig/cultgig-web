@@ -20,6 +20,8 @@ interface MediaUploaderProps {
   contextId?: string;
   multiple?: boolean;
   disabled?: boolean;
+  /** A one-line attach control, for composers. */
+  compact?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onUploaded: (media: UploadedMedia, file: File) => void | Promise<void>;
 }
@@ -44,6 +46,7 @@ export function MediaUploader({
   contextId,
   multiple = false,
   disabled = false,
+  compact = false,
   onBusyChange,
   onUploaded,
 }: MediaUploaderProps) {
@@ -146,15 +149,17 @@ export function MediaUploader({
         onDragOver={(event) => { event.preventDefault(); if (!disabled) setDragging(true); }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        className={`flex min-h-28 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-4 text-center transition-colors focus-within:ring-2 focus-within:ring-ring ${
+        className={`flex items-center justify-center rounded-xl border-dashed text-center ${compact ? "min-h-11 w-fit gap-2 border px-3" : "min-h-28 flex-col gap-2 border-2 p-4"} transition-colors focus-within:ring-2 focus-within:ring-ring ${
           disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
         } ${dragging ? "border-brand bg-brand-subtle" : "border-line hover:bg-surface-low"}`}
       >
         <CloudArrowUp size={24} aria-hidden />
-        <span className="type-label text-ink">Drop {PURPOSE_LABELS[purpose]} here or choose files</span>
-        <span className="type-caption text-ink-secondary">
-          {isImagePurpose ? "JPG, PNG or WebP" : "MP4, MOV, WebM, MP3, M4A or WAV"}
-        </span>
+        <span className="type-label text-ink">{compact ? "Attach images" : `Drop ${PURPOSE_LABELS[purpose]} here or choose files`}</span>
+        {!compact && (
+          <span className="type-caption text-ink-secondary">
+            {isImagePurpose ? "JPG, PNG or WebP" : "MP4, MOV, WebM, MP3, M4A or WAV"}
+          </span>
+        )}
         <input
           ref={inputRef}
           id={`media-upload-${purpose}`}
@@ -164,10 +169,10 @@ export function MediaUploader({
           disabled={disabled}
           onChange={onInputChange}
           className="sr-only"
-          aria-label={`Choose ${PURPOSE_LABELS[purpose]}`}
+          aria-label={compact ? `Attach images: choose ${PURPOSE_LABELS[purpose]}` : `Choose ${PURPOSE_LABELS[purpose]}`}
         />
       </label>
-      <p className="type-caption text-ink-secondary" aria-live="polite">
+      <p className={compact && totalCount === 0 ? "sr-only" : "type-caption text-ink-secondary"} aria-live="polite">
         {totalCount} of {limit.maxFiles} {PURPOSE_LABELS[purpose]}
       </p>
       <div className="space-y-2" aria-live="polite">

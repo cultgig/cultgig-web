@@ -89,7 +89,7 @@ export function WorkspaceShell({ role, children }: { role: MarketplaceRole; chil
       </main>
 
       {/* Mobile bottom navigation */}
-      <nav aria-label="Workspace" className="pb-safe fixed inset-x-0 bottom-0 z-header border-t border-line bg-surface lg:hidden">
+      <nav aria-label="Workspace" className="bottom-nav pb-safe fixed inset-x-0 bottom-0 z-header border-t border-line bg-surface lg:hidden">
         <ul className="grid grid-cols-5">
           {mobileItems.map((item) => {
             const active = isActive(pathname, item);

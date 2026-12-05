@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, CalendarBlank, Star } from "@phosphor-icons/react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -58,7 +58,10 @@ export function SectionCard({ title, description, actions, children, className }
   );
 }
 
-/** Form field wrapper: label, optional hint, and an error announced to screen readers. */
+/**
+ * Form field wrapper: label, optional hint, and an error announced to screen readers. It links
+ * the control with the field's id to the hint or error, whatever kind of control it is.
+ */
 export function Field({
   id,
   label,
@@ -76,8 +79,23 @@ export function Field({
   children: ReactNode;
   className?: string;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const messageId = error ? `${id}-error` : hint ? `${id}-hint` : null;
+  useEffect(() => {
+    const control = ref.current?.querySelector(`[id="${id}"]`);
+    if (!control) return;
+    const others = (control.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .filter((value) => value && value !== `${id}-error` && value !== `${id}-hint`);
+    const described = [...others, ...(messageId ? [messageId] : [])].join(" ");
+    if (described) control.setAttribute("aria-describedby", described);
+    else control.removeAttribute("aria-describedby");
+    if (error) control.setAttribute("aria-invalid", "true");
+    else control.removeAttribute("aria-invalid");
+    if (required && control.matches("input, textarea, select, [role=combobox]")) control.setAttribute("aria-required", "true");
+  });
   return (
-    <div className={cn("space-y-1.5", className)}>
+    <div ref={ref} className={cn("space-y-1.5", className)}>
       <Label htmlFor={id} className="type-label text-ink">
         {label}
         {required && <span className="ml-0.5 text-status-error" aria-hidden>*</span>}

@@ -65,7 +65,7 @@ function ConversationList({ threads, activeId, viewerId }: { threads: Conversati
               type="button"
               aria-pressed={filter === f}
               onClick={() => setFilter(f)}
-              className={cn("rounded-full px-3 py-1 touch:min-h-11 type-label-sm", filter === f ? "bg-brand-subtle text-brand" : "text-ink-secondary hover:bg-surface-low")}
+              className={cn("rounded-full px-3 py-1 touch:min-h-11 touch:min-w-11 type-label-sm", filter === f ? "bg-brand-subtle text-brand" : "text-ink-secondary hover:bg-surface-low")}
             >
               {f === "all" ? "All" : f === "unread" ? "Unread" : "Needs response"}
             </button>
@@ -298,7 +298,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
             {thread.isSample && <DemoBadge />}
           </div>
           <p className="truncate type-caption text-ink-secondary">
-            {thread.subject}, {categoryLabel(thread.category)}, {thread.city}
+            {thread.subject}<span className="hidden sm:inline">, {categoryLabel(thread.category)}, {thread.city}</span>
           </p>
         </div>
         <div className="flex items-center gap-1">
@@ -571,8 +571,9 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
             ))}
           </div>
         )}
-        <div className="mb-3">
+        <div className="mb-2">
           <MediaUploader
+            compact
             purpose="chatImage"
             contextId={thread.id}
             currentCount={attachments.length}
@@ -671,8 +672,8 @@ export default function MessagesPage({ conversationId }: { conversationId?: stri
 
   return (
     <div className="space-y-4">
-      <h1 className={cn("type-h1 text-ink-strong", active && "hidden lg:block")}>Messages</h1>
-      <div className="grid h-[calc(100dvh-var(--header-height)-150px)] min-h-[520px] overflow-hidden rounded-xl border border-line bg-surface lg:h-[calc(100dvh-var(--header-height)-120px)] lg:grid-cols-[320px_1fr]">
+      <h1 className={cn("type-h1 text-ink-strong", active && "sr-only lg:not-sr-only")}>Messages</h1>
+      <div className="grid h-[calc(100dvh-var(--header-height)-var(--bottom-nav-height)-80px)] min-h-96 overflow-hidden rounded-xl border border-line bg-surface lg:h-[calc(100dvh-var(--header-height)-120px)] lg:min-h-[520px] lg:grid-cols-[320px_1fr]">
         <div className={cn("min-h-0 min-w-0 border-r border-line", active && "hidden lg:block")}>
           <ConversationList threads={conversations} activeId={active?.id} viewerId={viewer.id} />
         </div>
