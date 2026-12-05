@@ -11,6 +11,7 @@ import {
   type MediaKind,
   type MediaPurpose,
 } from "../../../../src/domain/mediaLimits";
+import { UPLOADS_PAUSED_MESSAGE } from "../../../../src/domain/freeLimits";
 import { mediaUrl } from "../../../../src/domain/mediaUrl";
 import { env } from "../../config/env";
 import { logger } from "../../lib/logger";
@@ -39,6 +40,8 @@ export interface MediaCloudinaryAdapter {
   sign(params: Record<string, string | number | boolean>): string;
   getResource(publicId: string, resourceType: "image" | "video"): Promise<CloudinaryResource>;
   destroy(publicId: string, resourceType: "image" | "video"): Promise<void>;
+  /** Reachability, for the deep health check. */
+  ping?(): Promise<unknown>;
   /** Account usage for the staff dashboard. */
   usage?(): Promise<unknown>;
 }
@@ -81,6 +84,7 @@ export function configuredCloudinary(): MediaCloudinaryAdapter {
     ),
     // GET /usage on the Admin API: rate limited (500 an hour on Free), so only on demand.
     usage: () => cloudinary.api.usage() as Promise<unknown>,
+    ping: () => cloudinary.api.ping() as Promise<unknown>,
     destroy: async (publicId, resourceType) => {
       await cloudinary.uploader.destroy(publicId, { resource_type: resourceType, invalidate: true });
     },
@@ -313,7 +317,13 @@ export async function confirmMediaUpload(
   const cloudinaryAdapter = adapter ?? configuredCloudinary();
   const kind = mediaKindForMime(asset.mime);
   const resourceType = asset.resourceType as "image" | "video";
-  const resource = await cloudinaryAdapter.getResource(publicId, resourceType);
+  const resource = await cloudinaryAdapter.getResource(publicId, resourceType).catch((error: unknown) => {
+    // 420 is Cloudinary's rate limit. VERIFY: its docs don't say what an exhausted quota returns.
+    const status = Number((error as { error?: { http_code?: unknown }; http_code?: unknown })?.error?.http_code
+      ?? (error as { http_code?: unknown })?.http_code);
+    if (status === 420 || status === 429 || status >= 500) throw new DomainError("unavailable", UPLOADS_PAUSED_MESSAGE);
+    throw error;
+  });
   const durationSec = typeof resource.duration === "number" ? resource.duration : undefined;
   const durationLimit = kind ? mediaDurationLimit(asset.purpose as MediaPurpose, kind) : undefined;
   const hasValidDuration = durationLimit === undefined

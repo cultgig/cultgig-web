@@ -1,4 +1,5 @@
-import type { PostHog } from "posthog-js";
+import type { CaptureResult, PostHog } from "posthog-js";
+import { safeEventProperties, scrubPersonalData, type AnalyticsEventName, type AnalyticsProperties } from "../domain/analytics";
 
 const posthogKey = import.meta.env.VITE_POSTHOG_KEY?.trim();
 export const ANALYTICS_CONSENT_STORAGE_KEY = "cultgig.analytics-consent";
@@ -41,6 +42,17 @@ function applyConsent(posthog: PostHog) {
   else posthog.opt_out_capturing();
 }
 
+/** Last look at everything leaving, exceptions and page views included. */
+export function scrubEvent(event: CaptureResult | null): CaptureResult | null {
+  if (!event) return event;
+  return {
+    ...event,
+    properties: scrubPersonalData(event.properties),
+    ...(event.$set ? { $set: scrubPersonalData(event.$set) } : {}),
+    ...(event.$set_once ? { $set_once: scrubPersonalData(event.$set_once) } : {}),
+  };
+}
+
 export function initPostHog(): Promise<void> {
   if (!posthogKey || ["localhost", "127.0.0.1"].includes(window.location.hostname)) return Promise.resolve();
   loading ??= whenIdle()
@@ -51,6 +63,11 @@ export function initPostHog(): Promise<void> {
           api_host: import.meta.env.VITE_POSTHOG_HOST?.trim() || "https://us.i.posthog.com",
           defaults: "2026-08-30",
           opt_out_capturing_by_default: true,
+          // Autocapture and recordings would pick up names and message text from the screen.
+          autocapture: false,
+          disable_session_recording: true,
+          mask_personal_data_properties: true,
+          before_send: scrubEvent,
           capture_pageview: false,
           capture_pageleave: true,
           capture_exceptions: true,
@@ -66,15 +83,20 @@ export function initPostHog(): Promise<void> {
 }
 
 export function capturePostHogPageView(pathname: string, search: string) {
-  const url = `${window.location.origin}${pathname}${search}`;
+  // The query can carry what someone searched for.
+  void search;
+  const url = `${window.location.origin}${pathname}`;
   withClient((posthog) => posthog.capture("$pageview", { $current_url: url }));
 }
 
-export function identifyPostHogUser(
-  userId: string,
-  properties: { email?: string; displayName?: string },
-) {
-  withClient((posthog) => posthog.identify(userId, properties));
+/** The account id only: no name, email or anything else about the person. */
+export function identifyPostHogUser(userId: string) {
+  withClient((posthog) => posthog.identify(userId));
+}
+
+export function trackEvent<Name extends AnalyticsEventName>(name: Name, properties?: AnalyticsProperties[Name]) {
+  if (!isAnalyticsConsentGranted(getAnalyticsConsent())) return;
+  withClient((posthog) => posthog.capture(name, safeEventProperties(name, properties)));
 }
 
 export function resetPostHogUser() {

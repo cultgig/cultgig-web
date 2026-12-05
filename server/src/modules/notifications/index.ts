@@ -3,6 +3,7 @@ import { invalidateDashboard } from "../dashboard/cache";
 import { Resend } from "resend";
 import { Types, type ClientSession } from "mongoose";
 import { istDateOnly } from "../../../../src/domain/availability";
+import { notificationMilestone } from "../../../../src/domain/milestones";
 import { scoreGigMatch } from "../../../../src/domain/gigs";
 import { maskPreBookingMessage } from "../../../../src/domain/masking";
 import { DomainError } from "../../lib/errors";
@@ -293,6 +294,7 @@ export async function listNotifications(
     id: String(notification._id),
     userId: user.clerkUserId,
     kind: notificationKind(notification.type),
+    milestone: notificationMilestone(notification.type),
     title: notification.title,
     detail: notification.body,
     path: notification.link,

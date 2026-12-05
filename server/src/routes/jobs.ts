@@ -1,18 +1,11 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import { Router } from "express";
-import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
 import { limitPerMinute } from "../middleware/rateLimit";
 import { runDueJobs } from "../modules/jobs";
+import { checkBudgets } from "../modules/limits";
 import { paymentGatewayForRequest } from "../modules/payments/gateway";
+import { isCronSecret } from "./cronSecret";
 import { mediaAdapterForRequest } from "./media";
-
-/** Compare digests so the comparison is constant-time whatever length was sent. */
-function isCronSecret(supplied: string): boolean {
-  if (!env.CRON_SECRET) return false;
-  const digest = (value: string) => createHash("sha256").update(value).digest();
-  return timingSafeEqual(digest(supplied), digest(env.CRON_SECRET));
-}
 
 export function createJobsRouter(run: typeof runDueJobs = runDueJobs): Router {
   const router = Router();
@@ -23,6 +16,8 @@ export function createJobsRouter(run: typeof runDueJobs = runDueJobs): Router {
       return;
     }
     try {
+      // Before the run, so a gap since the last one is still visible.
+      await checkBudgets(mediaAdapterForRequest(request));
       const summary = await run(new Date(), {
         media: mediaAdapterForRequest(request),
         payments: paymentGatewayForRequest(request),

@@ -20,7 +20,7 @@ const retentionRows = [
   ["Messages", "Kept while accounts are active. After account deletion, messages are deleted or de-identified within 90 days, subject to an active dispute or legal hold."],
   ["Media and portfolio", "Kept while linked to an active profile or portfolio item. Removed items and account-deletion media are queued for removal from Cloudinary."],
   ["Support, safety and disputes", "Kept while a case is open and for any applicable legal or limitation period; the exact schedule requires legal confirmation."],
-  ["Analytics", "PostHog analytics are off unless you opt in. Retention follows the configured project setting, which must be confirmed before launch."],
+  ["Analytics", "PostHog analytics are off unless you opt in. If you opt in, we record which steps you complete, page addresses and error reports against your account id, without your name, email, phone number or messages. Retention follows the configured project setting, which must be confirmed before launch."],
 ];
 
 const legalDocs: Record<

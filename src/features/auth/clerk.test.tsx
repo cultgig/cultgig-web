@@ -37,6 +37,7 @@ vi.mock("@/lib/posthog", () => ({
   identifyPostHogUser: vi.fn(),
   resetPostHogUser: posthogReset,
   capturePostHogException: vi.fn(),
+  trackEvent: vi.fn(),
 }));
 
 const { resolveRoute } = await import("@/app/routes");

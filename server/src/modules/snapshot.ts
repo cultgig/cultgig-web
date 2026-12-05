@@ -4,6 +4,7 @@ import { Types } from "mongoose";
 import type { CategorySlug, ConversationThread, MarketplaceRole, PortfolioKind, ProposalStatus } from "../../../src/types/marketplace";
 import type { MarketplaceSnapshot } from "../../../src/services/backend/types";
 import { DomainError } from "../lib/errors";
+import { notificationMilestone } from "../../../src/domain/milestones";
 import { canPublish } from "../../../src/domain/canPublish";
 import { istDateOnly } from "../../../src/domain/availability";
 import { ApplicationModel, ArtistProfileModel, BlockedDateModel, BookingModel, ConversationModel, GigModel, InquiryModel, MessageModel, NotificationModel, OfferModel, PortfolioItemModel, ReviewModel, ServiceModel } from "../models/Marketplace";
@@ -289,6 +290,7 @@ function mapNotification(notification: Doc, user: Doc): MarketplaceSnapshot["not
   return {
     id: idOf(notification._id),
     userId: stringOf(user.clerkUserId),
+    milestone: notificationMilestone(rawType),
     kind,
     title: stringOf(notification.title),
     detail: stringOf(notification.body),

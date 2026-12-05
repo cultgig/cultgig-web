@@ -4,6 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { DemoModeControl } from "@/components/layout/DemoModeControl";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { SiteHeader } from "@/components/layout/SiteHeader";
+import { ServiceBanners } from "@/components/shared/ServiceBanners";
 import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { ErrorBoundary, PageSkeleton } from "@/components/shared/states";
 import { RouterProvider, useRouter } from "@/lib/router";
@@ -53,6 +54,7 @@ function Shell({ wakeupState, retryWakeup }: { wakeupState: ReturnType<typeof us
       )}
       <SiteHeader />
       <OfflineBanner />
+      <ServiceBanners />
       <AnalyticsConsentBanner />
       <div className="flex-1">
         <ErrorBoundary resetKey={pathname}>

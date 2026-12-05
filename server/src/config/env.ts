@@ -45,10 +45,12 @@ const environmentSchema = z.object({
   EMAIL_FROM: optionalText,
   GRIEVANCE_EMAIL: optionalText,
   CRON_SECRET: optionalText,
+  MAINTENANCE_MODE: optionalText,
   ADMIN_USER_IDS: z.string().default(""),
 });
 
-export type ServerEnvironment = Omit<z.infer<typeof environmentSchema>, "APP_URL" | "MONGODB_DB" | "CORS_ORIGINS" | "ADMIN_USER_IDS" | "TRUST_PROXY_HOPS"> & {
+export type ServerEnvironment = Omit<z.infer<typeof environmentSchema>, "APP_URL" | "MONGODB_DB" | "CORS_ORIGINS" | "ADMIN_USER_IDS" | "TRUST_PROXY_HOPS" | "MAINTENANCE_MODE"> & {
+  MAINTENANCE_MODE: boolean;
   APP_URL: string;
   MONGODB_DB: string;
   CORS_ORIGINS: string[];
@@ -106,6 +108,8 @@ if (missingProduction.length) {
 
 export const env: ServerEnvironment = {
   ...raw,
+  /** Writes answer 503 while this is on. */
+  MAINTENANCE_MODE: raw.MAINTENANCE_MODE === "true",
   APP_URL: raw.APP_URL ?? "http://localhost:3000",
   MONGODB_DB: raw.MONGODB_DB ?? "cultgig",
   CORS_ORIGINS: corsOrigins,

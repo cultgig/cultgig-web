@@ -12,7 +12,26 @@ export function setClerkSessionHandlers(handlers: {
   signOutHandler = handlers?.signOut ?? null;
 }
 
+/** During a Clerk outage a token request can hang; give up and carry on signed out. */
+export const TOKEN_TIMEOUT_MS = 8_000;
+
 export async function getClerkSessionToken(): Promise<string | null> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      requestToken(),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), TOKEN_TIMEOUT_MS);
+      }),
+    ]);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function requestToken(): Promise<string | null> {
   if (tokenGetter) return tokenGetter();
   if (typeof window === "undefined") return null;
   const clerk = (window as Window & {

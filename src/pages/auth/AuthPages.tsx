@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { clerkEnabled } from "@/config/env";
 import { FEATURED_DEMO_ACCOUNTS } from "@/data/demoSeed";
 import { toUserMessage } from "@/domain/errors";
+import { markSignupStarted } from "@/lib/funnel";
 import { embeddedAppearance } from "@/features/auth/clerkTheme";
 import { clearRoleIntent, postAuthDestination, readRedirect, readRoleIntent, rememberRedirect, rememberRoleIntent } from "@/features/auth/session";
 import { useSignOut } from "@/features/auth/useSignOut";
@@ -119,6 +120,9 @@ function ClerkSignInPage() {
 function ClerkSignUpPage() {
   const { isSignedIn } = useAuth();
   const { atRoot, redirect } = useAuthIntent("/sign-up");
+  useEffect(() => {
+    if (!isSignedIn) markSignupStarted();
+  }, [isSignedIn]);
   if (isSignedIn && atRoot) return <Navigate to={AFTER_AUTH_PATH} />;
   return (
     <AuthLayout footer={<SignUpFooter redirect={redirect} />}>
@@ -246,6 +250,13 @@ function ClerkAuthCallback() {
   if (isLoaded && !isSignedIn) return <Navigate to="/sign-in" />;
   return (
     <AuthLayout title={error ? "Sign-in didn't complete" : "Signing you in…"} description={error || "One moment."}>
+      {!error && (
+        <div className="space-y-3" aria-busy="true" aria-label="Loading your account">
+          <Skeleton className="h-9 w-3/4" />
+          <Skeleton className="h-24 rounded-lg" />
+          <Skeleton className="h-12 rounded-lg" />
+        </div>
+      )}
       {error && (
         <div className="space-y-2">
           <Button

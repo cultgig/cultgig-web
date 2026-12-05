@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { toUserMessage } from "../domain/errors";
+import { isDomainError, toUserMessage } from "../domain/errors";
 import type { Backend, MarketplaceSnapshot } from "../services/backend";
 import { identifyPostHogUser, resetPostHogUser } from "../lib/posthog";
+import { trackViewerMilestones, withAnalytics } from "../lib/funnel";
 
 const EMPTY_SNAPSHOT: MarketplaceSnapshot = {
   viewer: null,
@@ -41,24 +42,29 @@ interface MarketplaceContextValue extends MarketplaceSnapshot {
 
 const MarketplaceContext = createContext<MarketplaceContextValue | null>(null);
 
-export function MarketplaceProvider({ backend, children }: { backend: Backend; children: ReactNode }) {
+export function MarketplaceProvider({ backend: source, children }: { backend: Backend; children: ReactNode }) {
+  const backend = useMemo(() => withAnalytics(source), [source]);
   const [snapshot, setSnapshot] = useState<MarketplaceSnapshot>(EMPTY_SNAPSHOT);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pendingWrites, setPendingWrites] = useState(0);
   const requestId = useRef(0);
+  const hasData = useRef(false);
 
   const refresh = useCallback(async () => {
     const current = ++requestId.current;
     try {
       const next = await backend.market.snapshot();
       if (current === requestId.current) {
+        hasData.current = true;
         setSnapshot(next);
         setLoadError(null);
         return true;
       }
       return false;
     } catch (error) {
+      // Already showing data? Keep it; the banner offers another try.
+      if (isDomainError(error) && error.code === "unavailable" && hasData.current) return false;
       if (current === requestId.current) setLoadError(toUserMessage(error, "We couldn't load Cultgig. Check your connection and try again."));
       return false;
     } finally {
@@ -67,6 +73,7 @@ export function MarketplaceProvider({ backend, children }: { backend: Backend; c
   }, [backend]);
 
   const reset = useCallback(() => {
+    hasData.current = false;
     requestId.current += 1; // discard responses still in flight for the previous account
     setSnapshot(EMPTY_SNAPSHOT);
     setLoadError(null);
@@ -83,12 +90,13 @@ export function MarketplaceProvider({ backend, children }: { backend: Backend; c
     if (snapshot.viewer) {
       identified.current = true;
       // No roles or onboarding state here: PostHog persists person properties in the browser.
-      identifyPostHogUser(snapshot.viewer.id, { email: snapshot.viewer.email, displayName: snapshot.viewer.displayName });
+      identifyPostHogUser(snapshot.viewer.id);
+      trackViewerMilestones(snapshot.viewer, snapshot.notifications, snapshot.bookings);
     } else if (identified.current && !loading) {
       identified.current = false;
       resetPostHogUser();
     }
-  }, [snapshot.viewer, loading]);
+  }, [snapshot.viewer, snapshot.notifications, snapshot.bookings, loading]);
 
   const run = useCallback<MarketplaceContextValue["run"]>(
     async (action, options) => {

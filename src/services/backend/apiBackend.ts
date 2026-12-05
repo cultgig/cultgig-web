@@ -1,4 +1,6 @@
 import { DomainError } from "../../domain/errors";
+import { MAINTENANCE_MESSAGE, UPLOADS_PAUSED_MESSAGE } from "../../domain/freeLimits";
+import { serviceStatus } from "../../lib/serviceStatus";
 import { currentLegalConsent } from "../../domain/legalVersions";
 import {
   mediaUrl,
@@ -103,9 +105,11 @@ function uploadToCloudinary(
       }
       if (xhr.status < 200 || xhr.status >= 300 || !body?.public_id || typeof body.bytes !== "number") {
         const providerMessage = body?.error?.message ?? "";
-        if (/quota|credits|bandwidth/i.test(providerMessage)) {
-          console.warn("Cloudinary upload quota exceeded.");
-          reject(new DomainError("not_configured", "Uploads are paused for a moment — add a link instead."));
+        // VERIFY: Cloudinary doesn't document the reply for an exhausted quota, so match broadly.
+        if (xhr.status === 420 || xhr.status === 429 || xhr.status >= 500 || /quota|credits|bandwidth|limit exceeded/i.test(providerMessage)) {
+          console.warn("Cloudinary uploads unavailable.");
+          serviceStatus.pauseUploads();
+          reject(new DomainError("unavailable", UPLOADS_PAUSED_MESSAGE));
           return;
         }
         reject(new DomainError("invalid_input", "We couldn't upload that file. Check its format and size, then try again."));
@@ -196,6 +200,19 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
   let latestSnapshot: MarketplaceSnapshot | null = null;
   let latestSnapshotVersion: string | null = null;
 
+  /** Null on any failure, so the caller's RPC request (with its retry and messages) takes over. */
+  async function cachedPublicArtist(slug: string): Promise<PublicArtistResult | null> {
+    try {
+      const response = await fetcherImpl(`${baseUrl.replace(/\/+$/, "")}/public/artists/${encodeURIComponent(slug)}`, {
+        signal: AbortSignal.timeout(20_000),
+      });
+      const body = response.ok ? await response.json() as { ok?: boolean; data?: PublicArtistResult } : null;
+      return body?.ok && body.data ? body.data : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function snapshot(): Promise<MarketplaceSnapshot> {
     const result = await rpc<MarketplaceSnapshot & {
       unchanged?: boolean;
@@ -283,10 +300,14 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     getMyArtistProfile: async () => rpc("getMyArtistProfile", {}),
     saveArtistProfile: async (patch) => rpc("saveArtistProfile", toServerProfilePatch(patch)),
     checkSlug: async (slug) => rpc<SlugAvailability>("checkSlug", { slug }),
-    getPublicArtist: async (slug, cursor) => rpc<PublicArtistResult>("getPublicArtist", {
-      slug,
-      ...(cursor ? { cursor } : {}),
-    }),
+    getPublicArtist: async (slug, cursor) => {
+      // Signed-out visitors take the cacheable address; the RPC action covers everything else.
+      if (!cursor && !await tokenProvider()) {
+        const cached = await cachedPublicArtist(slug);
+        if (cached) return cached;
+      }
+      return rpc<PublicArtistResult>("getPublicArtist", { slug, ...(cursor ? { cursor } : {}) });
+    },
     updateArtistProfile: async (patch) => {
       const editable = { ...patch };
       delete editable.slug;
@@ -505,6 +526,14 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
         if (code === "invalid_input") throw new DomainError("invalid_input", message ?? "This file isn't allowed.");
         if (code === "not_found") throw new DomainError("not_found", message ?? "The upload context could not be found.");
         if (code === "unauthenticated") throw new DomainError("unauthenticated", message ?? "Sign in before uploading media.");
+        if (code === "maintenance") {
+          serviceStatus.setMaintenance(true);
+          throw new DomainError("maintenance", message ?? MAINTENANCE_MESSAGE);
+        }
+        if (code === "unavailable") {
+          serviceStatus.pauseUploads();
+          throw new DomainError("unavailable", message ?? UPLOADS_PAUSED_MESSAGE);
+        }
         throw new DomainError("not_configured", "We couldn't prepare a secure media upload.");
       }
 

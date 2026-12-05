@@ -32,6 +32,17 @@ export const IDEMPOTENT_RPC_ACTIONS = [
   "getPayoutSettings",
   "getConversationMessages",
   "cancelMedia",
+  "getGig",
+  "listSavedGigs",
+  "adminGetDispute",
+  "adminGetChatFlag",
+  "getOnboarding",
+  "getMyAvailability",
+  "getPublicAvailability",
+  "listMyInquiries",
+  "listConversations",
+  "getMessages",
+  "listNotifications",
 ] as const;
 
 const idempotentActions: ReadonlySet<string> = new Set(IDEMPOTENT_RPC_ACTIONS);

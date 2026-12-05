@@ -1,5 +1,5 @@
 import { trusted } from "../../lib/db";
-import mongoose, { Types } from "mongoose";
+import { Types } from "mongoose";
 import type {
   AdminChatFlag,
   AdminChatLine,
@@ -10,9 +10,7 @@ import type {
   AdminQuota,
   AdminReport,
 } from "../../../../src/services/backend/adminTypes";
-import { env } from "../../config/env";
 import { DomainError } from "../../lib/errors";
-import { logger } from "../../lib/logger";
 import type { AuthenticatedUser } from "../../middleware/auth";
 import {
   ArtistProfileModel,
@@ -21,7 +19,6 @@ import {
   ChatAbuseQueueModel,
   ConversationModel,
   DisputeModel,
-  JobRunModel,
   MessageModel,
   MessageOriginalModel,
   PayoutModel,
@@ -30,8 +27,9 @@ import {
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
 import { bookingConversationFilter, inTransaction, type BookingDoc } from "../bookings/lifecycle";
-import { configuredCloudinary, type MediaCloudinaryAdapter } from "../media/actions";
-import { getDailyEmailQuota, notify } from "../notifications";
+import { readQuota } from "../limits";
+import type { MediaCloudinaryAdapter } from "../media/actions";
+import { notify } from "../notifications";
 import { heldPayment } from "../payments/settle";
 import { shiftRating } from "../reviews/actions";
 
@@ -366,51 +364,6 @@ export async function setArtistHold(
 
 /* Quota dashboard ---------------------------------------------------- */
 
-async function databaseSize(): Promise<AdminQuota["database"]> {
-  try {
-    const stats = await mongoose.connection.db!.stats();
-    return { dataBytes: Number(stats.dataSize), indexBytes: Number(stats.indexSize), storageBytes: Number(stats.storageSize) };
-  } catch (error) {
-    // Some shared database tiers refuse dbStats.
-    logger.warn({ error: error instanceof Error ? error.message : "Unknown error" }, "Could not read database size.");
-    return null;
-  }
-}
-
-/** Cloudinary's documented blocks, plus `credits` if the account's plan reports it. */
-async function mediaUsage(adapter?: MediaCloudinaryAdapter): Promise<AdminQuota["media"]> {
-  try {
-    // Never reach the real service from tests.
-    const source = adapter ?? (env.NODE_ENV === "test" ? undefined : configuredCloudinary());
-    if (!source?.usage) return null;
-    const usage = await source.usage() as Record<string, { usage?: unknown; limit?: unknown; used_percent?: unknown } | undefined>;
-    return ["credits", "storage", "bandwidth", "transformations"].flatMap((name) => {
-      const block = usage[name];
-      if (typeof block?.usage !== "number") return [];
-      return [{
-        name,
-        used: block.usage,
-        limit: typeof block.limit === "number" ? block.limit : null,
-        usedPercent: typeof block.used_percent === "number" ? block.used_percent : null,
-      }];
-    });
-  } catch {
-    logger.warn("Could not read media usage.");
-    return null;
-  }
-}
-
 export async function getQuota(adapter?: MediaCloudinaryAdapter): Promise<AdminQuota> {
-  const [email, database, media, run] = await Promise.all([
-    getDailyEmailQuota(),
-    databaseSize(),
-    mediaUsage(adapter),
-    JobRunModel.findOne({ name: "runDueJobs" }).lean<{ ranAt: Date; summary: Record<string, number | "failed"> }>().exec(),
-  ]);
-  return {
-    email,
-    database,
-    media,
-    lastJobRun: run ? { ranAt: run.ranAt.toISOString(), summary: run.summary } : null,
-  };
+  return readQuota(adapter);
 }

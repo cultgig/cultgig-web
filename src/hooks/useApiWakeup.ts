@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { appConfig } from "@/config/env";
+import { serviceStatus } from "@/lib/serviceStatus";
 
 export type ApiWakeupState = "idle" | "checking" | "waking" | "stalled" | "ready";
 
@@ -41,6 +42,8 @@ export function useApiWakeup(): { state: ApiWakeupState; retry: () => void } {
           signal: controller.signal,
         });
         if (response.ok) {
+          const body = await response.json().catch(() => null) as { maintenance?: boolean } | null;
+          serviceStatus.setMaintenance(body?.maintenance === true);
           if (active) {
             setState("ready");
             if (bannerTimer !== undefined) clearTimeout(bannerTimer);

@@ -1,6 +1,8 @@
 import { appConfig } from "../../config/env";
 import { DomainError, type DomainErrorCode } from "../../domain/errors";
 import { getClerkSessionToken } from "../../features/auth/sessionToken";
+import { capturePostHogException } from "../../lib/posthog";
+import { serviceStatus } from "../../lib/serviceStatus";
 import { isIdempotentRpcAction } from "./rpcPolicy";
 
 interface RpcResponse<T> {
@@ -37,6 +39,8 @@ const DOMAIN_CODES: ReadonlySet<string> = new Set<DomainErrorCode>([
   "not_configured",
   "conflict",
   "rate_limited",
+  "unavailable",
+  "maintenance",
   "internal_error",
 ]);
 
@@ -70,6 +74,24 @@ function responseError<T>(status: number, body: RpcResponse<T> | null): Error {
       ? message
       : `The server request failed (${status}). Please try again.`,
   );
+}
+
+/** Tells the banners, and reports server faults with the id that finds them in the logs. */
+function noteFailure(action: string, response: Response, body: RpcResponse<unknown> & { requestId?: unknown } | null): void {
+  const code = body?.error?.code ?? body?.code;
+  if (code === "maintenance") {
+    serviceStatus.setMaintenance(true);
+    return;
+  }
+  if (response.status === 503 && code !== "not_configured") serviceStatus.reportUnavailable();
+  if (response.status >= 500 && code !== "not_configured") {
+    capturePostHogException(new Error(`API ${response.status} from ${action}`), {
+      requestId: typeof body?.requestId === "string" ? body.requestId : response.headers?.get("x-request-id") ?? undefined,
+      action,
+      status: response.status,
+      ...(typeof code === "string" ? { code } : {}),
+    });
+  }
 }
 
 function defaultSleep(milliseconds: number): Promise<void> {
@@ -135,7 +157,11 @@ export function createRpcClient(options: RpcClientOptions): <T>(action: string, 
           body = null;
         }
 
-        if (response.ok && body?.ok === true && "data" in body) return body.data as T;
+        if (response.ok && body?.ok === true && "data" in body) {
+          serviceStatus.reportReachable();
+          return body.data as T;
+        }
+        noteFailure(action, response, body);
         throw responseError(response.status, body);
       })();
 
@@ -161,7 +187,8 @@ export function createRpcClient(options: RpcClientOptions): <T>(action: string, 
         return await attempt(false);
       } catch (retryError) {
         if (retryError instanceof RetryableNetworkError || retryError instanceof RetryableStatusError) {
-          throw new DomainError("not_configured", "We couldn't reach the server. Please try again.");
+          serviceStatus.reportUnavailable();
+          throw new DomainError("unavailable", "We couldn't reach the server. Please try again.");
         }
         throw retryError;
       }

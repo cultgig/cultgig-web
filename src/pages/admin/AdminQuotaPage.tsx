@@ -13,6 +13,13 @@ export default function AdminQuotaPage() {
       <AdminData {...state}>
         {(quota) => (
           <div className="grid gap-4 lg:grid-cols-2">
+            <SectionCard title="Warnings" className="lg:col-span-2">
+              {quota.warnings.length ? (
+                <ul className="space-y-1">
+                  {quota.warnings.map((warning) => <li key={warning.code} className="type-body text-status-warning">{warning.message}</li>)}
+                </ul>
+              ) : <p className="type-body-sm text-ink-secondary">Everything is inside the free-plan limits.</p>}
+            </SectionCard>
             <SectionCard title="Emails today">
               <p className="type-body text-ink">{quota.email.count} of {quota.email.limit} ({quota.email.day}, IST)</p>
             </SectionCard>
