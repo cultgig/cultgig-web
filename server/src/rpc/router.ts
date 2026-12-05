@@ -61,6 +61,11 @@ function consumeHourlyLimit(key: string, limit: number, now = Date.now()): boole
   return true;
 }
 
+export function resetRpcRateLimitsForTests(): void {
+  rateWindows.clear();
+  hourWindows.clear();
+}
+
 export const rpcRouter = Router();
 
 rpcRouter.post("/", async (request, response) => {
