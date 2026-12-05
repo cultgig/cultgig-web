@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ClerkFailed, ClerkLoading, SignIn, SignUp, useAuth } from "@clerk/clerk-react";
+import { ClerkFailed, ClerkLoading, SignIn, SignUp, useAuth } from "@clerk/react";
 import { Flask } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Wordmark } from "@/components/layout/SiteHeader";

@@ -15,7 +15,7 @@
     "sync:indexes": "tsx src/scripts/syncIndexes.ts"
   },
   "dependencies": {
-    "@clerk/express": "^2.1.102",
+    "@clerk/express": "^2.1.103",
     "cloudinary": "^2.11.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",

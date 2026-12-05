@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useClerk } from "@clerk/clerk-react";
+import { useClerk } from "@clerk/react";
 import { ArrowsLeftRight, DownloadSimple, Lifebuoy, ShieldCheck, SignOut } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

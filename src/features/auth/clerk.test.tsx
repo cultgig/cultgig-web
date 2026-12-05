@@ -13,7 +13,7 @@ const clerk = vi.hoisted(() => ({
 }));
 const posthogReset = vi.hoisted(() => vi.fn());
 
-vi.mock("@clerk/clerk-react", () => ({
+vi.mock("@clerk/react", () => ({
   useAuth: () => ({ isLoaded: true, isSignedIn: Boolean(clerk.userId), userId: clerk.userId }),
   useUser: () => ({ user: clerk.userId ? { id: clerk.userId } : null }),
   useClerk: () => ({ signOut: clerk.signOut, openUserProfile: vi.fn() }),

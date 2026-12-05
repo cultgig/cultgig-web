@@ -10,7 +10,7 @@ const productionClerkFrontendApi = 'clerk.cultgig.com';
 
 function frontendApiHost(publishableKey: string | undefined): string | undefined {
 	if (!publishableKey) return undefined;
-	const match = publishableKey.match(/^pk_(?:test|live)_(.+)\$$/);
+	const match = publishableKey.match(/^pk_(?:test|live)_([A-Za-z0-9+/_-]+={0,2})\$?$/);
 	if (!match) throw new Error('VITE_CLERK_PUBLISHABLE_KEY is not a valid Clerk publishable key.');
 	const host = Buffer.from(match[1], 'base64').toString('utf8').replace(/\$$/, '').toLowerCase();
 	if (!/^(?:[a-z0-9-]+\.)*[a-z0-9-]+$/.test(host)) {

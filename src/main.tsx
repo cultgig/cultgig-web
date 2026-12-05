@@ -1,6 +1,6 @@
 import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ClerkProvider } from "@clerk/clerk-react";
+import { ClerkProvider } from "@clerk/react";
 import App from "./app/App";
 import { appConfig, clerkEnabled } from "./config/env";
 import { buildClerkAppearance, clerkLocalization } from "./features/auth/clerkTheme";

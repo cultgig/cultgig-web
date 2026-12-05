@@ -1,4 +1,4 @@
-import { useClerk } from "@clerk/clerk-react";
+import { useClerk } from "@clerk/react";
 import { toast } from "sonner";
 import { clerkEnabled } from "@/config/env";
 import { useRouter } from "@/lib/router";

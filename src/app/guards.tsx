@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ClerkFailed, useAuth, useUser } from "@clerk/clerk-react";
+import { ClerkFailed, useAuth, useUser } from "@clerk/react";
 import { PaintBrush } from "@phosphor-icons/react";
 import { WorkspaceShell } from "@/components/layout/WorkspaceShell";
 import { ErrorState, PageSkeleton } from "@/components/shared/states";
