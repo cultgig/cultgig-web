@@ -74,7 +74,10 @@ export function configuredCloudinary(): MediaCloudinaryAdapter {
     apiKey: env.CLOUDINARY_API_KEY,
     sign: (params) => cloudinary.utils.api_sign_request(params, env.CLOUDINARY_API_SECRET!),
     getResource: async (publicId, resourceType) => (
-      cloudinary.api.resource(publicId, { resource_type: resourceType }) as Promise<CloudinaryResource>
+      cloudinary.api.resource(publicId, {
+        resource_type: resourceType,
+        ...(resourceType === "video" ? { media_metadata: true } : {}),
+      }) as Promise<CloudinaryResource>
     ),
     // GET /usage on the Admin API: rate limited (500 an hour on Free), so only on demand.
     usage: () => cloudinary.api.usage() as Promise<unknown>,
