@@ -413,8 +413,11 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc("markAllRead", {});
     },
     getEmailQuota: async () => rpc("getEmailQuota", {}),
-    submitReview: async (bookingId, ratings, text) => {
-      await rpc("submitReview", { bookingId, ratings, text });
+    submitReview: async (bookingId, rating, text) => rpc("submitReview", { bookingId, rating, text }),
+    listMyReviews: async (cursor) => rpc("listMyReviews", { cursor }),
+    replyToReview: async (reviewId, text) => rpc("replyToReview", { reviewId, text }),
+    reportReview: async (reviewId, reason) => {
+      await rpc("reportReview", { reviewId, reason });
     },
     report: async (params) => {
       await rpc("report", params);

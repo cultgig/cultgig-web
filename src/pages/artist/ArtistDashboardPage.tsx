@@ -7,6 +7,7 @@ import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { PageHeader, SectionCard, StatTile } from "@/components/shared/primitives";
 import { EmptyState } from "@/components/shared/states";
 import { formatPaise } from "@/domain/money";
+import { ReviewSummaryCard } from "@/features/reviews/ReviewSummaryCard";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
@@ -117,6 +118,8 @@ export default function ArtistDashboardPage() {
           </SectionCard>
         </div>
       </div>
+
+      <ReviewSummaryCard />
 
       <SectionCard title="Recent notifications" actions={<Link to="/notifications" className="type-label text-brand">All</Link>}>
         {notifications.length ? (

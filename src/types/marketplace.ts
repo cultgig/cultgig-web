@@ -451,6 +451,8 @@ export interface Review {
   ratings: ReviewRatings;
   text: string;
   status: "published" | "reported" | "removed";
+  reply?: string;
+  repliedAt?: string;
   isSample: boolean;
   createdAt: string;
 }

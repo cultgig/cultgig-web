@@ -26,7 +26,6 @@ import type {
   CategorySlug,
   ReportTargetType,
   Review,
-  ReviewRatings,
   ServicePackage,
   SupportTicket,
   UserAccount,
@@ -224,7 +223,28 @@ export interface PublicArtistReview {
   reviewerName: string;
   rating: number;
   text: string;
+  /** The artist's public reply, empty if there isn't one. */
+  reply: string;
   createdAt: string;
+}
+
+export interface ReviewCursor {
+  createdAt: string;
+  id: string;
+}
+
+/** A review as the reviewed artist sees it. */
+export interface MyReview extends PublicArtistReview {
+  repliedAt: string | null;
+  /** Waiting for staff; still public. */
+  reported: boolean;
+}
+
+export interface ArtistReviewsPage {
+  ratingAvg: number;
+  ratingCount: number;
+  items: MyReview[];
+  nextCursor: ReviewCursor | null;
 }
 
 export type PublicArtistProfile = Omit<
@@ -665,7 +685,10 @@ export interface MarketplaceApi {
   getEmailQuota(): Promise<{ day: string; count: number; limit: number }>;
 
   // Trust & safety
-  submitReview(bookingId: string, ratings: ReviewRatings, text: string): Promise<void>;
+  submitReview(bookingId: string, rating: number, text: string): Promise<{ reviewId: string; masked: boolean }>;
+  listMyReviews(cursor?: ReviewCursor): Promise<ArtistReviewsPage>;
+  replyToReview(reviewId: string, text: string): Promise<MyReview>;
+  reportReview(reviewId: string, reason: string): Promise<void>;
   report(params: { targetType: ReportTargetType; targetId: string; reason: string; details: string }): Promise<void>;
   blockUser(userId: string): Promise<void>;
   createSupportTicket(ticket: Omit<SupportTicket, "id" | "status" | "createdAt" | "userId">): Promise<SupportTicket>;

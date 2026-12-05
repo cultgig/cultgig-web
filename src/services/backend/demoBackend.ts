@@ -8,6 +8,9 @@
  *
  * What it never does: send email, collect or simulate a successful payment, or claim to be secure.
  */
+import { assertRating, canWriteReply, publicReviewText, REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_PAGE_SIZE, REVIEW_TEXT_MAX } from "@/domain/reviews";
+import type { MyReview } from "./types";
+import type { Review } from "@/types/marketplace";
 import { DEMO_DATA_VERSION, createDemoSeed, defaultSettings, type DemoDatabase } from "../../data/demoSeed";
 import { assertApplicationDraft, COVER_NOTE_MAX, DAILY_APPLICATION_LIMIT } from "../../domain/applications";
 import { OFFER_EXPIRY_HOURS } from "../../domain/timers";
@@ -111,6 +114,17 @@ async function sha256(text: string): Promise<string> {
 function slugify(text: string): string {
   return text.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "artist";
 }
+
+const demoMyReview = (review: Review): MyReview => ({
+  id: review.id,
+  reviewerName: "Verified client",
+  rating: review.ratings.overall,
+  text: review.text,
+  reply: review.reply ?? "",
+  createdAt: review.createdAt,
+  repliedAt: review.repliedAt ?? null,
+  reported: review.status === "reported",
+});
 
 function clean(text: string, max = 4000): string {
   return text.replace(/\u0000/g, "").trim().slice(0, max);
@@ -474,6 +488,13 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     return thread;
   }
 
+  function ownDemoReview(db: DemoDatabase, reviewId: string, viewer: UserAccount) {
+    const profile = db.artistProfiles.find((a) => a.ownerUserId === viewer.id);
+    const review = db.reviews.find((r) => r.id === reviewId && r.artistProfileId === profile?.id && r.status !== "removed");
+    if (!review) throw new DomainError("not_found", "Review not found.");
+    return review;
+  }
+
   function findBooking(db: DemoDatabase, bookingId: string, viewer: UserAccount): BookingRecord {
     const booking = db.bookings.find((b) => b.id === bookingId);
     if (!booking || !bookingRoleFor(booking, viewer.id)) throw new DomainError("not_found", "Booking not found.");
@@ -586,7 +607,9 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     const artists = ownedArtistView && !publicArtists.some((artist) => artist.id === ownedArtistView.id)
       ? [...publicArtists, ownedArtistView]
       : publicArtists;
-    const publishedReviews = db.reviews.filter((r) => r.status === "published");
+    const publishedReviews = db.reviews
+      .filter((r) => r.status !== "removed")
+      .map((r) => ({ ...r, status: "published" as const }));
 
     if (!viewer) {
       return {
@@ -1120,7 +1143,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       }
       const { ownerUserId: _ownerUserId, isSample: _isSample, published: _published, publishGate: _publishGate, tattooHygieneConfirmedAt: _tattooConfirmed, slugChangedAt: _slugChangedAt, ...publicProfile } = profile;
       const artistReviews = db.reviews
-        .filter((review) => review.artistProfileId === profile.id && review.status === "published")
+        .filter((review) => review.artistProfileId === profile.id && review.status !== "removed")
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       const ratingAvg = artistReviews.length
         ? Math.round((artistReviews.reduce((sum, review) => sum + review.ratings.overall, 0) / artistReviews.length) * 10) / 10
@@ -1154,6 +1177,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           reviewerName: "Verified client",
           rating: review.ratings.overall,
           text: review.text,
+          reply: review.reply ?? "",
           createdAt: review.createdAt,
         })),
         nextCursor: filteredReviews.length > page.length && last
@@ -2444,31 +2468,79 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
 
     /* Trust & safety ---------------------------------------------- */
 
-    async submitReview(bookingId, ratings, text) {
-      mutate((db, viewer) => {
+    async submitReview(bookingId, rating, text) {
+      return mutate((db, viewer) => {
         const booking = findBooking(db, bookingId, viewer);
         if (booking.clientUserId !== viewer.id) throw new DomainError("forbidden", "Only the client on this booking can review the artist.");
         if (booking.status !== "completed") throw new DomainError("invalid_transition", "You can review once the booking is completed.");
-        if (db.reviews.some((r) => r.bookingId === bookingId && r.reviewerUserId === viewer.id)) {
+        if (db.reviews.some((r) => r.bookingId === bookingId)) {
           throw new DomainError("duplicate", "You've already reviewed this booking.");
         }
-        const values = Object.values(ratings);
-        if (!values.every((v) => Number.isInteger(v) && v >= 1 && v <= 5)) throw new DomainError("invalid_input", "Rate every category from 1 to 5.");
-        if (text.trim().length < 20) throw new DomainError("invalid_input", "Write at least 20 characters about your experience.");
+        assertRating(rating);
+        const safe = publicReviewText(text, REVIEW_TEXT_MAX);
         const parts = viewer.displayName.trim().split(/\s+/);
+        const reviewId = id("review");
         db.reviews.unshift({
-          id: id("review"),
+          id: reviewId,
           bookingId,
           reviewerUserId: viewer.id,
           reviewerName: parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : parts[0],
           artistProfileId: booking.artistProfileId,
-          ratings,
-          text: clean(text, 2000),
+          ratings: { overall: rating, professionalism: rating, communication: rating, quality: rating, punctuality: rating },
+          text: safe.text,
           status: "published",
           isSample: false,
           createdAt: now(),
         });
-        notify(db, booking.artistUserId, "review", `New review from ${viewer.displayName}`, `${ratings.overall}/5 for ${booking.title}`, `/artists/${booking.artistSlug}`);
+        notify(db, booking.artistUserId, "review", "New review", `A client rated you ${rating} out of 5.`, "/artist/reviews");
+        return { reviewId, masked: safe.masked };
+      });
+    },
+
+    async listMyReviews(cursor) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      const profile = viewer ? db.artistProfiles.find((a) => a.ownerUserId === viewer.id) : undefined;
+      if (!profile) throw new DomainError("forbidden", "Switch to your artist account to see reviews.");
+      const mine = db.reviews
+        .filter((r) => r.artistProfileId === profile.id && r.status !== "removed")
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+      const rest = cursor
+        ? mine.filter((r) => r.createdAt < cursor.createdAt || (r.createdAt === cursor.createdAt && r.id < cursor.id))
+        : mine;
+      const page = rest.slice(0, REVIEW_PAGE_SIZE);
+      const last = page.at(-1);
+      return {
+        ratingAvg: mine.length ? mine.reduce((sum, r) => sum + r.ratings.overall, 0) / mine.length : 0,
+        ratingCount: mine.length,
+        items: page.map(demoMyReview),
+        nextCursor: rest.length > page.length && last ? { createdAt: last.createdAt, id: last.id } : null,
+      };
+    },
+
+    async replyToReview(reviewId, text) {
+      return mutate((db, viewer) => {
+        const review = ownDemoReview(db, reviewId, viewer);
+        const safe = publicReviewText(text, REPLY_TEXT_MAX);
+        if (!safe.text) throw new DomainError("invalid_input", "Write your reply first.");
+        const at = now();
+        if (!canWriteReply(review.repliedAt ? new Date(review.repliedAt) : null, new Date(at))) {
+          throw new DomainError("invalid_transition", "A reply can only be edited for 24 hours after you post it.");
+        }
+        review.reply = safe.text;
+        review.repliedAt ??= at;
+        return demoMyReview(review);
+      });
+    },
+
+    async reportReview(reviewId, reason) {
+      mutate((db, viewer) => {
+        const review = ownDemoReview(db, reviewId, viewer);
+        if (reason.trim().length < 5) throw new DomainError("invalid_input", `Say what's wrong in 5 to ${REPORT_REASON_MAX} characters.`);
+        if (review.status === "reported") return;
+        review.status = "reported";
+        db.reports.unshift({ id: id("report"), reporterUserId: viewer.id, targetType: "review", targetId: reviewId, reason: "Review reported by artist", details: clean(reason, REPORT_REASON_MAX), status: "open", createdAt: now() });
+        audit(db, viewer.id, "report.created", "review", reviewId);
       });
     },
 

@@ -70,7 +70,7 @@ export function activeFilterCount(f: ArtistFilters): number {
 }
 
 function ratingFor(reviews: Review[], artistId: string): number {
-  const mine = reviews.filter((r) => r.artistProfileId === artistId && r.status === "published");
+  const mine = reviews.filter((r) => r.artistProfileId === artistId && r.status !== "removed");
   return mine.length ? mine.reduce((s, r) => s + r.ratings.overall, 0) / mine.length : 0;
 }
 

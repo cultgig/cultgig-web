@@ -326,6 +326,7 @@ describe("cancellation, disputes and the staff area", () => {
     adminDecideDispute: { outcome: "release", bookingId: ID, note: "" },
     adminListReports: { queue: "reports" },
     adminResolveReport: { reportId: ID },
+    adminDecideReview: { reportId: ID, hide: true },
     adminReviewTattooProfile: { reportId: ID, approve: true },
     adminListChatFlags: {},
     adminGetChatFlag: { flagId: ID },

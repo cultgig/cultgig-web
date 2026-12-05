@@ -28,14 +28,23 @@ function Queue({ queue, title }: { queue: "reports" | "tattoo"; title: string })
                     <TableCell>
                       {report.artistSlug ? <Link to={`/artists/${report.artistSlug}`} className="text-brand underline">{report.artistName}</Link>
                         : report.targetType === "booking" ? <Link to={`/admin/disputes/${report.targetId}`} className="text-brand underline">Booking</Link>
-                          : `${report.targetType} ${report.targetId}`}
+                          : report.review ? `Review, ${report.review.rating}/5` : `${report.targetType} ${report.targetId}`}
                     </TableCell>
-                    <TableCell className="max-w-md whitespace-pre-wrap">{report.reason}: {report.details}</TableCell>
+                    <TableCell className="max-w-md whitespace-pre-wrap">
+                      {report.reason}: {report.details}
+                      {report.review && <p className="mt-1 text-ink-secondary">Review: {report.review.text || "(no text)"}</p>}
+                      {report.review?.reply && <p className="text-ink-secondary">Reply: {report.review.reply}</p>}
+                    </TableCell>
                     <TableCell>
                       {queue === "tattoo" ? (
                         <div className="flex gap-2">
                           <Button size="sm" onClick={() => act((b) => b.admin.reviewTattooProfile(report.reportId, true), "Approved")}>Approve</Button>
                           <Button size="sm" variant="outline" onClick={() => act((b) => b.admin.reviewTattooProfile(report.reportId, false), "Profile paused")}>Reject and pause</Button>
+                        </div>
+                      ) : report.review ? (
+                        <div className="flex gap-2">
+                          <Button size="sm" onClick={() => act((b) => b.admin.decideReview(report.reportId, false), "Review kept")}>Keep review</Button>
+                          <Button size="sm" variant="outline" onClick={() => act((b) => b.admin.decideReview(report.reportId, true), "Review hidden")}>Hide review</Button>
                         </div>
                       ) : (
                         <Button size="sm" variant="outline" onClick={() => act((b) => b.admin.resolveReport(report.reportId), "Closed")}>Close</Button>

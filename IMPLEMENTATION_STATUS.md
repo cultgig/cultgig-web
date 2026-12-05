@@ -27,6 +27,7 @@ Legend: ✅ done and tested · 🧪 done in demo mode (needs the API backend for
 | Razorpay payments (test mode) | ✅ tested · ⏳ | Server orders, signed webhooks, late-payment refunds and reconciliation. Not yet run against Razorpay: the test key pair is rejected. See `docs/PAYMENTS_TEST.md` |
 | Payouts and earnings | ✅ tested against fakes · ⏳ | Manual and Razorpay Route modes, earnings page, commission statement (`docs/PAYOUTS.md`). Set `PAYOUT_DATA_KEY` |
 | Cancellation, refunds, disputes, staff area | ✅ tested against fakes · ⏳ | `/admin`, `docs/CANCELLATION_DISPUTES.md`. Client-side refund preview not built |
+| Reviews (artist side, submit rule, staff keep/hide) | ✅ tested | `/artist/reviews`. Client submit form is basic; the full one comes with the client pack |
 | Live payments and payouts | ⛔ | Needs provider approval (Razorpay Route / Cashfree Easy Split). Live keys are refused unless `PAYMENTS_ENABLED=true` |
 | PostHog | ✅ | SDK integration supports page views, identity and exception capture; requires `VITE_POSTHOG_KEY` at runtime. |
 | Cloudinary | ⏳ | Server-side signing/upload integration is still needed; credentials belong in server environment variables. |

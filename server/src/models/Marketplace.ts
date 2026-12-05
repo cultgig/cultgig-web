@@ -594,10 +594,12 @@ const reviewSchema = new Schema({
   rating: { type: Number, required: true, min: 1, max: 5, validate: Number.isInteger },
   text: { type: String, default: "", maxlength: 1_000 },
   artistReply: { type: String, default: "", maxlength: 600 },
+  /** When the reply was first posted; editing closes 24 hours later. */
+  artistRepliedAt: { type: Date, default: null },
   status: { type: String, enum: ["visible", "hidden", "reported"], default: "visible" },
 }, timestamped);
 reviewSchema.index({ bookingId: 1 }, { unique: true });
-reviewSchema.index({ artistId: 1, status: 1, createdAt: -1 });
+reviewSchema.index({ artistId: 1, status: 1, createdAt: -1, _id: -1 });
 export const ReviewModel = models.Review ?? model("Review", reviewSchema, "reviews");
 
 const notificationSchema = new Schema({

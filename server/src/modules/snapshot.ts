@@ -1,3 +1,4 @@
+import { SHOWN_REVIEW_STATUSES } from "../../../src/domain/reviews";
 import { Types } from "mongoose";
 import type { CategorySlug, ConversationThread, MarketplaceRole, PortfolioKind, ProposalStatus } from "../../../src/types/marketplace";
 import type { MarketplaceSnapshot } from "../../../src/services/backend/types";
@@ -346,8 +347,8 @@ async function latestSnapshotVersion(
     latestTimestamp(ArtistProfileModel.findOne(profileQuery).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec()),
     latestTimestamp(GigModel.findOne(gigQuery).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec()),
     latestTimestamp(ReviewModel.findOne(role === "client" && viewerId
-      ? { $or: [{ status: "visible" }, { clientId: viewerId }] }
-      : { status: "visible" }).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec()),
+      ? { $or: [{ status: { $in: SHOWN_REVIEW_STATUSES } }, { clientId: viewerId }] }
+      : { status: { $in: SHOWN_REVIEW_STATUSES } }).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec()),
     viewerId
       ? latestTimestamp(ConversationModel.findOne({ participants: viewerId }).sort({ updatedAt: -1, _id: -1 }).select("updatedAt").lean().exec())
       : Promise.resolve(0),
@@ -424,8 +425,8 @@ export async function buildSnapshot(
       ? NotificationModel.find({ userId: viewerId }).sort({ createdAt: -1 }).limit(100).lean().exec()
       : Promise.resolve([]),
     ReviewModel.find(viewerId && options.role !== "public"
-      ? { $or: [{ status: "visible" }, { clientId: viewerId }] }
-      : { status: "visible" }).sort({ createdAt: -1 }).limit(500).lean().exec(),
+      ? { $or: [{ status: { $in: SHOWN_REVIEW_STATUSES } }, { clientId: viewerId }] }
+      : { status: { $in: SHOWN_REVIEW_STATUSES } }).sort({ createdAt: -1 }).limit(500).lean().exec(),
     viewerId && options.role !== "public"
       ? NotificationModel.countDocuments({ userId: viewerId, readAt: null }).exec()
       : Promise.resolve(0),
@@ -768,18 +769,22 @@ export async function buildSnapshot(
   const snapshotReviews: MarketplaceSnapshot["reviews"] = reviews.filter((row) => {
     const review = asDoc(row);
     return idOf(review.clientId) === idOf(viewer._id)
-      || (review.status === "visible" && usersById.get(idOf(review.artistId))?.status === "active");
+      || (review.status !== "hidden" && usersById.get(idOf(review.artistId))?.status === "active");
   }).map((row) => {
     const review = asDoc(row);
     const rating = numberOf(review.rating);
     const reviewer = usersById.get(idOf(review.clientId)) ?? {};
     const artistProfile = profileByArtistUserId.get(idOf(review.artistId)) ?? {};
-    const status = review.status === "visible" ? "published" : review.status === "reported" ? "reported" : "removed";
+    // That an artist has reported a review is between them and staff.
+    const status = review.status === "hidden" ? "removed" : "published";
+    // Everyone else sees a verified client, not who it was or which booking.
+    const mine = idOf(review.clientId) === idOf(viewer._id);
+    const participant = mine || idOf(review.artistId) === idOf(viewer._id);
     return {
       id: idOf(review._id),
-      bookingId: idOf(review.bookingId),
-      reviewerUserId: stringOf(reviewer.clerkUserId),
-      reviewerName: stringOf(reviewer.name),
+      bookingId: participant ? idOf(review.bookingId) : "",
+      reviewerUserId: mine ? stringOf(reviewer.clerkUserId) : "",
+      reviewerName: participant ? stringOf(reviewer.name) : "Verified client",
       artistProfileId: idOf(artistProfile._id),
       ratings: { overall: rating, professionalism: rating, communication: rating, quality: rating, punctuality: rating },
       text: stringOf(review.text),

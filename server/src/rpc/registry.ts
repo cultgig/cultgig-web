@@ -115,6 +115,7 @@ import {
   listHeldArtists,
   listReports,
   resolveChatFlag,
+  decideReview,
   resolveReport,
   reviewTattooProfile,
   setArtistHold,
@@ -123,6 +124,8 @@ import { cancelBooking } from "../modules/bookings/cancel";
 import { openDispute, respondToDispute } from "../modules/disputes/actions";
 import { decideDispute } from "../modules/disputes/decide";
 import type { MediaCloudinaryAdapter } from "../modules/media/actions";
+import { REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_TEXT_MAX } from "../../../src/domain/reviews";
+import { listMyReviews, replyToReview, reportReview, submitReview } from "../modules/reviews/actions";
 
 export type RpcRole = MarketplaceRole | "admin" | "public";
 
@@ -758,6 +761,15 @@ const actions = [
     input: actionObject({ reportId: objectId }),
     async handler(context, input) {
       return resolveReport(requireUser(context), input.reportId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "adminDecideReview",
+    roles: ["admin"],
+    input: actionObject({ reportId: objectId, hide: z.boolean() }),
+    async handler(context, input) {
+      return decideReview(requireUser(context), input.reportId, input.hide);
     },
     write: true,
   }),
@@ -1571,20 +1583,37 @@ const actions = [
   defineAction({
     name: "submitReview",
     roles: ["client"],
-    input: actionObject({
-      bookingId: objectId,
-      ratings: actionObject({
-        overall: z.number().int().min(1).max(5),
-        professionalism: z.number().int().min(1).max(5),
-        communication: z.number().int().min(1).max(5),
-        quality: z.number().int().min(1).max(5),
-        punctuality: z.number().int().min(1).max(5),
-      }),
-      text: text(1_000),
-    }),
+    input: actionObject({ bookingId: objectId, rating: z.number().int().min(1).max(5), text: text(REVIEW_TEXT_MAX) }),
     async handler(context, input) {
-      await assertOwnsBooking(input.bookingId, requireUser(context), true);
-      return unavailable();
+      const user = requireUser(context);
+      await assertOwnsBooking(input.bookingId, user, true);
+      return submitReview(user, input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "listMyReviews",
+    roles: ["artist"],
+    input: actionObject({ cursor: actionObject({ createdAt: z.string().datetime(), id: objectId }).optional() }),
+    async handler(context, input) {
+      return listMyReviews(requireUser(context), input.cursor);
+    },
+  }),
+  defineAction({
+    name: "replyToReview",
+    roles: ["artist"],
+    input: actionObject({ reviewId: objectId, text: requiredText(REPLY_TEXT_MAX) }),
+    async handler(context, input) {
+      return replyToReview(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "reportReview",
+    roles: ["artist"],
+    input: actionObject({ reviewId: objectId, reason: requiredText(REPORT_REASON_MAX) }),
+    async handler(context, input) {
+      return reportReview(requireUser(context), input);
     },
     write: true,
   }),

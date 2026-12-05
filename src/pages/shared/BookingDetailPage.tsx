@@ -1,3 +1,4 @@
+import { REVIEW_TEXT_MAX } from "@/domain/reviews";
 import { useEffect, useState } from "react";
 import { ChatCircleText, CheckCircle, Circle, EnvelopeSimple, Lifebuoy, LockSimple, MapPin, MinusCircle, Phone, Star, XCircle } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,7 @@ import { cn } from "@/lib/utils";
 import type { Backend } from "@/services/backend";
 import type { BookingDetails } from "@/services/backend/types";
 import { useMarketplace } from "@/state/MarketplaceContext";
-import type { BookingLifecycleStatus, ReviewRatings } from "@/types/marketplace";
+import type { BookingLifecycleStatus } from "@/types/marketplace";
 import { formatDate, formatRelative, formatTime24 } from "@/utils/format";
 
 const TIMELINE_STEPS = BOOKING_HAPPY_PATH.filter((status) => !["inquiry", "proposal_received", "negotiating"].includes(status));
@@ -76,22 +77,19 @@ function Timeline({ booking }: { booking: BookingDetails }) {
 
 function ReviewForm({ bookingId, artistName }: { bookingId: string; artistName: string }) {
   const { run } = useMarketplace();
-  const [ratings, setRatings] = useState<ReviewRatings>({ overall: 0, professionalism: 0, communication: 0, quality: 0, punctuality: 0 });
+  const [rating, setRating] = useState(0);
   const [text, setText] = useState("");
   const [error, setError] = useState("");
   const submit = async () => {
-    if (Object.values(ratings).some((value) => value === 0)) return setError("Rate every category.");
-    if (text.trim().length < 20) return setError("Write at least 20 characters.");
+    if (rating === 0) return setError("Choose a star rating.");
     setError("");
-    await run((b) => b.market.submitReview(bookingId, ratings, text), { success: "Thanks, your review is published" });
+    await run((b) => b.market.submitReview(bookingId, rating, text), { success: "Thanks, your review is published" });
   };
   return (
     <SectionCard title={`Review ${artistName}`} description="Only clients with a completed booking can leave a review. It appears on the artist's profile as a verified booking.">
       <div className="space-y-3">
-        {(["overall", "professionalism", "communication", "quality", "punctuality"] as const).map((key) => (
-          <RatingInput key={key} id={`rate-${key}`} label={key[0].toUpperCase() + key.slice(1)} value={ratings[key]} onChange={(value) => setRatings((previous) => ({ ...previous, [key]: value }))} />
-        ))}
-        <Textarea rows={4} value={text} onChange={(event) => setText(event.target.value)} aria-label="Written feedback" placeholder="What went well? What should other clients know?" />
+        <RatingInput id="rate-overall" label="Rating" value={rating} onChange={setRating} />
+        <Textarea rows={4} maxLength={REVIEW_TEXT_MAX} value={text} onChange={(event) => setText(event.target.value)} aria-label="Written feedback" placeholder="What went well? What should other clients know?" />
         {error && <p role="alert" className="type-caption text-status-error">{error}</p>}
         <Button onClick={() => void submit()}>
           <Star aria-hidden /> Publish review

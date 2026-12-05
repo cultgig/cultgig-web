@@ -25,12 +25,14 @@ import {
   MessageOriginalModel,
   PayoutModel,
   ReportModel,
+  ReviewModel,
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
-import { bookingConversationFilter, type BookingDoc } from "../bookings/lifecycle";
+import { bookingConversationFilter, inTransaction, type BookingDoc } from "../bookings/lifecycle";
 import { configuredCloudinary, type MediaCloudinaryAdapter } from "../media/actions";
 import { getDailyEmailQuota, notify } from "../notifications";
 import { heldPayment } from "../payments/settle";
+import { shiftRating } from "../reviews/actions";
 
 /** The staff area's reads and writes. Callers are admins (see the registry); writes are audited. */
 
@@ -170,19 +172,27 @@ export async function listReports(queue: "reports" | "tattoo", after?: string): 
     ...afterId(after),
   }).sort({ _id: 1 }).limit(PAGE_SIZE + 1).lean().exec();
   const page = rows.slice(0, PAGE_SIZE);
-  const [names, profiles] = await Promise.all([
+  const [names, profiles, reviews] = await Promise.all([
     namesOf(page.map((row) => row.reporterId)),
     ArtistProfileModel.find({ _id: { $in: page.filter((row) => row.targetType === "artist_profile").map((row) => row.targetId) } })
       .select("displayName slug")
       .lean()
       .exec(),
+    ReviewModel.find({ _id: { $in: page.filter((row) => row.targetType === "review").map((row) => row.targetId) } })
+      .select("rating text artistReply")
+      .lean<{ _id: Types.ObjectId; rating: number; text: string; artistReply: string }[]>()
+      .exec(),
   ]);
+  const reviewsById = new Map(reviews.map((review) => [String(review._id), review]));
   const byId = new Map(profiles.map((profile) => [String(profile._id), profile]));
   return paged(rows, page.map((row) => ({
     reportId: String(row._id),
     reporterName: names.get(String(row.reporterId)) ?? "",
     targetType: String(row.targetType),
     targetId: String(row.targetId),
+    review: reviewsById.has(String(row.targetId))
+      ? (({ rating, text, artistReply }) => ({ rating, text, reply: artistReply }))(reviewsById.get(String(row.targetId))!)
+      : null,
     reason: String(row.reason),
     details: String(row.details ?? ""),
     at: row.createdAt.toISOString(),
@@ -203,12 +213,39 @@ async function closeReport(admin: AuthenticatedUser, reportId: string, action: s
 }
 
 export async function resolveReport(admin: AuthenticatedUser, reportId: string): Promise<{ resolved: true }> {
+  if (await ReportModel.exists({ _id: oid(reportId), targetType: "review", status: "open" })) {
+    throw new DomainError("invalid_input", "Decide whether to keep or hide the review.");
+  }
   const report = await closeReport(admin, reportId, "report.resolved");
   // A client's report froze the payout; let the next job run look again.
   if (report.targetType === "booking") {
     await PayoutModel.updateOne({ bookingId: report.targetId, status: "releasable" }, { $set: { nextAttemptAt: null } }).exec();
   }
   return { resolved: true };
+}
+
+/** Only staff can hide a review. The average moves in the same transaction. */
+export async function decideReview(admin: AuthenticatedUser, reportId: string, hide: boolean): Promise<{ hidden: boolean }> {
+  await inTransaction(async (session) => {
+    const report = await ReportModel.findOneAndUpdate(
+      { _id: oid(reportId), targetType: "review", status: "open" },
+      { $set: { status: "resolved", resolvedBy: oid(admin.id) } },
+      { returnDocument: "after", session },
+    ).lean<{ targetId: Types.ObjectId }>().exec();
+    if (!report) throw new DomainError("conflict", "That report is already closed.");
+    const review = await ReviewModel.findById(report.targetId).session(session).exec();
+    if (!review) throw new DomainError("not_found", "Review not found.");
+    if (review.status !== "hidden") {
+      review.status = hide ? "hidden" : "visible";
+      await review.save({ session });
+      if (hide) await shiftRating(review.artistId, review.rating, "remove", session);
+    }
+    await AuditLogModel.create(
+      [{ actorId: oid(admin.id), action: "review.decided", targetType: "review", targetId: review._id, meta: { hide } }],
+      { session },
+    );
+  });
+  return { hidden: hide };
 }
 
 export async function reviewTattooProfile(admin: AuthenticatedUser, reportId: string, approve: boolean): Promise<{ approved: boolean }> {

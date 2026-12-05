@@ -5,6 +5,8 @@ import {
   RESERVED_ARTIST_SLUGS,
   isValidArtistSlug,
 } from "../../../../src/domain/artistSlug";
+import { SHOWN_REVIEW_STATUSES } from "../../../../src/domain/reviews";
+import { reviewsAfter } from "../reviews/actions";
 import { canPublish, type PublishProfile, type PublishService } from "../../../../src/domain/canPublish";
 import { addCalendarDays, isDateBookable, istDateOnly } from "../../../../src/domain/availability";
 import {
@@ -482,14 +484,6 @@ export async function getPublicArtist(
 
   const start = istDateOnly(now);
   const end = addCalendarDays(start, 59);
-  const cursorClause = input.cursor
-    ? {
-        $or: [
-          { createdAt: { $lt: new Date(input.cursor.createdAt) } },
-          { createdAt: new Date(input.cursor.createdAt), _id: { $lt: new Types.ObjectId(input.cursor.id) } },
-        ],
-      }
-    : {};
   const [services, portfolio, blockedDates, availability, bookings, reviews] = await Promise.all([
     ServiceModel.find({ artistId: profile._id, isActive: true }).select("title basePricePaise inclusions").sort({ createdAt: 1 }).limit(50).lean().exec(),
     PortfolioItemModel.find({ artistId: profile._id, status: "active" }).select("kind url posterUrl durationSec title caption order isCover").sort({ order: 1 }).limit(50).lean().exec(),
@@ -500,8 +494,8 @@ export async function getPublicArtist(
       status: { $in: ["awaiting_payment", "confirmed", "in_progress", "completion_pending"] },
       eventDate: { $gte: start, $lte: end },
     }).select("eventDate").lean().exec(),
-    ReviewModel.find({ artistId: profile.userId, status: "visible", ...cursorClause })
-      .select("rating text createdAt")
+    ReviewModel.find({ artistId: profile.userId, status: { $in: SHOWN_REVIEW_STATUSES }, ...reviewsAfter(input.cursor) })
+      .select("rating text artistReply createdAt")
       .sort({ createdAt: -1, _id: -1 })
       .limit(Math.min(Math.max(input.limit ?? 10, 1), 20) + 1)
       .lean()
@@ -606,6 +600,7 @@ export async function getPublicArtist(
       reviewerName: "Verified client",
       rating: review.rating,
       text: review.text,
+      reply: review.artistReply ?? "",
       createdAt: review.createdAt.toISOString(),
     })),
     nextCursor: reviews.length > reviewPage.length && lastReview
