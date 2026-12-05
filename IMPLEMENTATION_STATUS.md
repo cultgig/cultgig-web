@@ -17,7 +17,7 @@ Legend: ✅ done and tested · 🧪 done in demo mode (needs the API backend for
 | Client workspace (8 screens incl. gig wizard and comparison) | 🧪 | |
 | Messaging + versioned negotiation | 🧪 | Rules in `src/domain/proposals.ts` (unit-tested) |
 | Booking lifecycle | 🧪 | State machine in `src/domain/bookings.ts` (unit-tested) |
-| Bookings list, detail and actions (API) | ✅ tested | Run `npm run sync:indexes` before deploying. Confirmation comes from the Razorpay webhook. Cancellation refunds: Prompt 26 |
+| Bookings list, detail and actions (API) | ✅ tested | Run `npm run sync:indexes` before deploying. Confirmation comes from the Razorpay webhook. Cancellation and disputes: see below |
 | Scheduled jobs | ✅ tested · ⏳ | Schedules need configuring (`docs/CRON_SETUP.md`). Includes payment reconciliation and payout release (`docs/PAYOUTS.md`) |
 | Notifications, reviews, reports, blocking, settings | 🧪 | |
 | Gig applications (API) | ✅ tested | Apply, withdraw and list. Run `npm run sync:indexes` in `server/` before deploying. No email is sent. Chat messages are not yet masked |
@@ -25,7 +25,10 @@ Legend: ✅ done and tested · 🧪 done in demo mode (needs the API backend for
 | Google OAuth | ⏳ | Configure credentials in Clerk (`docs/INTEGRATIONS.md`) |
 | Transactional email | ⏳ | Configure Resend and test delivery |
 | Razorpay payments (test mode) | ✅ tested · ⏳ | Server orders, signed webhooks, late-payment refunds and reconciliation. Not yet run against Razorpay: the test key pair is rejected. See `docs/PAYMENTS_TEST.md` |
-| Payouts and earnings | ✅ tested against fakes · ⏳ | Manual and Razorpay Route modes, earnings page, commission statement (`docs/PAYOUTS.md`). Admin payout screen (26) not built; set `PAYOUT_DATA_KEY` |
+| Payouts and earnings | ✅ tested against fakes · ⏳ | Manual and Razorpay Route modes, earnings page, commission statement (`docs/PAYOUTS.md`). Set `PAYOUT_DATA_KEY` |
+| Cancellation, refunds, disputes, staff area | ✅ tested against fakes · ⏳ | `/admin`, `docs/CANCELLATION_DISPUTES.md`. Client-side refund preview not built |
+| Reviews (artist side, submit rule, staff keep/hide) | ✅ tested | `/artist/reviews`. Client submit form is basic; the full one comes with the client pack |
+| Artist dashboard and settings (one cached payload, data export, account deletion) | ✅ tested · browser unchecked | `getArtistDashboard`, `/settings`. The 30s cache is per server instance |
 | Live payments and payouts | ⛔ | Needs provider approval (Razorpay Route / Cashfree Easy Split). Live keys are refused unless `PAYMENTS_ENABLED=true` |
 | PostHog | ✅ | SDK integration supports page views, identity and exception capture; requires `VITE_POSTHOG_KEY` at runtime. |
 | Cloudinary | ⏳ | Server-side signing/upload integration is still needed; credentials belong in server environment variables. |

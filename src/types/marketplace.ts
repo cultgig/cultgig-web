@@ -451,16 +451,19 @@ export interface Review {
   ratings: ReviewRatings;
   text: string;
   status: "published" | "reported" | "removed";
+  reply?: string;
+  repliedAt?: string;
   isSample: boolean;
   createdAt: string;
 }
 
-export type ReportTargetType = "user" | "artist_profile" | "gig" | "review" | "booking";
+export type ReportTargetType = "user" | "profile" | "gig" | "message" | "review";
 
 export interface SafetyReport {
   id: string;
   reporterUserId: string | null;
-  targetType: ReportTargetType;
+  /** Booking problems are filed from the booking page, not the report dialog. */
+  targetType: ReportTargetType | "booking";
   targetId: string;
   reason: string;
   details: string;

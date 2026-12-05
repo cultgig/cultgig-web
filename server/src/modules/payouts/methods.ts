@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { maskPayoutMethod, normalisePayoutMethod, type LinkedAccountStatus, type PayoutMethodInput } from "../../../../src/domain/payouts";
 import type { PayoutSettings } from "../../../../src/services/backend/types";
@@ -33,7 +34,7 @@ export async function getPayoutSettings(user: AuthenticatedUser): Promise<Payout
 /** Let the next job run look again at payouts that were waiting on this artist. */
 async function retryNow(artistId: Types.ObjectId): Promise<void> {
   await PayoutModel.updateMany(
-    { artistId, status: { $in: ["held", "releasable"] } },
+    { artistId, status: trusted({ $in: ["held", "releasable"] }) },
     { $set: { nextAttemptAt: null } },
   ).exec();
 }
@@ -102,7 +103,7 @@ export async function setLinkedAccount(
   if (input.status === "activated" && !accountId) {
     throw new DomainError("invalid_input", "An activated account needs its Razorpay account id.");
   }
-  if (accountId && await ArtistProfileModel.exists({ razorpayLinkedAccountId: accountId, _id: { $ne: profile._id } })) {
+  if (accountId && await ArtistProfileModel.exists({ razorpayLinkedAccountId: accountId, _id: trusted({ $ne: profile._id }) })) {
     throw new DomainError("duplicate", "That Razorpay account is already linked to another artist.");
   }
   await ArtistProfileModel.updateOne(

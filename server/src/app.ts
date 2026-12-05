@@ -1,12 +1,12 @@
 import cors from "cors";
 import express from "express";
 import helmet from "helmet";
-import pinoHttp from "pino-http";
 import { env } from "./config/env";
 import { logger } from "./lib/logger";
 import { errorHandler } from "./middleware/errorHandler";
 import { clerkAuthMiddleware } from "./middleware/auth";
-import { globalRateLimit } from "./middleware/rateLimit";
+import { createGlobalRateLimit, limitPerMinute } from "./middleware/rateLimit";
+import { requestLogger } from "./middleware/requestLogger";
 import { DomainError } from "./lib/errors";
 import { healthRouter } from "./routes/health";
 import { createJobsRouter } from "./routes/jobs";
@@ -31,33 +31,31 @@ export function createApp(options: {
 } = {}) {
   const app = express();
   app.disable("x-powered-by");
+  // Behind the host's proxy, the caller's address is in X-Forwarded-For. Trusting more hops than
+  // exist would let a caller pick their own address and walk past the rate limits.
+  app.set("trust proxy", env.TRUST_PROXY_HOPS);
   app.locals.authDependencies = options.authDependencies;
   app.locals.mediaDependencies = options.mediaDependencies;
   app.locals.paymentGateway = options.paymentGateway;
   if (!options.authDependencies) app.use(clerkAuthMiddleware);
   app.use(helmet());
+  // Before everything that can refuse a request, so every refusal carries a request id.
+  app.use(requestLogger(logger));
+  // A browser on any other origin is refused and gets no CORS headers at all.
+  app.use((request, _response, next) => {
+    const origin = request.get("origin");
+    next(origin && !env.CORS_ORIGINS.includes(origin) ? new DomainError("forbidden", "This origin is not allowed.") : undefined);
+  });
   app.use(cors({
-    origin(origin, callback) {
-      if (!origin || env.CORS_ORIGINS.includes(origin)) {
-        callback(null, true);
-        return;
-      }
-      callback(new Error("Origin is not allowed by CORS."));
-    },
-    allowedHeaders: ["Authorization", "Content-Type", "svix-id", "svix-timestamp", "svix-signature", "x-razorpay-signature"],
-    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    origin: env.CORS_ORIGINS,
+    allowedHeaders: ["Authorization", "Content-Type"],
+    methods: ["GET", "POST", "OPTIONS"],
   }));
-  app.use(pinoHttp({
-    logger,
-    autoLogging: {
-      ignore: (request) => request.url?.startsWith("/api/rpc") ?? false,
-    },
-  }));
-  app.use(globalRateLimit);
+  app.use(createGlobalRateLimit());
   const sweep = options.opportunisticSweep ?? (env.NODE_ENV === "test" ? false : {});
   if (sweep) app.use(createOpportunisticSweep(sweep));
 
-  app.use("/webhooks", express.raw({ type: "application/json", limit: "100kb" }), createWebhooksRouter(options.clerkWebhookSecret, options.razorpayWebhookSecret));
+  app.use("/webhooks", limitPerMinute(600), express.raw({ type: "application/json", limit: "100kb" }), createWebhooksRouter(options.clerkWebhookSecret, options.razorpayWebhookSecret));
 
   app.use(express.json({ limit: "100kb" }));
   app.use("/health", healthRouter);

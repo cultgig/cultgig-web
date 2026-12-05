@@ -1,3 +1,5 @@
+import { trusted } from "../../lib/db";
+import { invalidateDashboard } from "../dashboard/cache";
 import { Resend } from "resend";
 import { Types, type ClientSession } from "mongoose";
 import { istDateOnly } from "../../../../src/domain/availability";
@@ -88,8 +90,11 @@ function safeEmailText(value: string): string {
 }
 
 function safeInternalLink(link: string | undefined, appUrl: string): string {
-  if (!link || !link.startsWith("/") || link.startsWith("//")) return new URL("/notifications", appUrl).toString();
-  return new URL(link, appUrl).toString();
+  const fallback = new URL("/notifications", appUrl);
+  if (!link?.startsWith("/")) return fallback.toString();
+  const target = new URL(link, appUrl);
+  // "//other.example" and "/\\other.example" both resolve to another host.
+  return (target.origin === fallback.origin ? target : fallback).toString();
 }
 
 export function renderNotificationEmail(input: {
@@ -137,7 +142,7 @@ export async function reserveDailyEmailSlot(day: string): Promise<boolean> {
     if (typeof error !== "object" || error === null || !("code" in error) || error.code !== 11000) throw error;
   });
   const reserved = await EmailLogModel.findOneAndUpdate(
-    { day, count: { $lt: EMAIL_DAILY_LIMIT } },
+    { day, count: trusted({ $lt: EMAIL_DAILY_LIMIT }) },
     { $inc: { count: 1 } },
     { returnDocument: "after" },
   ).lean().exec();
@@ -331,11 +336,11 @@ export async function queueDueEventReminders(now = new Date()): Promise<number> 
   const startsBefore = new Date(now.valueOf() + 49 * 60 * 60 * 1_000);
   const bookings = await BookingModel.find({
     status: "confirmed",
-    eventStartsAt: { $gte: startsAfter, $lt: startsBefore },
+    eventStartsAt: trusted({ $gte: startsAfter, $lt: startsBefore }),
   }).select("_id artistId clientId eventDate city").sort({ eventStartsAt: 1, _id: 1 }).limit(500).lean().exec();
   const participantIds = [...new Set(bookings.flatMap((booking) => [String(booking.artistId), String(booking.clientId)]))]
     .map((id) => new Types.ObjectId(id));
-  const activeUsers = await UserModel.find({ _id: { $in: participantIds }, status: "active" })
+  const activeUsers = await UserModel.find({ _id: trusted({ $in: participantIds }), status: "active" })
     .select("_id")
     .lean()
     .exec();
@@ -362,9 +367,9 @@ export async function queueDailyGigMatchDigests(now = new Date()): Promise<numbe
   const day = istDateOnly(now);
   const gigs = await GigModel.find({
     status: "open",
-    expiresAt: { $gt: now },
-    eventDate: { $gte: day },
-    createdAt: { $gte: new Date(now.valueOf() - 24 * 60 * 60 * 1_000) },
+    expiresAt: trusted({ $gt: now }),
+    eventDate: trusted({ $gte: day }),
+    createdAt: trusted({ $gte: new Date(now.valueOf() - 24 * 60 * 60 * 1_000) }),
   }).select("clientId category city budgetMinPaise budgetMaxPaise").sort({ createdAt: -1 }).limit(1_000).lean().exec();
   if (!gigs.length) return 0;
   const profiles = await ArtistProfileModel.find({ status: "published" })
@@ -375,7 +380,7 @@ export async function queueDailyGigMatchDigests(now = new Date()): Promise<numbe
     .exec();
   if (!profiles.length) return 0;
   const users = await UserModel.find({
-    _id: { $in: profiles.map((profile) => profile.userId) },
+    _id: trusted({ $in: profiles.map((profile) => profile.userId) }),
     status: "active",
   }).select("_id").lean().exec();
   const activeUsers = new Set(users.map((user) => String(user._id)));
@@ -422,6 +427,8 @@ export async function notify(input: NotifyInput): Promise<{ id: string; created:
     throw new DomainError("invalid_input", "A valid notification recipient is required.");
   }
   const userId = new Types.ObjectId(input.userId);
+  // Nearly every change that matters to someone else tells them, including webhooks and jobs.
+  invalidateDashboard(input.userId);
   const notificationData = {
     userId,
     type: input.type,

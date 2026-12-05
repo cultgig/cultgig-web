@@ -59,6 +59,12 @@ export interface AdminReport {
   reason: string;
   details: string;
   at: string;
+  /** For reported reviews. */
+  review: { rating: number; text: string; reply: string } | null;
+  /** For reported messages, as the other person saw it. */
+  message: { senderName: string; body: string } | null;
+  /** For reported accounts. */
+  userName: string | null;
   /** For artist profiles. */
   artistName: string | null;
   artistSlug: string | null;
@@ -100,6 +106,7 @@ export interface AdminApi {
   decideDispute(input: DisputeDecision & { bookingId: string; note: string; acceptLoss?: boolean }): Promise<unknown>;
   listReports(queue: "reports" | "tattoo", after?: string): Promise<AdminPage<AdminReport>>;
   resolveReport(reportId: string): Promise<unknown>;
+  decideReview(reportId: string, hide: boolean): Promise<unknown>;
   reviewTattooProfile(reportId: string, approve: boolean): Promise<unknown>;
   listChatFlags(after?: string): Promise<AdminPage<AdminChatFlag>>;
   getChatFlag(flagId: string): Promise<AdminChatLine[]>;

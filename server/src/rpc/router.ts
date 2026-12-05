@@ -3,7 +3,9 @@ import { z } from "zod";
 import { DomainError, isDomainError } from "../lib/errors";
 import { HTTP_STATUS_BY_DOMAIN_CODE } from "../lib/http";
 import { logger } from "../lib/logger";
-import { clerkUserDeleter, getAuthenticatedUserId, requireUser } from "../middleware/auth";
+import { assertNotSuspended, clerkUserDeleter, getAuthenticatedUserId, requireUser } from "../middleware/auth";
+import { requestIdOf } from "../middleware/errorHandler";
+import { invalidateDashboard } from "../modules/dashboard/cache";
 import { confirmMediaUpload } from "../modules/media/actions";
 import { paymentGatewayForRequest } from "../modules/payments/gateway";
 import { mediaAdapterForRequest } from "../routes/media";
@@ -42,6 +44,28 @@ function consumeRateLimit(key: string, write: boolean, now = Date.now()): boolea
   return true;
 }
 
+const HOUR_MS = 3_600_000;
+const hourWindows = new Map<string, { startedAt: number; requests: number }>();
+
+function consumeHourlyLimit(key: string, limit: number, now = Date.now()): boolean {
+  if (hourWindows.size > 10_000) {
+    for (const [entryKey, window] of hourWindows) {
+      if (now - window.startedAt >= HOUR_MS) hourWindows.delete(entryKey);
+    }
+  }
+  const current = hourWindows.get(key);
+  const window = !current || now - current.startedAt >= HOUR_MS ? { startedAt: now, requests: 0 } : current;
+  if (window.requests >= limit) return false;
+  window.requests += 1;
+  hourWindows.set(key, window);
+  return true;
+}
+
+export function resetRpcRateLimitsForTests(): void {
+  rateWindows.clear();
+  hourWindows.clear();
+}
+
 export const rpcRouter = Router();
 
 rpcRouter.post("/", async (request, response) => {
@@ -63,10 +87,14 @@ rpcRouter.post("/", async (request, response) => {
     const action = actionRegistry[actionName];
     if (!action) throw new DomainError("invalid_input", "Unknown action.");
 
-    const parsedInput = action.input.safeParse(parsedRequest.data.input);
-    if (!parsedInput.success) throw new DomainError("invalid_input", "The action input is invalid.");
-
     const clerkUserId = getAuthenticatedUserId(request);
+    const parsedInput = action.input.safeParse(parsedRequest.data.input);
+    const invalidInput = new DomainError("invalid_input", "The action input is invalid.");
+    if (!parsedInput.success) {
+      // A suspended account hears "forbidden" whatever it sends; a bad request creates no account.
+      await assertNotSuspended(clerkUserId);
+      throw invalidInput;
+    }
     if (!action.roles.includes("public") || clerkUserId) {
       user = await requireUser(request);
     }
@@ -75,11 +103,14 @@ rpcRouter.post("/", async (request, response) => {
     }
 
     const rateKey = user ? `user:${user.id}` : `ip:${request.ip || "unknown"}`;
-    if (!consumeRateLimit(rateKey, action.write)) {
+    if (!consumeRateLimit(rateKey, action.write)
+      || (action.limitPerHour && !consumeHourlyLimit(`${action.name}:${rateKey}`, action.limitPerHour))) {
       status = 429;
       outcome = "rate_limited";
       body = { ok: false, error: { code: "rate_limited", message: "Too many requests. Try again shortly." } };
     } else {
+      // The caller's own writes always show up on their next dashboard load.
+      const writer = action.write ? user : null;
       const data = await action.handler({
         userId: user?.clerkUserId ?? clerkUserId,
         mongoUserId: user?.id ?? null,
@@ -92,7 +123,9 @@ rpcRouter.post("/", async (request, response) => {
           if (!user) throw new DomainError("unauthenticated", "Sign in to continue.");
           return confirmMediaUpload(user, publicId, mediaAdapterForRequest(request));
         },
-      }, parsedInput.data);
+      }, parsedInput.data).finally(() => {
+        if (writer) invalidateDashboard(writer.id);
+      });
       status = 200;
       outcome = "success";
       body = { ok: true, data };
@@ -109,10 +142,12 @@ rpcRouter.post("/", async (request, response) => {
     } else {
       status = 500;
       outcome = "error";
+      logger.error({ requestId: requestIdOf(request), action: actionName, errorName: error instanceof Error ? error.name : "UnknownError" }, "Action failed");
       body = { ok: false, error: { code: "internal_error", message: "Something went wrong. Please try again." } };
     }
   } finally {
     logger.info({
+      requestId: requestIdOf(request),
       action: actionName,
       userId: user?.id ?? null,
       durationMs: Date.now() - startedAt,
@@ -120,5 +155,5 @@ rpcRouter.post("/", async (request, response) => {
     });
   }
 
-  response.status(status).json(body);
+  response.status(status).json(body.ok ? body : { ...body, requestId: requestIdOf(request) });
 });

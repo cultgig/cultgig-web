@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import mongoose, { Types } from "mongoose";
 import type {
   AdminChatFlag,
@@ -25,12 +26,14 @@ import {
   MessageOriginalModel,
   PayoutModel,
   ReportModel,
+  ReviewModel,
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
-import { bookingConversationFilter, type BookingDoc } from "../bookings/lifecycle";
+import { bookingConversationFilter, inTransaction, type BookingDoc } from "../bookings/lifecycle";
 import { configuredCloudinary, type MediaCloudinaryAdapter } from "../media/actions";
 import { getDailyEmailQuota, notify } from "../notifications";
 import { heldPayment } from "../payments/settle";
+import { shiftRating } from "../reviews/actions";
 
 /** The staff area's reads and writes. Callers are admins (see the registry); writes are audited. */
 
@@ -51,7 +54,7 @@ async function audit(
 }
 
 async function namesOf(ids: unknown[]): Promise<Map<string, string>> {
-  const users = await UserModel.find({ _id: { $in: ids } }).select("name").lean().exec();
+  const users = await UserModel.find({ _id: trusted({ $in: ids }) }).select("name").lean().exec();
   return new Map(users.map((user) => [String(user._id), String(user.name)]));
 }
 
@@ -60,7 +63,7 @@ function paged<Row extends { _id: unknown }, Item>(rows: Row[], items: Item[]): 
   return { items, nextCursor: rows.length > PAGE_SIZE ? String(rows[PAGE_SIZE - 1]!._id) : null };
 }
 
-const afterId = (after?: string) => after ? { _id: { $gt: oid(after) } } : {};
+const afterId = (after?: string) => after ? { _id: trusted({ $gt: oid(after) }) } : {};
 
 /* Disputes ---------------------------------------------------------- */
 
@@ -74,7 +77,7 @@ export async function listDisputes(after?: string): Promise<AdminPage<AdminDispu
   const page = rows.slice(0, PAGE_SIZE);
   const [names, disputes] = await Promise.all([
     namesOf(page.flatMap((row) => [row.artistId, row.clientId])),
-    DisputeModel.find({ bookingId: { $in: page.map((row) => row._id) } }).select("bookingId reason").lean().exec(),
+    DisputeModel.find({ bookingId: trusted({ $in: page.map((row) => row._id) }) }).select("bookingId reason").lean().exec(),
   ]);
   const reasons = new Map(disputes.map((dispute) => [String(dispute.bookingId), String(dispute.reason)]));
   return paged(rows, page.map((row) => ({
@@ -89,14 +92,14 @@ export async function listDisputes(after?: string): Promise<AdminPage<AdminDispu
 
 /** The latest messages of these conversations, with what was typed before masking. */
 async function chatLines(conversationIds: unknown[], senderId?: Types.ObjectId): Promise<AdminChatLine[]> {
-  const messages = (await MessageModel.find({ conversationId: { $in: conversationIds }, ...(senderId ? { senderId } : {}) })
+  const messages = (await MessageModel.find({ conversationId: trusted({ $in: conversationIds }), ...(senderId ? { senderId } : {}) })
     .sort({ _id: -1 })
     .limit(CHAT_LIMIT)
     .select("senderId body createdAt")
     .lean()
     .exec()).reverse();
   const [originals, names] = await Promise.all([
-    MessageOriginalModel.find({ messageId: { $in: messages.map((message) => message._id) } })
+    MessageOriginalModel.find({ messageId: trusted({ $in: messages.map((message) => message._id) }) })
       .select("+body messageId")
       .lean()
       .exec(),
@@ -166,26 +169,48 @@ export async function getDispute(admin: AuthenticatedUser, bookingId: string): P
 export async function listReports(queue: "reports" | "tattoo", after?: string): Promise<AdminPage<AdminReport>> {
   const rows = await ReportModel.find({
     status: "open",
-    reason: queue === "tattoo" ? TATTOO_REASON : { $ne: TATTOO_REASON },
+    reason: queue === "tattoo" ? TATTOO_REASON : trusted({ $ne: TATTOO_REASON }),
     ...afterId(after),
   }).sort({ _id: 1 }).limit(PAGE_SIZE + 1).lean().exec();
   const page = rows.slice(0, PAGE_SIZE);
-  const [names, profiles] = await Promise.all([
-    namesOf(page.map((row) => row.reporterId)),
-    ArtistProfileModel.find({ _id: { $in: page.filter((row) => row.targetType === "artist_profile").map((row) => row.targetId) } })
+  // A reported message is shown as the other person saw it, never the unmasked original.
+  const messages = await MessageModel.find({ _id: trusted({ $in: page.filter((row) => row.targetType === "message").map((row) => row.targetId) }) })
+    .select("senderId body")
+    .lean<{ _id: Types.ObjectId; senderId: Types.ObjectId; body: string }[]>()
+    .exec();
+  const messagesById = new Map(messages.map((message) => [String(message._id), message]));
+  const [names, profiles, reviews] = await Promise.all([
+    namesOf([
+      ...page.map((row) => row.reporterId),
+      ...messages.map((message) => message.senderId),
+      ...page.filter((row) => row.targetType === "user").map((row) => row.targetId),
+    ]),
+    ArtistProfileModel.find({ _id: trusted({ $in: page.filter((row) => row.targetType === "artist_profile").map((row) => row.targetId) }) })
       .select("displayName slug")
       .lean()
       .exec(),
+    ReviewModel.find({ _id: trusted({ $in: page.filter((row) => row.targetType === "review").map((row) => row.targetId) }) })
+      .select("rating text artistReply")
+      .lean<{ _id: Types.ObjectId; rating: number; text: string; artistReply: string }[]>()
+      .exec(),
   ]);
+  const reviewsById = new Map(reviews.map((review) => [String(review._id), review]));
   const byId = new Map(profiles.map((profile) => [String(profile._id), profile]));
   return paged(rows, page.map((row) => ({
     reportId: String(row._id),
     reporterName: names.get(String(row.reporterId)) ?? "",
     targetType: String(row.targetType),
     targetId: String(row.targetId),
+    review: reviewsById.has(String(row.targetId))
+      ? (({ rating, text, artistReply }) => ({ rating, text, reply: artistReply }))(reviewsById.get(String(row.targetId))!)
+      : null,
     reason: String(row.reason),
     details: String(row.details ?? ""),
     at: row.createdAt.toISOString(),
+    userName: row.targetType === "user" ? names.get(String(row.targetId)) ?? null : null,
+    message: messagesById.has(String(row.targetId))
+      ? (({ senderId, body }) => ({ senderName: names.get(String(senderId)) ?? "", body }))(messagesById.get(String(row.targetId))!)
+      : null,
     artistName: byId.get(String(row.targetId))?.displayName ?? null,
     artistSlug: byId.get(String(row.targetId))?.slug ?? null,
   })));
@@ -203,12 +228,39 @@ async function closeReport(admin: AuthenticatedUser, reportId: string, action: s
 }
 
 export async function resolveReport(admin: AuthenticatedUser, reportId: string): Promise<{ resolved: true }> {
+  if (await ReportModel.exists({ _id: oid(reportId), targetType: "review", status: "open" })) {
+    throw new DomainError("invalid_input", "Decide whether to keep or hide the review.");
+  }
   const report = await closeReport(admin, reportId, "report.resolved");
   // A client's report froze the payout; let the next job run look again.
   if (report.targetType === "booking") {
     await PayoutModel.updateOne({ bookingId: report.targetId, status: "releasable" }, { $set: { nextAttemptAt: null } }).exec();
   }
   return { resolved: true };
+}
+
+/** Only staff can hide a review. The average moves in the same transaction. */
+export async function decideReview(admin: AuthenticatedUser, reportId: string, hide: boolean): Promise<{ hidden: boolean }> {
+  await inTransaction(async (session) => {
+    const report = await ReportModel.findOneAndUpdate(
+      { _id: oid(reportId), targetType: "review", status: "open" },
+      { $set: { status: "resolved", resolvedBy: oid(admin.id) } },
+      { returnDocument: "after", session },
+    ).lean<{ targetId: Types.ObjectId }>().exec();
+    if (!report) throw new DomainError("conflict", "That report is already closed.");
+    const review = await ReviewModel.findById(report.targetId).session(session).exec();
+    if (!review) throw new DomainError("not_found", "Review not found.");
+    if (review.status !== "hidden") {
+      review.status = hide ? "hidden" : "visible";
+      await review.save({ session });
+      if (hide) await shiftRating(review.artistId, review.rating, "remove", session);
+    }
+    await AuditLogModel.create(
+      [{ actorId: oid(admin.id), action: "review.decided", targetType: "review", targetId: review._id, meta: { hide } }],
+      { session },
+    );
+  });
+  return { hidden: hide };
 }
 
 export async function reviewTattooProfile(admin: AuthenticatedUser, reportId: string, approve: boolean): Promise<{ approved: boolean }> {
@@ -270,14 +322,14 @@ export async function resolveChatFlag(admin: AuthenticatedUser, flagId: string):
 /* Paused and suspended artists --------------------------------------- */
 
 export async function listHeldArtists(after?: string): Promise<AdminPage<AdminHeldArtist>> {
-  const rows = await ArtistProfileModel.find({ status: { $in: ["paused", "suspended"] }, ...afterId(after) })
+  const rows = await ArtistProfileModel.find({ status: trusted({ $in: ["paused", "suspended"] }), ...afterId(after) })
     .sort({ _id: 1 })
     .limit(PAGE_SIZE + 1)
     .select("userId displayName slug status staffHold")
     .lean()
     .exec();
   const page = rows.slice(0, PAGE_SIZE);
-  const users = await UserModel.find({ _id: { $in: page.map((row) => row.userId) } }).select("strikes").lean().exec();
+  const users = await UserModel.find({ _id: trusted({ $in: page.map((row) => row.userId) }) }).select("strikes").lean().exec();
   const strikes = new Map(users.map((user) => [String(user._id), Number(user.strikes ?? 0)]));
   return paged(rows, page.map((row) => ({
     artistUserId: String(row.userId),

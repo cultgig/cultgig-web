@@ -237,9 +237,17 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     provider: "clerk",
     snapshot,
     me: async () => toProfile(await rpc<ServerAccount>("me", {})),
-    updateAccount: async (patch) => {
-      await rpc("updateAccount", patch);
+    updateAccount: async ({ displayName, ...rest }) => {
+      await rpc("updateAccount", { ...rest, ...(displayName !== undefined ? { name: displayName } : {}) });
     },
+    setContactPhone: async (phone) => {
+      await rpc("setContactPhone", { phone });
+    },
+    exportMyData: async () => rpc("exportMyData", {}),
+    deleteAccount: async () => {
+      await rpc("deleteAccount", {});
+    },
+    getArtistDashboard: async () => rpc("getArtistDashboard", {}),
     setActiveRole: async (role) => {
       await rpc("setActiveRole", { role });
     },
@@ -413,8 +421,11 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc("markAllRead", {});
     },
     getEmailQuota: async () => rpc("getEmailQuota", {}),
-    submitReview: async (bookingId, ratings, text) => {
-      await rpc("submitReview", { bookingId, ratings, text });
+    submitReview: async (bookingId, rating, text) => rpc("submitReview", { bookingId, rating, text }),
+    listMyReviews: async (cursor) => rpc("listMyReviews", { cursor }),
+    replyToReview: async (reviewId, text) => rpc("replyToReview", { reviewId, text }),
+    reportReview: async (reviewId, reason) => {
+      await rpc("reportReview", { reviewId, reason });
     },
     report: async (params) => {
       await rpc("report", params);

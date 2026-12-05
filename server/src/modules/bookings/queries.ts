@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { istDateTimeToDate } from "../../../../src/domain/availability";
 import { bookingActions, canRevealContacts } from "../../../../src/domain/bookings";
@@ -36,10 +37,10 @@ function parseCursor(cursor: string): { at: Date; id: Types.ObjectId } {
 function monthRange(month: string): { $gte: Date; $lt: Date } {
   const [year, index] = month.split("-").map(Number);
   const next = index === 12 ? `${year! + 1}-01` : `${year}-${String(index! + 1).padStart(2, "0")}`;
-  return {
+  return trusted({
     $gte: istDateTimeToDate(`${month}-01`, "00:00"),
     $lt: istDateTimeToDate(`${next}-01`, "00:00"),
-  };
+  });
 }
 
 /** Names and titles for a page of bookings, fetched in one batch. */
@@ -48,10 +49,10 @@ async function describeBookings(bookings: BookingDoc[], viewer: AuthenticatedUse
   const gigIds = bookings.map((booking) => booking.gigId).filter(Boolean);
   const inquiryIds = bookings.map((booking) => booking.inquiryId).filter(Boolean);
   const [users, profiles, gigs, inquiries] = await Promise.all([
-    UserModel.find({ _id: { $in: userIds } }).select("name").lean().exec(),
-    ArtistProfileModel.find({ userId: { $in: userIds } }).select("userId displayName").lean().exec(),
-    GigModel.find({ _id: { $in: gigIds } }).select("title").lean().exec(),
-    InquiryModel.find({ _id: { $in: inquiryIds } }).select("eventTitle").lean().exec(),
+    UserModel.find({ _id: trusted({ $in: userIds }) }).select("name").lean().exec(),
+    ArtistProfileModel.find({ userId: trusted({ $in: userIds }) }).select("userId displayName").lean().exec(),
+    GigModel.find({ _id: trusted({ $in: gigIds }) }).select("title").lean().exec(),
+    InquiryModel.find({ _id: trusted({ $in: inquiryIds }) }).select("eventTitle").lean().exec(),
   ]);
   const names = new Map(users.map((user) => [String(user._id), String(user.name)]));
   const stageNames = new Map(profiles.map((profile) => [String(profile.userId), String(profile.displayName)]));
@@ -101,12 +102,12 @@ export async function listMyBookings(
     ? -1
     : 1;
   const conditions: Record<string, unknown>[] = [ownership];
-  if (statuses.length) conditions.push({ status: { $in: statuses } });
+  if (statuses.length) conditions.push({ status: trusted({ $in: statuses }) });
   if (filters.month) conditions.push({ eventStartsAt: monthRange(filters.month) });
   if (filters.cursor) {
     const { at, id } = parseCursor(filters.cursor);
     const after = direction === 1 ? "$gt" : "$lt";
-    conditions.push({ $or: [{ eventStartsAt: { [after]: at } }, { eventStartsAt: at, _id: { [after]: id } }] });
+    conditions.push({ $or: [{ eventStartsAt: trusted({ [after]: at }) }, { eventStartsAt: at, _id: trusted({ [after]: id }) }] });
   }
 
   const [found, totals] = await Promise.all([
@@ -158,7 +159,7 @@ export async function getBooking(
   const history = [...(booking.statusHistory ?? [])];
   const actorIds = history.map((entry) => entry.actorId).filter(Boolean);
   const actors = actorIds.length
-    ? await UserModel.find({ _id: { $in: actorIds } }).select("name clerkUserId").lean().exec()
+    ? await UserModel.find({ _id: trusted({ $in: actorIds }) }).select("name clerkUserId").lean().exec()
     : [];
   const actorsById = new Map(actors.map((actor) => [String(actor._id), actor]));
 

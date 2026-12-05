@@ -225,11 +225,11 @@ describe("booking lifecycle", () => {
     const b = makeBackend();
     await b.auth.signInAsDemoUser!("demo-artist-meera");
     const ratings = { overall: 5, professionalism: 5, communication: 5, quality: 5, punctuality: 5 };
-    await expect(b.market.submitReview("booking-aarav-meera", ratings, "Reviewing myself is not allowed here.")).rejects.toMatchObject({ code: "forbidden" });
+    await expect(b.market.submitReview("booking-aarav-meera", 5, "Reviewing myself is not allowed here.")).rejects.toMatchObject({ code: "forbidden" });
     await b.auth.signInAsDemoUser!("demo-client-aarav");
-    await expect(b.market.submitReview("booking-aarav-meera", ratings, "A second review for the same booking.")).rejects.toMatchObject({ code: "duplicate" });
+    await expect(b.market.submitReview("booking-aarav-meera", 5, "A second review for the same booking.")).rejects.toMatchObject({ code: "duplicate" });
     await b.auth.signInAsDemoUser!("demo-client-zoe");
-    await expect(b.market.submitReview("booking-zoe-rohan", ratings, "Booking is not completed yet so no review.")).rejects.toMatchObject({ code: "invalid_transition" });
+    await expect(b.market.submitReview("booking-zoe-rohan", 5, "Booking is not completed yet so no review.")).rejects.toMatchObject({ code: "invalid_transition" });
   });
 });
 

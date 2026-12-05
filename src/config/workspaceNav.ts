@@ -17,6 +17,7 @@ import {
   UserCircle,
   UsersThree,
   type Icon,
+  Star,
 } from "@phosphor-icons/react";
 import type { MarketplaceRole } from "@/types/marketplace";
 
@@ -42,6 +43,7 @@ export const workspaceNav: Record<MarketplaceRole, WorkspaceNavItem[]> = {
     { label: "Bookings", path: "/artist/bookings", icon: CalendarCheck, mobile: true },
     { label: "Availability", path: "/artist/availability", icon: CalendarDots },
     { label: "Earnings", path: "/artist/earnings", icon: CurrencyInr },
+    { label: "Reviews", path: "/artist/reviews", icon: Star },
     { label: "Notifications", path: "/notifications", icon: Bell, badge: "notifications" },
     { label: "Settings", path: "/settings", icon: Gear },
   ],

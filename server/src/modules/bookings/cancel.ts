@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types, type ClientSession } from "mongoose";
 import {
   ARTIST_STRIKE_LIMIT,
@@ -10,7 +11,7 @@ import { formatPaise } from "../../../../src/domain/money";
 import type { CancellationResult } from "../../../../src/services/backend/types";
 import { DomainError } from "../../lib/errors";
 import type { AuthenticatedUser } from "../../middleware/auth";
-import { ArtistProfileModel, BookingModel, ReportModel } from "../../models/Marketplace";
+import { ArtistProfileModel, BookingModel, RefundModel, ReportModel } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
 import { notify } from "../notifications";
 import { alertAdmins } from "../payments/alerts";
@@ -46,7 +47,7 @@ async function addStrike(artistId: Types.ObjectId, now: Date, session: ClientSes
   const earlier = await BookingModel.countDocuments({
     artistId,
     "cancellation.strike": true,
-    "cancellation.at": { $gte: since },
+    "cancellation.at": trusted({ $gte: since }),
   }).session(session).exec();
   if (earlier + 1 < ARTIST_STRIKE_LIMIT) return false;
 
@@ -105,7 +106,10 @@ export async function cancelBooking(
     });
     const held = await heldPayment(booking._id, session);
     const due = held ? Math.min(decision.refundPaise, held.refundablePaise) : 0;
-    const refundPaise = due >= MIN_REFUND_PAISE ? due : 0;
+    // A payment already refunded in part (from the Razorpay Dashboard) is finished off by staff.
+    const byHand = due >= MIN_REFUND_PAISE
+      && Boolean(await RefundModel.exists({ razorpayPaymentId: held!.payment.razorpayPaymentId }).session(session));
+    const refundPaise = due >= MIN_REFUND_PAISE && !byHand ? due : 0;
     const shared = await maskForParticipants(booking, given, session);
 
     const profilePaused = role === "artist" && await addStrike(booking.artistId, now, session);
@@ -120,8 +124,18 @@ export async function cancelBooking(
     await releaseDateHold(booking, session);
     await cancelPayout(booking._id, session);
 
+    if (byHand) {
+      await alertAdmins({
+        key: `cancel-refund:${bookingId}`,
+        message: `A cancelled booking had an earlier refund. Refund ${formatPaise(due)} from the Razorpay Dashboard.`,
+        bookingId: booking._id,
+        session,
+      });
+    }
     const money = !held
       ? "No payment had been taken."
+      : byHand
+        ? "Cultgig will check the refund and send what's due to the client."
       : refundPaise
         ? `${formatPaise(refundPaise)} is being refunded to the client.`
         : "No refund is due under the cancellation policy.";

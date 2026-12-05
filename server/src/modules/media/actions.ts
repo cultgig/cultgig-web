@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { randomUUID } from "node:crypto";
 import { v2 as cloudinary } from "cloudinary";
 import { Types } from "mongoose";
@@ -141,7 +142,7 @@ async function validateContext(user: AuthenticatedUser, input: MediaSignInput): 
       _id: input.contextId,
       $or: [{ artistId: new Types.ObjectId(user.id) }, { clientId: new Types.ObjectId(user.id) }],
       // Evidence is uploaded while writing the dispute, so the booking may not be disputed yet.
-      status: { $in: ["in_progress", "completion_pending", "completed", "disputed"] },
+      status: trusted({ $in: ["in_progress", "completion_pending", "completed", "disputed"] }),
     }).select("_id").lean().exec();
     if (!booking) throw new DomainError("not_found", "Booking not found.");
     return;
@@ -208,7 +209,7 @@ export async function signMediaUpload(
   const query: Record<string, unknown> = {
     ownerId: new Types.ObjectId(user.id),
     purpose: input.purpose,
-    status: { $in: ["pending", "linked"] },
+    status: trusted({ $in: ["pending", "linked"] }),
   };
   if (input.contextId) query.contextId = input.contextId;
   const replacePublicId = await linkedProfileAssetToReplace(user, input.purpose);
@@ -293,7 +294,7 @@ export async function confirmMediaUpload(
   const asset = await MediaAssetModel.findOne({
     publicId,
     ownerId: new Types.ObjectId(user.id),
-    status: { $in: ["pending", "linked"] },
+    status: trusted({ $in: ["pending", "linked"] }),
   }).exec();
   if (!asset) throw new DomainError("not_found", "Media upload not found.");
   if (asset.status === "linked" && asset.url) {
@@ -359,7 +360,7 @@ export async function cleanupMediaAssets(
 ): Promise<number> {
   const expiry = new Date(now.getTime() - 24 * 60 * 60 * 1_000);
   const assets = await MediaAssetModel.find({
-    $or: [{ status: "orphan" }, { status: "pending", createdAt: { $lt: expiry } }],
+    $or: [{ status: "orphan" }, { status: "pending", createdAt: trusted({ $lt: expiry }) }],
   }).sort({ _id: 1 }).limit(200).exec();
   if (!assets.length) return 0;
   // Resolved only when there is work, so an unconfigured Cloudinary isn't an error on every run.

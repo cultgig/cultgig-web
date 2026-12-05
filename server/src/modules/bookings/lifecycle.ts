@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { startSession, Types, type ClientSession, type HydratedDocument } from "mongoose";
 import { assertTransition } from "../../../../src/domain/bookings";
 import { maskMessage } from "../../../../src/domain/masking";
@@ -84,8 +85,8 @@ function conversationRefs(booking: BookingDoc): Types.ObjectId[] {
 /** A pair can have a thread per subject; these are the ones that belong to this booking. */
 export function bookingConversationFilter(booking: BookingDoc) {
   return {
-    participants: { $all: [booking.artistId, booking.clientId] },
-    "context.refId": { $in: conversationRefs(booking) },
+    participants: trusted({ $all: [booking.artistId, booking.clientId] }),
+    "context.refId": trusted({ $in: conversationRefs(booking) }),
   };
 }
 

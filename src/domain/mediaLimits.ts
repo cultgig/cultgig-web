@@ -18,27 +18,15 @@ interface StandardLimit {
   kinds: readonly MediaKind[];
 }
 
-interface EvidenceLimit {
-  maxFiles: number;
-  maxBytesByKind: Partial<Record<MediaKind, number>>;
-  maxDurationByKind: Partial<Record<MediaKind, number>>;
-  kinds: readonly MediaKind[];
-}
-
 // Cloudinary's Free plan has 25 monthly credits and only 1 GB/month of video bandwidth.
-export const MEDIA_LIMITS: Record<MediaPurpose, StandardLimit | EvidenceLimit> = {
+export const MEDIA_LIMITS: Record<MediaPurpose, StandardLimit> = {
   avatar: { maxFiles: 1, maxBytes: 5 * MB, kinds: ["image"] },
   cover: { maxFiles: 1, maxBytes: 8 * MB, kinds: ["image"] },
   portfolioImage: { maxFiles: 12, maxBytes: 10 * MB, kinds: ["image"] },
   portfolioVideo: { maxFiles: 3, maxBytes: 50 * MB, maxDurationSec: 60, kinds: ["video"] },
   portfolioAudio: { maxFiles: 3, maxBytes: 8 * MB, maxDurationSec: 180, kinds: ["audio"] },
   chatImage: { maxFiles: 3, maxBytes: 5 * MB, kinds: ["image"] },
-  disputeEvidence: {
-    maxFiles: 5,
-    maxBytesByKind: { image: 10 * MB, video: 50 * MB, audio: 8 * MB },
-    maxDurationByKind: { video: 60, audio: 180 },
-    kinds: ["image", "video", "audio"],
-  },
+  disputeEvidence: { maxFiles: 5, maxBytes: 10 * MB, kinds: ["image"] },
 } as const;
 
 export const MEDIA_WIDTHS: readonly MediaWidth[] = [320, 640, 1080];
@@ -67,14 +55,12 @@ export function mediaKindForMime(mime: string): MediaKind | null {
 export function mediaByteLimit(purpose: MediaPurpose, kind: MediaKind): number {
   const config = MEDIA_LIMITS[purpose];
   if (!config.kinds.includes(kind)) return 0;
-  if ("maxBytes" in config) return config.maxBytes;
-  return config.maxBytesByKind[kind] ?? 0;
+  return config.maxBytes;
 }
 
 export function mediaDurationLimit(purpose: MediaPurpose, kind: MediaKind): number | undefined {
   const config = MEDIA_LIMITS[purpose];
   if (!config.kinds.includes(kind)) return undefined;
-  if ("maxDurationByKind" in config) return config.maxDurationByKind[kind];
   return config.maxDurationSec;
 }
 

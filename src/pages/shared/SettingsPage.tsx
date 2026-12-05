@@ -1,17 +1,18 @@
 import { useState } from "react";
 import { useClerk } from "@clerk/clerk-react";
-import { ArrowsLeftRight, Lifebuoy, ShieldCheck, SignOut } from "@phosphor-icons/react";
+import { ArrowsLeftRight, DownloadSimple, Lifebuoy, ShieldCheck, SignOut } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
-import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { Field, PageHeader, SectionCard } from "@/components/shared/primitives";
 import { clerkEnabled, isDemoMode } from "@/config/env";
+import { DeleteAccountCard } from "@/features/account/DeleteAccountCard";
 import { PayoutMethodForm } from "@/features/payouts/PayoutMethodForm";
 import { useSignOut } from "@/features/auth/useSignOut";
+import { toUserMessage } from "@/domain/errors";
+import { normaliseContactPhone } from "@/domain/phone";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, useRouter } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
@@ -37,7 +38,7 @@ function ManageSignInButton() {
   const { openUserProfile } = useClerk();
   return (
     <Button variant="outline" onClick={() => openUserProfile()}>
-      Manage sign-in and password
+      Manage sign-in methods
     </Button>
   );
 }
@@ -58,8 +59,28 @@ export default function SettingsPage() {
     if (!name.trim()) e.name = "Your name can't be empty.";
     setErrors(e);
     if (Object.keys(e).length) return;
-    await run((b) => b.market.updateAccount({ displayName: name, city, contactPhone }), { success: "Account details saved" });
+    await run((b) => b.market.updateAccount({ displayName: name, city }), { success: "Account details saved" });
   };
+
+  const savePhone = async () => {
+    try {
+      normaliseContactPhone(contactPhone);
+    } catch (failure) {
+      setErrors({ phone: toUserMessage(failure) });
+      return;
+    }
+    setErrors({});
+    await run((b) => b.market.setContactPhone(contactPhone), { success: contactPhone.trim() ? "Contact phone saved" : "Contact phone removed" });
+  };
+
+  const downloadData = () => void run(async (b) => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(await b.market.exportMyData(), null, 2)], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "cultgig-my-data.json";
+    link.click();
+    URL.revokeObjectURL(url);
+  }, { success: "Your data is downloading" });
 
   const setEventReminders = (value: boolean) => void run(
     (b) => b.market.updateNotificationPrefs({ eventReminderEmail: value }),
@@ -78,10 +99,10 @@ export default function SettingsPage() {
         <TabsList className="w-full justify-start overflow-x-auto">
           <TabsTrigger value="account">Account</TabsTrigger>
           <TabsTrigger value="notifications">Notifications</TabsTrigger>
-          {settings && <TabsTrigger value="privacy">Privacy & safety</TabsTrigger>}
+          <TabsTrigger value="privacy">Privacy</TabsTrigger>
           {myArtistProfile && <TabsTrigger value="payout">Payout</TabsTrigger>}
           <TabsTrigger value="roles">Roles</TabsTrigger>
-          <TabsTrigger value="security">Security</TabsTrigger>
+          <TabsTrigger value="security">Sign out</TabsTrigger>
         </TabsList>
 
         <TabsContent value="account" className="space-y-4 pt-4">
@@ -96,18 +117,18 @@ export default function SettingsPage() {
               <Field id="st-city" label="City">
                 <Input id="st-city" value={city} onChange={(e) => setCity(e.target.value)} />
               </Field>
-              <Field id="st-contact-phone" label="Optional contact phone" hint="Shared only with conversation participants after a booking is confirmed. Never used to sign in.">
-                <Input
-                  id="st-contact-phone"
-                  type="tel"
-                  autoComplete="tel"
-                  value={contactPhone}
-                  onChange={(e) => setContactPhone(e.target.value)}
-                />
-              </Field>
             </div>
             <Button className="mt-4" onClick={() => void saveAccount()}>
               Save changes
+            </Button>
+            {clerkEnabled && <div className="mt-3"><ManageSignInButton /></div>}
+          </SectionCard>
+          <SectionCard title="Contact phone" description="Optional. It is shared with the other person only after a booking is confirmed, and is never used to sign in.">
+            <Field id="st-contact-phone" label="Phone number" hint="With country code, like +91 98765 43210. Leave empty to remove it." error={errors.phone}>
+              <Input id="st-contact-phone" type="tel" autoComplete="tel" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} />
+            </Field>
+            <Button className="mt-4" variant="outline" onClick={() => void savePhone()}>
+              Save phone
             </Button>
           </SectionCard>
         </TabsContent>
@@ -129,8 +150,8 @@ export default function SettingsPage() {
           </SectionCard>
         </TabsContent>
 
-        {settings && <TabsContent value="privacy" className="space-y-4 pt-4">
-          <SectionCard title="Profile visibility">
+        <TabsContent value="privacy" className="space-y-4 pt-4">
+          {settings && <><SectionCard title="Profile visibility">
             <div className="divide-y divide-line">
               {myArtistProfile && (
                 <ToggleRow
@@ -151,12 +172,17 @@ export default function SettingsPage() {
               <p className="type-body-sm text-ink-secondary">You haven't blocked anyone. Block someone from the menu in a conversation.</p>
             )}
           </SectionCard>
+          </>}
           <SectionCard title="Your data">
             <p className="type-body-sm text-ink-secondary">
-              Read how we handle personal data in the <Link to="/legal/privacy" className="text-brand">privacy policy</Link>. To request a copy or correction of your data, <Link to="/support" className="text-brand">contact support</Link>.
+              Download what Cultgig holds about you as a JSON file. Read how we handle it in the <Link to="/legal/privacy" className="text-brand">privacy policy</Link>.
             </p>
+            <Button className="mt-3" variant="outline" onClick={downloadData}>
+              <DownloadSimple aria-hidden /> Download my data
+            </Button>
           </SectionCard>
-        </TabsContent>}
+          <DeleteAccountCard />
+        </TabsContent>
 
         {myArtistProfile && <TabsContent value="payout" className="pt-4">
           <PayoutMethodForm />
@@ -191,26 +217,11 @@ export default function SettingsPage() {
               <p>Account created {formatDate(viewer.createdAt)}.</p>
             </div>
             <div className="mt-4 flex flex-wrap gap-2">
-              {clerkEnabled && <ManageSignInButton />}
               <Button variant="outline" onClick={() => void signOut()}>
                 <SignOut aria-hidden /> Sign out of this device
               </Button>
             </div>
           </SectionCard>
-          {settings && <SectionCard title="Deactivate account" description="Your profile is hidden immediately. Bookings in progress stay visible to the other participant, and support completes the request after checking for open bookings.">
-            {settings.deactivationRequestedAt ? (
-              <NoticeBanner title="Deactivation requested">Requested on {formatDate(settings.deactivationRequestedAt)}. Contact support to cancel the request.</NoticeBanner>
-            ) : (
-              <ConfirmDialog
-                trigger={<Button variant="outline" className="text-status-error">Request deactivation</Button>}
-                title="Request account deactivation?"
-                description={<p>Your public profile will be hidden. Open bookings must be completed or cancelled before the account is closed.</p>}
-                confirmLabel="Request deactivation"
-                destructive
-                onConfirm={() => run((b) => b.market.requestDeactivation(), { success: "Deactivation requested" })}
-              />
-            )}
-          </SectionCard>}
           <Button asChild variant="ghost">
             <Link to="/support">
               <Lifebuoy aria-hidden /> Help and support

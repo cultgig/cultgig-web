@@ -1,8 +1,8 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
 import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
+import { limitPerMinute } from "../middleware/rateLimit";
 import { runDueJobs } from "../modules/jobs";
 import { paymentGatewayForRequest } from "../modules/payments/gateway";
 import { mediaAdapterForRequest } from "./media";
@@ -16,13 +16,7 @@ function isCronSecret(supplied: string): boolean {
 
 export function createJobsRouter(run: typeof runDueJobs = runDueJobs): Router {
   const router = Router();
-  router.use(rateLimit({
-    windowMs: 60_000,
-    limit: 10,
-    standardHeaders: "draft-8",
-    legacyHeaders: false,
-    handler: (_request, _response, next) => next(new DomainError("rate_limited", "Too many job requests.")),
-  }));
+  router.use(limitPerMinute(10, "Too many job requests."));
   router.post("/run", async (request, response, next) => {
     if (!isCronSecret(request.get("x-cron-secret") ?? "")) {
       next(new DomainError("unauthenticated", "A valid cron credential is required."));

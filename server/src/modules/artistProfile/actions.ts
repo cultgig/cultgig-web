@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { z } from "zod";
 import {
@@ -5,6 +6,8 @@ import {
   RESERVED_ARTIST_SLUGS,
   isValidArtistSlug,
 } from "../../../../src/domain/artistSlug";
+import { SHOWN_REVIEW_STATUSES } from "../../../../src/domain/reviews";
+import { reviewsAfter } from "../reviews/actions";
 import { canPublish, type PublishProfile, type PublishService } from "../../../../src/domain/canPublish";
 import { addCalendarDays, isDateBookable, istDateOnly } from "../../../../src/domain/availability";
 import {
@@ -162,7 +165,7 @@ async function loadOwnedProfile(user: AuthenticatedUser) {
   return { account, profile };
 }
 
-async function getPublishGate(user: AuthenticatedUser, profile: Record<string, any>) {
+export async function getPublishGate(user: AuthenticatedUser, profile: Record<string, any>) {
   const [portfolioCount, services] = await Promise.all([
     PortfolioItemModel.countDocuments({ artistId: profile._id, status: "active" }).exec(),
     ServiceModel.find({ artistId: profile._id, isActive: true })
@@ -180,10 +183,10 @@ function slugBase(value: string): string {
 
 async function slugIsTaken(slug: string, ownerId: Types.ObjectId, now: Date): Promise<boolean> {
   const [profile, reservation] = await Promise.all([
-    ArtistProfileModel.findOne({ slug, userId: { $ne: ownerId } }).select("_id").lean().exec(),
+    ArtistProfileModel.findOne({ slug, userId: trusted({ $ne: ownerId }) }).select("_id").lean().exec(),
     SlugReservationModel.findOne({
       slug,
-      $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+      $or: [{ expiresAt: null }, { expiresAt: trusted({ $gt: now }) }],
     }).select("ownerId expiresAt").lean().exec(),
   ]);
   return Boolean(profile || (reservation && (reservation.expiresAt !== null || !reservation.ownerId.equals(ownerId))));
@@ -405,7 +408,7 @@ export async function saveArtistProfile(user: AuthenticatedUser, input: unknown,
   await profile.save();
   if (orphaned.length) {
     await MediaAssetModel.updateMany(
-      { ownerId: profile.userId, publicId: { $in: orphaned }, status: "linked" },
+      { ownerId: profile.userId, publicId: trusted({ $in: orphaned }), status: "linked" },
       { $set: { status: "orphan" } },
     ).exec();
   }
@@ -455,7 +458,7 @@ export async function unpublishArtistProfile(user: AuthenticatedUser) {
   return { published: false };
 }
 
-function responseSpeedLabel(medianReplyMinutes: number | null): string {
+export function responseSpeedLabel(medianReplyMinutes: number | null): string {
   if (medianReplyMinutes === null) return "Response time not yet available";
   if (medianReplyMinutes <= 60) return "Replies within an hour";
   if (medianReplyMinutes <= 240) return "Replies within a few hours";
@@ -482,26 +485,18 @@ export async function getPublicArtist(
 
   const start = istDateOnly(now);
   const end = addCalendarDays(start, 59);
-  const cursorClause = input.cursor
-    ? {
-        $or: [
-          { createdAt: { $lt: new Date(input.cursor.createdAt) } },
-          { createdAt: new Date(input.cursor.createdAt), _id: { $lt: new Types.ObjectId(input.cursor.id) } },
-        ],
-      }
-    : {};
   const [services, portfolio, blockedDates, availability, bookings, reviews] = await Promise.all([
     ServiceModel.find({ artistId: profile._id, isActive: true }).select("title basePricePaise inclusions").sort({ createdAt: 1 }).limit(50).lean().exec(),
     PortfolioItemModel.find({ artistId: profile._id, status: "active" }).select("kind url posterUrl durationSec title caption order isCover").sort({ order: 1 }).limit(50).lean().exec(),
-    BlockedDateModel.find({ artistId: profile._id, date: { $gte: start, $lte: end } }).select("date reason").lean().exec(),
+    BlockedDateModel.find({ artistId: profile._id, date: trusted({ $gte: start, $lte: end }) }).select("date reason").lean().exec(),
     AvailabilityRuleModel.findOne({ artistId: profile._id }).select("weekly leadTimeDays maxBookingsPerDay").lean().exec(),
     BookingModel.find({
       artistId: profile.userId,
-      status: { $in: ["awaiting_payment", "confirmed", "in_progress", "completion_pending"] },
-      eventDate: { $gte: start, $lte: end },
+      status: trusted({ $in: ["awaiting_payment", "confirmed", "in_progress", "completion_pending"] }),
+      eventDate: trusted({ $gte: start, $lte: end }),
     }).select("eventDate").lean().exec(),
-    ReviewModel.find({ artistId: profile.userId, status: "visible", ...cursorClause })
-      .select("rating text createdAt")
+    ReviewModel.find({ artistId: profile.userId, status: trusted({ $in: SHOWN_REVIEW_STATUSES }), ...reviewsAfter(input.cursor) })
+      .select("rating text artistReply createdAt")
       .sort({ createdAt: -1, _id: -1 })
       .limit(Math.min(Math.max(input.limit ?? 10, 1), 20) + 1)
       .lean()
@@ -606,6 +601,7 @@ export async function getPublicArtist(
       reviewerName: "Verified client",
       rating: review.rating,
       text: review.text,
+      reply: review.artistReply ?? "",
       createdAt: review.createdAt.toISOString(),
     })),
     nextCursor: reviews.length > reviewPage.length && lastReview

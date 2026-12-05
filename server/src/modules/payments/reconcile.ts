@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { logger } from "../../lib/logger";
 import { BookingModel, PaymentModel, RefundModel } from "../../models/Marketplace";
@@ -58,15 +59,15 @@ export async function reconcilePayments(now: Date, gateway: RazorpayGateway | nu
   };
 
   // Bookings about to be cancelled for non-payment are checked however recent their order is.
-  const overdue = await BookingModel.find({ status: "awaiting_payment", awaitingPaymentUntil: { $ne: null, $lte: now } })
+  const overdue = await BookingModel.find({ status: "awaiting_payment", awaitingPaymentUntil: trusted({ $ne: null, $lte: now }) })
     .limit(200)
     .distinct("_id")
     .exec();
   const stale = await PaymentModel.find({
-    status: { $in: ["created", "pending", "failed"] },
+    status: trusted({ $in: ["created", "pending", "failed"] }),
     $or: [
-      { pendingSince: { $gte: new Date(now.valueOf() - GIVE_UP_MS), $lte: new Date(now.valueOf() - AFTER_MS) } },
-      { bookingId: { $in: overdue } },
+      { pendingSince: trusted({ $gte: new Date(now.valueOf() - GIVE_UP_MS), $lte: new Date(now.valueOf() - AFTER_MS) }) },
+      { bookingId: trusted({ $in: overdue }) },
     ],
   })
     .sort({ lastReconciledAt: 1, _id: 1 })
@@ -86,7 +87,7 @@ export async function reconcilePayments(now: Date, gateway: RazorpayGateway | nu
 
   const refunds = await RefundModel.find({
     status: "pending",
-    $or: [{ lastAttemptAt: null }, { lastAttemptAt: { $lte: new Date(now.valueOf() - AFTER_MS) } }],
+    $or: [{ lastAttemptAt: null }, { lastAttemptAt: trusted({ $lte: new Date(now.valueOf() - AFTER_MS) }) }],
   })
     .sort({ lastAttemptAt: 1, _id: 1 })
     .limit(BATCH)

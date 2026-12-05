@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { startSession, Types, type ClientSession } from "mongoose";
 import {
   CHAT_MASK_STRIKE_LIMIT,
@@ -17,6 +18,7 @@ import {
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
 import { notify } from "../notifications";
+import { assertNotBlocked } from "../safety/blocks";
 import { mediaUrl } from "../../../../src/domain/mediaUrl";
 import { env } from "../../config/env";
 
@@ -106,7 +108,7 @@ export async function listConversations(user: AuthenticatedUser): Promise<ChatCo
     conversation.participants.filter((participant: Types.ObjectId) => String(participant) !== user.id),
   );
   const users = otherIds.length
-    ? await UserModel.find({ _id: { $in: otherIds } }).select("_id name avatarUrl contactPhone").lean().exec()
+    ? await UserModel.find({ _id: trusted({ $in: otherIds }) }).select("_id name avatarUrl contactPhone").lean().exec()
     : [];
   const usersById = new Map(users.map((other) => [String(other._id), other]));
   return conversations.flatMap((conversation): ChatConversationListItem[] => {
@@ -215,11 +217,10 @@ export async function sendMessage(
   const conversation = await ConversationModel.findOne({
     _id: new Types.ObjectId(input.conversationId),
     participants: userId,
-  }).select("_id contactsUnlocked blockedBy sendCooldowns participants").lean().exec();
+  }).select("_id contactsUnlocked sendCooldowns participants").lean().exec();
   if (!conversation) throw new DomainError("not_found", "Conversation not found.");
-  if (conversation.blockedBy.length) {
-    throw new DomainError("forbidden", "This conversation is blocked.");
-  }
+  const otherId = conversation.participants.find((participant: Types.ObjectId) => String(participant) !== user.id);
+  if (otherId) await assertNotBlocked(userId, otherId);
   const ownCooldown = conversation.sendCooldowns.find((cooldown: { userId: Types.ObjectId; until: Date }) => String(cooldown.userId) === user.id);
   if (ownCooldown && ownCooldown.until > now) {
     throw new DomainError("rate_limited", "Messaging is paused in this conversation. Try again after the cooldown.");
@@ -231,7 +232,7 @@ export async function sendMessage(
       ownerId: userId,
       purpose: "chatImage",
       contextId: input.conversationId,
-      publicId: { $in: attachmentIds },
+      publicId: trusted({ $in: attachmentIds }),
       status: "linked",
     }).select("publicId url").lean().exec()
     : [];
@@ -254,9 +255,7 @@ export async function sendMessage(
       participants: userId,
     }).session(session).exec();
     if (!current) throw new DomainError("not_found", "Conversation not found.");
-    if (current.blockedBy.length) {
-      throw new DomainError("forbidden", "This conversation is blocked.");
-    }
+    if (otherId) await assertNotBlocked(userId, otherId, session);
     const cooldown = current.sendCooldowns.find((item: { userId: Types.ObjectId; until: Date }) => String(item.userId) === user.id);
     if (cooldown && cooldown.until > now) {
       throw new DomainError("rate_limited", "Messaging is paused in this conversation. Try again after the cooldown.");
@@ -266,7 +265,7 @@ export async function sendMessage(
       ? await MessageModel.countDocuments({
         senderId: userId,
         "flags.masked": true,
-        createdAt: { $gte: cutoff },
+        createdAt: trusted({ $gte: cutoff }),
       }).session(session).exec()
       : 0;
     const [message] = await MessageModel.create([{
@@ -337,16 +336,6 @@ export async function markRead(user: AuthenticatedUser, conversationId: string):
   return { marked: true };
 }
 
-export async function blockConversation(user: AuthenticatedUser, conversationId: string): Promise<{ blocked: true }> {
-  const userId = new Types.ObjectId(user.id);
-  const result = await ConversationModel.updateOne(
-    { _id: new Types.ObjectId(conversationId), participants: userId },
-    { $addToSet: { blockedBy: userId } },
-  ).exec();
-  if (!result.matchedCount) throw new DomainError("not_found", "Conversation not found.");
-  return { blocked: true };
-}
-
 /** Called by booking confirmation flows; unlock and system message commit together. */
 export async function unlockContactsForConfirmedBooking(bookingId: string, joined?: ClientSession): Promise<boolean> {
   const unlock = async (session: ClientSession): Promise<boolean> => {
@@ -362,8 +351,8 @@ export async function unlockContactsForConfirmedBooking(bookingId: string, joine
       booking.inquiryId,
     ].filter((reference): reference is Types.ObjectId => Boolean(reference));
     const conversation = await ConversationModel.findOne({
-      participants: { $all: [booking.artistId, booking.clientId] },
-      "context.refId": { $in: contextRefs },
+      participants: trusted({ $all: [booking.artistId, booking.clientId] }),
+      "context.refId": trusted({ $in: contextRefs }),
     }).session(session).exec();
     if (!conversation || conversation.contactsUnlocked) return false;
     const now = new Date();

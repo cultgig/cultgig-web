@@ -65,6 +65,9 @@ export default function CommissionStatementPage({ bookingId }: { bookingId: stri
           <dl>
             <Line label="Agreed amount" value={formatPaise(statement.agreedPaise)} />
             <Line label="Less: Cultgig commission" value={`− ${formatPaise(statement.commissionPaise)}`} />
+            {statement.status !== "reversed" && statement.receivePaise !== statement.agreedPaise - statement.commissionPaise && (
+              <Line label="Less: dispute adjustment" value={`− ${formatPaise(statement.agreedPaise - statement.commissionPaise - statement.receivePaise)}`} />
+            )}
             <Line label={statement.status === "reversed" ? "Payout (reversed, not payable)" : "You receive"} value={formatPaise(statement.receivePaise)} strong />
           </dl>
           <dl className="type-body-sm">

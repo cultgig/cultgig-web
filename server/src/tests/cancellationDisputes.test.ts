@@ -222,6 +222,16 @@ describe("cancellation, disputes and the staff area", () => {
     expect(refunds).toEqual([]);
   });
 
+  it("still cancels when the payment was already part-refunded, and asks staff to finish", async () => {
+    const { pair, id, booking, razorpayPaymentId } = await paidBooking();
+    const payment = (await PaymentModel.findOne({ bookingId: booking._id }))!;
+    await RefundModel.create({ bookingId: booking._id, paymentId: payment._id, razorpayPaymentId, amountPaise: 10_000, reason: "Dashboard", status: "processed" });
+
+    expect((await cancel(asClient(pair), id)).body.data).toMatchObject({ status: "cancelled", refundPaise: 0 });
+    expect(refunds).toEqual([]);
+    expect(await AuditLogModel.countDocuments({ action: "payment.alert" })).toBe(1);
+  });
+
   it("queues a Route transfer to come back when cancelled", async () => {
     const { pair, id } = await paidBooking();
     await PayoutModel.updateOne({ bookingId: id }, { $set: { mode: "route", razorpayTransferId: "trf_1" } });
@@ -316,6 +326,7 @@ describe("cancellation, disputes and the staff area", () => {
     adminDecideDispute: { outcome: "release", bookingId: ID, note: "" },
     adminListReports: { queue: "reports" },
     adminResolveReport: { reportId: ID },
+    adminDecideReview: { reportId: ID, hide: true },
     adminReviewTattooProfile: { reportId: ID, approve: true },
     adminListChatFlags: {},
     adminGetChatFlag: { flagId: ID },

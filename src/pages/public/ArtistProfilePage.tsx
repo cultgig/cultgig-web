@@ -1,3 +1,4 @@
+import { ArtistReply } from "@/features/reviews/ArtistReply";
 import { useEffect, useState } from "react";
 import {
   CalendarCheck,
@@ -234,7 +235,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
             <SaveArtistButton artistId={artist.id} withLabel />
             {!isOwner && (
               <ReportDialog
-                targetType="artist_profile"
+                targetType="profile"
                 targetId={artist.id}
                 targetLabel="this profile"
                 trigger={
@@ -282,7 +283,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
                 <TabsTrigger value="overview">Overview</TabsTrigger>
                 <TabsTrigger value="portfolio">Portfolio ({artist.portfolio.length})</TabsTrigger>
                 <TabsTrigger value="services">Services ({artist.packages.length})</TabsTrigger>
-                <TabsTrigger value="reviews">Reviews ({artistReviews.length})</TabsTrigger>
+                <TabsTrigger value="reviews">Reviews ({artist.ratingCount})</TabsTrigger>
               </TabsList>
 
               <TabsContent value="overview" className="space-y-6 pt-4">
@@ -425,8 +426,9 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
                         </div>
                         <ReportDialog targetType="review" targetId={r.id} targetLabel="this review" trigger={<Button variant="ghost" size="sm">Report</Button>} />
                       </div>
-                      <p className="mt-2 type-body text-ink-secondary">{r.text}</p>
+                      <p className="mt-2 whitespace-pre-wrap type-body text-ink-secondary">{r.text}</p>
                       <p className="mt-1 type-caption text-ink-secondary">{formatDate(r.createdAt)}</p>
+                      <ArtistReply name={artist.displayName} reply={r.reply} />
                     </article>
                   ))
                 ) : (

@@ -1,3 +1,4 @@
+import { trusted } from "./db";
 import { randomUUID } from "node:crypto";
 import { JobLockModel } from "../models/Marketplace";
 
@@ -10,7 +11,7 @@ export async function acquireLock(name: string, now: Date, until: Date): Promise
   const owner = randomUUID();
   try {
     await JobLockModel.updateOne(
-      { name, lockedUntil: { $lte: now } },
+      { name, lockedUntil: trusted({ $lte: now }) },
       { $set: { lockedUntil: until, owner } },
       { upsert: true },
     ).exec();

@@ -1,3 +1,4 @@
+import { trusted } from "../lib/db";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
@@ -240,9 +241,9 @@ describe("RPC ownership and public projections", () => {
       status: "open",
       expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1_000),
     });
-    const listedGigs = await GigModel.find({ status: "open", expiresAt: { $gt: new Date() } }).lean().exec();
+    const listedGigs = await GigModel.find({ status: "open", expiresAt: trusted({ $gt: new Date() }) }).lean().exec();
     const activeClients = await UserModel.find({
-      _id: { $in: listedGigs.map((gig) => gig.clientId) },
+      _id: trusted({ $in: listedGigs.map((gig) => gig.clientId) }),
       status: "active",
     }).select("_id").lean().exec();
     expect(listedGigs).toHaveLength(1);
@@ -281,7 +282,7 @@ describe("RPC ownership and public projections", () => {
     for (let index = 0; index < 21; index += 1) {
       responses.push(await request(app).post("/api/rpc").set(headers).send({
         action: "updateAccount",
-        input: { displayName: "Rate Limit User" },
+        input: { name: "Rate Limit User" },
       }));
     }
 

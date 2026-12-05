@@ -25,7 +25,7 @@ export function totalUnreadMessages(threads: ConversationThread[], viewerId: str
 }
 
 export function artistRating(reviews: Review[], artistProfileId: string): { average: number; count: number } | null {
-  const mine = reviews.filter((r) => r.artistProfileId === artistProfileId && r.status === "published");
+  const mine = reviews.filter((r) => r.artistProfileId === artistProfileId && r.status !== "removed");
   if (!mine.length) return null;
   const average = mine.reduce((s, r) => s + r.ratings.overall, 0) / mine.length;
   return { average: Math.round(average * 10) / 10, count: mine.length };

@@ -1,3 +1,4 @@
+import { trusted } from "../lib/db";
 import { createHash } from "node:crypto";
 import { Router } from "express";
 import { Webhook } from "svix";
@@ -5,6 +6,7 @@ import { z } from "zod";
 import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
 import { logger } from "../lib/logger";
+import { WebhookEventModel } from "../models/Marketplace";
 import { UserModel } from "../models/User";
 import { processRazorpayEvent, razorpayEventSchema } from "../modules/payments/events";
 import { paymentGatewayForRequest, verifyHmacSignature } from "../modules/payments/gateway";
@@ -76,20 +78,35 @@ export function createWebhooksRouter(
       return;
     }
 
+    // Svix signs the id and a timestamp (old ones fail verification); the id stops a repeat
+    // inside that window from putting old profile details back.
+    const eventId = request.get("svix-id")!.slice(0, 200);
+    const key = { provider: "clerk", eventId };
     try {
+      if (await WebhookEventModel.exists(key)) {
+        response.status(200).json({ ok: true });
+        return;
+      }
       if (event.type === "user.updated") {
         const user = clerkUserPayloadSchema.parse(event.data);
         await UserModel.updateOne(
-          { clerkUserId: user.id, status: { $ne: "deleted" } },
+          { clerkUserId: user.id, status: trusted({ $ne: "deleted" }) },
           { $set: clerkProfile(user) },
         ).exec();
       } else if (event.type === "user.deleted") {
         const deleted = z.object({ id: z.string().min(1) }).parse(event.data);
         await UserModel.updateOne(
           { clerkUserId: deleted.id },
-          { $set: { status: "deleted", email: "", name: "", avatarUrl: "", roles: [] } },
+          { $set: { status: "deleted", email: "", name: "", avatarUrl: "", city: "", contactPhone: "", roles: [] } },
         ).exec();
       }
+
+      // Recorded after the work, which is safe to repeat, so a failure is retried by Clerk.
+      await WebhookEventModel.updateOne(
+        key,
+        { $setOnInsert: { type: event.type, processedAt: new Date(), payloadHash: createHash("sha256").update(request.body).digest("hex") } },
+        { upsert: true },
+      ).exec();
 
       request.log.info({ provider: "clerk", eventType: event.type, outcome: "success" });
       response.status(200).json({ ok: true });

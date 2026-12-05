@@ -1,3 +1,4 @@
+import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { z } from "zod";
 import { ONBOARDING_CATEGORIES } from "../../../../src/domain/onboardingQuestions";
@@ -182,7 +183,7 @@ export async function deleteService(
   const { service } = await ownedService(serviceId, user);
   const liveBooking = await BookingModel.exists({
     serviceId: service._id,
-    status: { $in: LIVE_BOOKING_STATUSES },
+    status: trusted({ $in: LIVE_BOOKING_STATUSES }),
   });
   if (liveBooking) {
     service.isActive = false;

@@ -3,6 +3,7 @@ import type { Request, RequestHandler } from "express";
 import { env } from "../config/env";
 import { DomainError } from "../lib/errors";
 import { UserModel } from "../models/User";
+import { trusted } from "../lib/db";
 
 export type MarketplaceRole = "artist" | "client";
 export type UserStatus = "active" | "suspended" | "deleted";
@@ -28,12 +29,21 @@ export interface AuthDependencies {
   deleteClerkUser?: (clerkUserId: string) => Promise<void>;
 }
 
+/** A session token minted for any other site (its `azp` claim) is refused. */
+export const CLERK_OPTIONS = { authorizedParties: env.CORS_ORIGINS };
+
 export const clerkAuthMiddleware: RequestHandler =
   env.CLERK_SECRET_KEY && env.CLERK_PUBLISHABLE_KEY
-    ? clerkMiddleware({ authorizedParties: env.CORS_ORIGINS })
+    ? clerkMiddleware(CLERK_OPTIONS)
     : (_request, _response, next) => next();
 
+/** Tokens are accepted in the Authorization header only: never a cookie or the address. */
+export function hasBearerToken(request: Request): boolean {
+  return /^Bearer \S+$/.test(request.get("authorization") ?? "");
+}
+
 export function getAuthenticatedUserId(request: Request): string | null {
+  if (!hasBearerToken(request)) return null;
   const dependencies = request.app.locals.authDependencies as AuthDependencies | undefined;
   if (dependencies?.getSessionUserId) return dependencies.getSessionUserId(request);
   if (!env.CLERK_SECRET_KEY || !env.CLERK_PUBLISHABLE_KEY) return null;
@@ -70,6 +80,13 @@ function isDuplicateKeyError(error: unknown): boolean {
   return typeof error === "object" && error !== null && "code" in error && error.code === 11000;
 }
 
+const inactive = () => new DomainError("forbidden", "This account is not active.");
+
+/** For paths that fail before the account is loaded. Never creates one. */
+export async function assertNotSuspended(clerkUserId: string | null): Promise<void> {
+  if (clerkUserId && await UserModel.exists({ clerkUserId, status: trusted({ $ne: "active" }) })) throw inactive();
+}
+
 export async function requireUser(request: Request): Promise<AuthenticatedUser> {
   if (request.user) return request.user;
   const clerkUserId = getAuthenticatedUserId(request);
@@ -102,7 +119,8 @@ export async function requireUser(request: Request): Promise<AuthenticatedUser> 
   }
 
   if (!user) throw new DomainError("conflict", "Your account could not be loaded.");
-  if (user.status !== "active") throw new DomainError("forbidden", "This account is not active.");
+  // Their Clerk session still exists; an admin revokes it in Clerk (docs/SECURITY.md).
+  if (user.status !== "active") throw inactive();
 
   const authenticatedUser = toAuthenticatedUser(user);
   request.user = authenticatedUser;

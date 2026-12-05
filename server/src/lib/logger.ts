@@ -1,22 +1,29 @@
-import pino from "pino";
+import pino, { type DestinationStream } from "pino";
 
-export const REDACT_PATHS = [
-  "req.headers.authorization",
-  "req.headers.cookie",
-  "req.headers.x-clerk-signature",
-  "req.headers.x-razorpay-signature",
-  "req.headers['x-cron-secret']",
-  "req.headers.svix-signature",
-  "headers.authorization",
+const SECRET_FIELDS = [
   // Payout details and PAN: never meant to be logged, and censored if they ever are.
-  ...["upiId", "accountNumber", "accountHolder", "ifsc", "pan", "payoutMethod"].flatMap((field) => [
-    field,
-    `*.${field}`,
-    `*.*.${field}`,
-  ]),
+  "upiId", "accountNumber", "accountHolder", "ifsc", "pan", "payoutMethod",
+  "authorization", "cookie", "token", "signature", "password", "secret", "apiSecret",
+  "x-cron-secret", "x-razorpay-signature", "x-clerk-signature", "svix-signature", "razorpay_signature",
 ];
 
-export const logger = pino({
-  level: process.env.LOG_LEVEL ?? "info",
-  redact: { paths: REDACT_PATHS, censor: "[REDACTED]" },
-});
+const path = (field: string) => /^[A-Za-z_$][\w$]*$/.test(field) ? `.${field}` : `["${field}"]`;
+
+export const REDACT_PATHS = [
+  ...SECRET_FIELDS.flatMap((field) => {
+    const suffix = path(field);
+    return [suffix.startsWith(".") ? suffix.slice(1) : suffix, `*${suffix}`, `*.*${suffix}`];
+  }),
+  "req.headers.authorization",
+  "req.headers.cookie",
+];
+
+/** `destination` lets a test read what would have been written. */
+export function createLogger(destination?: DestinationStream) {
+  return pino({
+    level: process.env.LOG_LEVEL ?? "info",
+    redact: { paths: REDACT_PATHS, censor: "[REDACTED]" },
+  }, destination);
+}
+
+export const logger = createLogger();

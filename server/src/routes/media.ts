@@ -6,6 +6,7 @@ import {
   type MediaCloudinaryAdapter,
 } from "../modules/media/actions";
 import { requireUser } from "../middleware/auth";
+import { limitPerMinute } from "../middleware/rateLimit";
 
 const signInput = z.object({
   purpose: z.enum([
@@ -27,6 +28,9 @@ export function mediaAdapterForRequest(request: Request): MediaCloudinaryAdapter
 }
 
 export const mediaRouter = Router();
+
+// On top of the 30 signatures an hour each user is allowed (modules/media/actions.ts).
+mediaRouter.use(limitPerMinute(30));
 
 mediaRouter.post("/sign", async (request, response, next) => {
   try {

@@ -47,6 +47,7 @@ const ArtistApplications = lazy(() => import("@/pages/artist/ArtistApplicationsP
 const ArtistProposals = lazy(() => import("@/pages/artist/ArtistProposalsPage"));
 const ArtistAvailability = lazy(() => import("@/pages/artist/ArtistAvailabilityPage"));
 const ArtistEarnings = lazy(() => import("@/pages/artist/ArtistEarningsPage"));
+const ArtistReviews = lazy(() => import("@/pages/artist/ArtistReviewsPage"));
 const ArtistPayoutSetup = lazy(() => import("@/pages/artist/ArtistPayoutSetupPage"));
 const CommissionStatement = lazy(() => import("@/pages/artist/CommissionStatementPage"));
 
@@ -67,6 +68,13 @@ const Checkout = lazy(() => import("@/pages/shared/CheckoutPages").then((m) => (
 const PaymentStatus = lazy(() => import("@/pages/shared/CheckoutPages").then((m) => ({ default: m.PaymentStatusPage })));
 const Readiness = lazy(() => import("@/pages/shared/ReadinessPage"));
 const AdminEmailQuota = lazy(() => import("@/pages/shared/AdminEmailQuotaPage"));
+const AdminQuota = lazy(() => import("@/pages/admin/AdminQuotaPage"));
+const AdminPayouts = lazy(() => import("@/pages/admin/AdminPayoutsPage"));
+const AdminDisputes = lazy(() => import("@/pages/admin/AdminDisputesPage"));
+const AdminDispute = lazy(() => import("@/pages/admin/AdminDisputePage"));
+const AdminReports = lazy(() => import("@/pages/admin/AdminReportsPage"));
+const AdminChats = lazy(() => import("@/pages/admin/AdminChatsPage"));
+const AdminArtists = lazy(() => import("@/pages/admin/AdminArtistsPage"));
 
 export interface ResolvedRoute {
   element: ReactNode;
@@ -130,6 +138,7 @@ const routes: RouteDef[] = [
   { path: "/artist/proposals", layout: "workspace", render: () => artist(<ArtistProposals />) },
   { path: "/artist/bookings", layout: "workspace", render: () => artist(<BookingsList role="artist" />) },
   { path: "/artist/availability", layout: "workspace", render: () => artist(<ArtistAvailability />) },
+  { path: "/artist/reviews", layout: "workspace", render: () => artist(<ArtistReviews />) },
   { path: "/artist/earnings", layout: "workspace", render: () => artist(<ArtistEarnings />) },
   { path: "/artist/earnings/payouts", layout: "workspace", render: () => artist(<ArtistPayoutSetup />) },
   { path: "/artist/earnings/statement/:bookingId", layout: "bare", render: (params) => artist(<CommissionStatement bookingId={params.bookingId ?? ""} />) },
@@ -151,6 +160,14 @@ const routes: RouteDef[] = [
   { path: "/bookings/:bookingId", layout: "workspace", render: (p) => authed(<BookingDetail bookingId={p.bookingId} />) },
   { path: "/notifications", layout: "workspace", render: () => authed(<Notifications />) },
   { path: "/admin/email-quota", layout: "workspace", render: () => authed(<AdminEmailQuota />) },
+  // Staff area. Guarded by the server on every call; signing in is all the browser checks.
+  { path: "/admin", layout: "public", render: () => authed(<AdminQuota />) },
+  { path: "/admin/payouts", layout: "public", render: () => authed(<AdminPayouts />) },
+  { path: "/admin/disputes", layout: "public", render: () => authed(<AdminDisputes />) },
+  { path: "/admin/disputes/:bookingId", layout: "public", render: (params) => authed(<AdminDispute bookingId={params.bookingId ?? ""} />) },
+  { path: "/admin/reports", layout: "public", render: () => authed(<AdminReports />) },
+  { path: "/admin/chats", layout: "public", render: () => authed(<AdminChats />) },
+  { path: "/admin/artists", layout: "public", render: () => authed(<AdminArtists />) },
   { path: "/settings", layout: "workspace", render: () => authed(<Settings />) },
   { path: "/checkout/:bookingId", render: (p) => authed(<Checkout bookingId={p.bookingId} />) },
   { path: "/payment/:status", render: (p) => <PaymentStatus status={p.status} /> },
