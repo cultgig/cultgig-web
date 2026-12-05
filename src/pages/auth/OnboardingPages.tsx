@@ -96,7 +96,7 @@ export function OnboardingChooserPage() {
         {option("artist", <PaintBrush size={28} aria-hidden />, "Offer my services", "Create your profile, show your work and apply to gigs.")}
       </div>
       <p className="text-center type-body-sm text-ink-secondary">
-        Just browsing? <Link to="/explore" className="text-brand hover:text-brand-hover">Explore artists</Link> without setting anything up.
+        Just browsing? <Link to="/explore" className="text-brand underline underline-offset-2 hover:text-brand-hover">Explore artists</Link> without setting anything up.
       </p>
     </OnboardingFrame>
   );

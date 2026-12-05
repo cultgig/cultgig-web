@@ -13,7 +13,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
-import { EmptyState } from "@/components/shared/states";
+import { EmptyState, ErrorState } from "@/components/shared/states";
 import { Field, PageHeader } from "@/components/shared/primitives";
 import { creativeCategories } from "@/data/categories";
 import { FEES } from "@/domain/fees";
@@ -244,7 +244,7 @@ function ServiceEditorSheet({
                   </div>
                 ))}
               </div>
-              {errors.addOns && <p className="mt-1 text-sm text-danger" role="alert">{errors.addOns}</p>}
+              {errors.addOns && <p className="mt-1 text-sm text-status-error" role="alert">{errors.addOns}</p>}
             </div>
 
             <div className="rounded-xl border border-line bg-surface-low p-4 sm:col-span-2">
@@ -289,7 +289,7 @@ export default function ArtistServicesPage() {
     try {
       setServices(await backend.market.listMyServices());
     } catch (error) {
-      setLoadError(toUserMessage(error, "We couldn't load your services."));
+      setLoadError(toUserMessage(error, "We couldn't load your services. Check your connection and try again."));
     } finally {
       setLoading(false);
     }
@@ -367,10 +367,7 @@ export default function ArtistServicesPage() {
           {[0, 1, 2].map((item) => <div key={item} className="h-28 animate-pulse rounded-xl bg-surface-low" />)}
         </div>
       ) : loadError ? (
-        <div role="alert" className="rounded-xl border border-danger/30 p-5">
-          <p>{loadError}</p>
-          <Button variant="outline" className="mt-3 min-h-11" onClick={() => void loadServices()}>Try again</Button>
-        </div>
+        <ErrorState title="We couldn't load your services" description={loadError} onRetry={() => void loadServices()} />
       ) : services.length === 0 ? (
         <div className="space-y-4">
           <EmptyState compact title="No services yet" description="Start with a template for your category. Prices are left blank until you set them." />
@@ -392,9 +389,9 @@ export default function ArtistServicesPage() {
       ) : (
         <div className="space-y-3">
           {services.map((service) => (
-            <article key={service.id} className={`rounded-xl border border-line bg-surface p-4 ${service.isActive ? "" : "opacity-75"}`}>
+            <article key={service.id} className={`rounded-xl border border-line p-4 ${service.isActive ? "bg-surface" : "bg-surface-low"}`}>
               <div className="flex flex-wrap items-start justify-between gap-4">
-                <button type="button" onClick={() => { setEditing(service); setEditorOpen(true); }} className="min-w-0 flex-1 text-left">
+                <button type="button" onClick={() => { setEditing(service); setEditorOpen(true); }} className="min-w-0 basis-full text-left sm:basis-0 sm:flex-1">
                   <span className="block break-words text-lg font-semibold text-ink">{service.title}</span>
                   <span className="mt-1 block text-sm text-ink-secondary">
                     {formatPaise(service.basePricePaise)} · {units.find((item) => item.value === service.unit)?.label.toLowerCase()}
@@ -421,8 +418,8 @@ export default function ArtistServicesPage() {
                   >
                     {service.isActive ? "Active" : "Paused"}
                   </button>
-                  <Button variant="outline" className="min-h-11" disabled={busy} onClick={() => { setEditing(service); setEditorOpen(true); }}>Edit</Button>
-                  <Button variant="ghost" size="icon" className="min-h-11 min-w-11 text-danger" aria-label={`Delete ${service.title}`} disabled={busy} onClick={() => setDeleting(service)}><Trash aria-hidden /></Button>
+                  <Button variant="outline" className="min-h-11" disabled={busy} aria-label={`Edit ${service.title}`} onClick={() => { setEditing(service); setEditorOpen(true); }}>Edit</Button>
+                  <Button variant="ghost" size="icon" className="min-h-11 min-w-11 text-status-error" aria-label={`Delete ${service.title}`} disabled={busy} onClick={() => setDeleting(service)}><Trash aria-hidden /></Button>
                 </div>
               </div>
               {service.inclusions.length > 0 && <ul className="mt-3 flex flex-wrap gap-2">{service.inclusions.map((item, index) => <li key={`${item}-${index}`} className="rounded-full bg-surface-low px-3 py-1 text-xs text-ink-secondary">{item}</li>)}</ul>}

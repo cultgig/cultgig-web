@@ -59,7 +59,7 @@ export default function ClientGigDetailPage({ gigId }: { gigId: string }) {
       <PageHeader
         back={{ to: "/client/gigs", label: "My gigs" }}
         title={gig.title}
-        description={<span className="flex flex-wrap items-center gap-2"><GigStatusBadge status={gig.status} /> {categoryLabel(gig.category)}, {formatDate(gig.eventDate)}, {gig.workingMode === "remote" ? "Remote" : gig.city}</span>}
+        description={<span className="flex flex-wrap items-center gap-2"><GigStatusBadge status={gig.status} /> {categoryLabel(gig.category)} · {formatDate(gig.eventDate)} · {gig.workingMode === "remote" ? "Remote" : gig.city}</span>}
         actions={
           <>
             <Button asChild variant="outline"><Link to={`/client/gigs/${gig.id}/edit`}><PencilSimple aria-hidden /> Edit</Link></Button>

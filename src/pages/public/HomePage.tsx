@@ -105,7 +105,7 @@ export function HomePage() {
             </p>
           </div>
           <figure className="relative hidden lg:block">
-            <SafeImage src={heroImage.src} alt={heroImage.alt} loading="eager" {...{ fetchpriority: "high" }} className="aspect-[5/6] w-full rounded-2xl object-cover" />
+            <SafeImage src={heroImage.src} alt={heroImage.alt} width={1080} height={1296} loading="eager" {...{ fetchpriority: "high" }} className="aspect-[5/6] w-full rounded-2xl object-cover" />
             <OfferVersionCard />
           </figure>
         </div>
@@ -149,7 +149,7 @@ export function HomePage() {
             {showcase.slice(0, 8).map((c) => (
               <li key={c.slug} className="w-[240px] shrink-0 snap-start sm:w-auto">
                 <Link to={`/categories/${c.slug}`} className="group block h-full overflow-hidden rounded-xl border border-line bg-surface transition-colors hover:border-line-strong">
-                  <SafeImage src={c.imageUrl} alt={c.imageAlt} className="aspect-[4/3] w-full object-cover transition-transform duration-enter group-hover:scale-[1.02]" />
+                  <SafeImage src={c.imageUrl} alt={c.imageAlt} width={320} height={240} className="aspect-[4/3] w-full object-cover transition-transform duration-enter group-hover:scale-[1.02]" />
                   <div className="p-4">
                     <p className="type-h4 text-ink">{c.label}</p>
                     <p className="mt-1 line-clamp-2 type-body-sm text-ink-secondary">{c.description}</p>
@@ -276,7 +276,7 @@ export function HomePage() {
               </Button>
             </div>
           </div>
-          <SafeImage src={pageImages.forBusinessesHero.src} alt={pageImages.forBusinessesHero.alt} className="hidden h-full min-h-[320px] w-full object-cover lg:block" />
+          <SafeImage src={pageImages.forBusinessesHero.src} alt={pageImages.forBusinessesHero.alt} width={640} height={480} className="hidden h-full min-h-[320px] w-full object-cover lg:block" />
         </div>
       </section>
 
@@ -333,7 +333,7 @@ function OfferVersionCard() {
       </div>
       <p className="mt-3 type-h4 text-ink-strong">Saturday sunset acoustic set</p>
       <p className="type-body-sm text-ink-secondary">Rhea Kapoor, acoustic vocalist</p>
-      <p className="figure mt-4 font-display text-[32px] font-semibold leading-none tracking-[-0.03em] text-ink-strong">₹23,500</p>
+      <p className="figure mt-4 font-display text-figure font-semibold text-ink-strong">₹23,500</p>
       <div className="mt-4 flex items-center gap-2 border-t border-line pt-3 type-caption text-ink-secondary">
         <span className="figure line-through decoration-ink-muted">v1 ₹25,000</span>
         <span className="figure line-through decoration-ink-muted">v2 ₹22,000</span>

@@ -185,7 +185,7 @@ person may see. Replacing the demo backend with the Express API doesn't require 
 
 - **Colour:** the warm olive system in [`DESIGN.md`](DESIGN.md). Every colour is a CSS variable in
   `src/styles/globals.css`, and Tailwind and shadcn read those variables. Don't hard-code hex values.
-- **Type:** Bricolage Grotesque (primary: headings, wordmark, large figures) and Poppins (secondary: body, labels, buttons, forms), both bundled locally via `@fontsource-variable/bricolage-grotesque` and `@fontsource/poppins`. Change them in one place: the `--font-display` and `--font-sans` tokens in `src/styles/globals.css`.
+- **Type:** Bricolage Grotesque (primary: headings, wordmark, large figures) and Poppins (secondary: body, labels, buttons, forms), both bundled locally from `src/assets/fonts` (Bricolage, weight 600) and `@fontsource/poppins`. Change them in one place: the `--font-display` and `--font-sans` tokens in `src/styles/globals.css`.
 - **Components:** shadcn/ui in `src/components/ui` (add more with `npx shadcn@latest add <name>`).
   Icons come from Phosphor only.
 - **States:** every list has an empty state, every page has a loading skeleton, unknown or
@@ -261,7 +261,7 @@ Follow these, in order:
 1. [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md): Clerk, MongoDB, Resend, Cloudinary and payment setup.
 2. [`PAYMENTS_AND_COMPLIANCE.md`](PAYMENTS_AND_COMPLIANCE.md): provider choice and Indian
    marketplace compliance.
-3. [`SECURITY.md`](SECURITY.md): the pre-launch security checklist.
+3. [`docs/SECURITY.md`](docs/SECURITY.md): the threat model, how each protection is tested, and the pre-launch checklist.
 5. Have the legal pages (`/legal/*`) reviewed by Indian counsel, and fill in the business identity
    variables.
 

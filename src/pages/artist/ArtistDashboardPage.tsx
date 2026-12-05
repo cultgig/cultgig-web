@@ -26,7 +26,7 @@ function useDashboard() {
 
   const load = useCallback(() => {
     setError("");
-    backend.market.getArtistDashboard().then(setData, (cause) => setError(toUserMessage(cause, "We couldn't load your dashboard.")));
+    backend.market.getArtistDashboard().then(setData, (cause) => setError(toUserMessage(cause, "We couldn't load your dashboard. Check your connection and try again.")));
   }, [backend]);
 
   useEffect(load, [load, bookings]);
@@ -106,7 +106,7 @@ function Dashboard({ data }: { data: ArtistDashboard }) {
             <StatTile label="Paid this month" value={formatPaise(data.earnings.paidThisMonthPaise)} to="/artist/earnings" />
           </div>
 
-          <SectionCard title="Upcoming" actions={<Link to="/artist/bookings" className="type-label text-brand">All bookings</Link>}>
+          <SectionCard title="Upcoming" actions={<Link to="/artist/bookings" className="type-label text-brand touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">All bookings</Link>}>
             {data.upcoming.length ? (
               <div className="grid gap-2 lg:grid-cols-3">
                 {data.upcoming.map((booking) => (
@@ -131,13 +131,13 @@ function Dashboard({ data }: { data: ArtistDashboard }) {
       )}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <SectionCard title="Gigs for you" actions={<Link to="/artist/gigs" className="type-label text-brand">See all</Link>}>
+        <SectionCard title="Gigs for you" actions={<Link to="/artist/gigs" className="type-label text-brand touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">See all</Link>}>
           {data.gigs.length ? (
             <ul className="divide-y divide-line">
               {data.gigs.map((gig) => (
                 <li key={gig.id} className="py-2.5">
                   <Link to={`/artist/gigs/${gig.id}`} className="type-label text-ink hover:text-brand">{gig.title}</Link>
-                  <p className="type-body-sm text-ink-secondary">{gig.city}, {formatDate(gig.eventDate)}. {budget(gig)}</p>
+                  <p className="type-body-sm text-ink-secondary">{gig.city} · {formatDate(gig.eventDate)} · {budget(gig)}</p>
                   {gig.matchReasons.length > 0 && <p className="type-caption text-ink-secondary">{gig.matchReasons.slice(0, 2).join(", ")}</p>}
                 </li>
               ))}

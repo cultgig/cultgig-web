@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { ArrowClockwise, CloudArrowUp, Trash, X } from "@phosphor-icons/react";
 import { toUserMessage } from "@/domain/errors";
+import { UPLOADS_PAUSED_MESSAGE } from "@/domain/freeLimits";
+import { serviceStatus, useServiceStatus } from "@/lib/serviceStatus";
 import { MEDIA_LIMITS, mediaAllowedFormats, type MediaPurpose } from "@/domain/mediaLimits";
 import type { UploadedMedia } from "@/services/backend/types";
 import { useMarketplace } from "@/state/MarketplaceContext";
@@ -20,6 +22,8 @@ interface MediaUploaderProps {
   contextId?: string;
   multiple?: boolean;
   disabled?: boolean;
+  /** A one-line attach control, for composers. */
+  compact?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onUploaded: (media: UploadedMedia, file: File) => void | Promise<void>;
 }
@@ -44,6 +48,7 @@ export function MediaUploader({
   contextId,
   multiple = false,
   disabled = false,
+  compact = false,
   onBusyChange,
   onUploaded,
 }: MediaUploaderProps) {
@@ -53,6 +58,15 @@ export function MediaUploader({
   const [completed, setCompleted] = useState(0);
   const [startingCount] = useState(currentCount);
   const [dragging, setDragging] = useState(false);
+  const { uploadsPausedUntil } = useServiceStatus();
+  const uploadsPaused = uploadsPausedUntil > Date.now();
+  const [, rerender] = useState(0);
+  useEffect(() => {
+    if (!uploadsPaused) return;
+    const timer = setTimeout(() => rerender((value) => value + 1), uploadsPausedUntil - Date.now());
+    return () => clearTimeout(timer);
+  }, [uploadsPaused, uploadsPausedUntil]);
+  const blocked = disabled || uploadsPaused;
   const activeUploads = useRef(new Map<string, AbortController>());
   const limit = MEDIA_LIMITS[purpose];
   const propCountDelta = Math.max(0, currentCount - startingCount);
@@ -95,7 +109,7 @@ export function MediaUploader({
 
   const addFiles = (files: FileList | File[]) => {
     const selected = Array.from(files);
-    if (!selected.length) return;
+    if (!selected.length || uploadsPaused) return;
     if (selected.length > availableCount || (!multiple && selected.length > 1)) {
       const message = availableCount === 0
         ? `You've reached the ${PURPOSE_LABELS[purpose]} limit.`
@@ -128,7 +142,7 @@ export function MediaUploader({
   const onDrop = (event: DragEvent<HTMLLabelElement>) => {
     event.preventDefault();
     setDragging(false);
-    if (!disabled && event.dataTransfer.files) addFiles(event.dataTransfer.files);
+    if (!blocked && event.dataTransfer.files) addFiles(event.dataTransfer.files);
   };
 
   const cancel = (row: UploadRow) => {
@@ -141,33 +155,43 @@ export function MediaUploader({
 
   return (
     <div className="space-y-3">
+      {uploadsPaused && (
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-status-warning-soft px-3 py-2 type-body-sm text-status-warning">
+          <span>{purpose.startsWith("portfolio") ? UPLOADS_PAUSED_MESSAGE : "Uploads are paused for a moment. Please try again later."}</span>
+          <button type="button" className="font-semibold underline underline-offset-2 touch:min-h-11" onClick={serviceStatus.resumeUploads}>
+            Try uploads again
+          </button>
+        </div>
+      )}
       <label
         htmlFor={`media-upload-${purpose}`}
-        onDragOver={(event) => { event.preventDefault(); if (!disabled) setDragging(true); }}
+        onDragOver={(event) => { event.preventDefault(); if (!blocked) setDragging(true); }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        className={`flex min-h-28 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
-          disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
+        className={`flex items-center justify-center rounded-xl border-dashed text-center ${compact ? "min-h-11 w-fit gap-2 border px-3" : "min-h-28 flex-col gap-2 border-2 p-4"} transition-colors focus-within:ring-2 focus-within:ring-ring ${
+          blocked ? "cursor-not-allowed opacity-60" : "cursor-pointer"
         } ${dragging ? "border-brand bg-brand-subtle" : "border-line hover:bg-surface-low"}`}
       >
         <CloudArrowUp size={24} aria-hidden />
-        <span className="type-label text-ink">Drop {PURPOSE_LABELS[purpose]} here or choose files</span>
-        <span className="type-caption text-ink-secondary">
-          {isImagePurpose ? "JPG, PNG or WebP" : "MP4, MOV, WebM, MP3, M4A or WAV"}
-        </span>
+        <span className="type-label text-ink">{compact ? "Attach images" : `Drop ${PURPOSE_LABELS[purpose]} here or choose files`}</span>
+        {!compact && (
+          <span className="type-caption text-ink-secondary">
+            {isImagePurpose ? "JPG, PNG or WebP" : "MP4, MOV, WebM, MP3, M4A or WAV"}
+          </span>
+        )}
         <input
           ref={inputRef}
           id={`media-upload-${purpose}`}
           type="file"
           accept={accept}
           multiple={multiple}
-          disabled={disabled}
+          disabled={blocked}
           onChange={onInputChange}
           className="sr-only"
-          aria-label={`Choose ${PURPOSE_LABELS[purpose]}`}
+          aria-label={compact ? `Attach images: choose ${PURPOSE_LABELS[purpose]}` : `Choose ${PURPOSE_LABELS[purpose]}`}
         />
       </label>
-      <p className="type-caption text-ink-secondary" aria-live="polite">
+      <p className={compact && totalCount === 0 ? "sr-only" : "type-caption text-ink-secondary"} aria-live="polite">
         {totalCount} of {limit.maxFiles} {PURPOSE_LABELS[purpose]}
       </p>
       <div className="space-y-2" aria-live="polite">
@@ -177,8 +201,8 @@ export function MediaUploader({
               <span className="min-w-0 break-all type-label text-ink">{row.file.name}</span>
               <div className="flex shrink-0 gap-1">
                 {row.error && (
-                  <Button size="sm" variant="ghost" className="min-h-11" onClick={() => void startUpload(row)} aria-label={`Retry ${row.file.name}`}>
-                    <ArrowClockwise aria-hidden /> Retry
+                  <Button size="sm" variant="ghost" className="min-h-11" onClick={() => void startUpload(row)} aria-label={`Try again: upload ${row.file.name}`}>
+                    <ArrowClockwise aria-hidden /> Try again
                   </Button>
                 )}
                 {row.controller && (
@@ -194,7 +218,7 @@ export function MediaUploader({
               </div>
             </div>
             {row.error ? (
-              <p className="mt-1 type-caption text-danger" role="alert">{row.error}</p>
+              <p className="mt-1 type-caption text-status-error" role="alert">{row.error}</p>
             ) : (
               <progress className="mt-2 h-2 w-full" max={100} value={row.progress} aria-label={`Uploading ${row.file.name}`} />
             )}

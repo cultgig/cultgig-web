@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, "feat/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan the files as they are now
+        run: docker run --rm -v "$PWD:/repo" "$GITLEAKS" dir --redact --no-banner -v /repo
+        env:
+          GITLEAKS: ghcr.io/gitleaks/gitleaks:v8.30.1
+      - name: Scan the new commits
+        # Older history is covered by docs/SECURITY.md: a leaked key is fixed by rotating it.
+        run: |
+          if [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then range="$BASE..$HEAD"; else range="-1 $HEAD"; fi
+          docker run --rm -v "$PWD:/repo" "$GITLEAKS" git --redact --no-banner -v --log-opts="$range" /repo
+        env:
+          GITLEAKS: ghcr.io/gitleaks/gitleaks:v8.30.1
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  checks:
+    name: ${{ matrix.package.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - { name: web, directory: "." }
+          - { name: server, directory: server }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install web dependencies
+        run: npm ci
+      - name: Install server dependencies
+        run: npm ci --prefix server
+      - run: npm run lint
+        working-directory: ${{ matrix.package.directory }}
+      - run: npm test
+        working-directory: ${{ matrix.package.directory }}
+      - run: npm run build
+        working-directory: ${{ matrix.package.directory }}
+      - name: Fail on high or critical advisories in what ships
+        run: npm audit --omit=dev --audit-level=high
+        working-directory: ${{ matrix.package.directory }}
+      - name: Report outdated packages
+        if: always()
+        working-directory: ${{ matrix.package.directory }}
+        run: |
+          {
+            echo "### Outdated packages (${{ matrix.package.name }})"
+            echo '```'
+            npm outdated || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -429,7 +429,11 @@ export type NotificationKind =
   | "review"
   | "system";
 
+export type NotificationMilestone = "booking_confirmed" | "payout_received" | "review_received";
+
 export interface MarketplaceNotification {
+  /** Set for artist funnel moments that happen away from this browser. */
+  milestone?: NotificationMilestone;
   id: string;
   userId: string;
   kind: NotificationKind;

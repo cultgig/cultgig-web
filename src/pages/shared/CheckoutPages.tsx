@@ -39,7 +39,7 @@ function Checkout({ booking, onSettled }: { booking: BookingDetails; onSettled: 
       <section className="space-y-3 rounded-xl border border-line bg-surface p-5">
         <h2 className="type-h3 text-ink">{booking.title}</h2>
         <p className="type-body-sm text-ink-secondary">
-          {booking.otherPartyName}, {formatDate(booking.eventDate)}, {booking.city}
+          {booking.otherPartyName} · {formatDate(booking.eventDate)} · {booking.city}
         </p>
         <div className="space-y-2 border-t border-line pt-3 type-body-sm">
           <div className="flex justify-between"><span className="text-ink-secondary">Agreed amount</span><span className="tabular-nums">{formatPaise(agreedPaise)}</span></div>

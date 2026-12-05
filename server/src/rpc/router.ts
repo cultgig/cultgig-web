@@ -1,3 +1,7 @@
+import { UNAVAILABLE_MESSAGE } from "../../../src/domain/freeLimits";
+import { env } from "../config/env";
+import { isDatabaseUnavailable, RETRY_AFTER_SECONDS } from "../lib/unavailable";
+import { maintenanceError } from "../middleware/maintenance";
 import { Router } from "express";
 import { z } from "zod";
 import { DomainError, isDomainError } from "../lib/errors";
@@ -109,6 +113,7 @@ rpcRouter.post("/", async (request, response) => {
       outcome = "rate_limited";
       body = { ok: false, error: { code: "rate_limited", message: "Too many requests. Try again shortly." } };
     } else {
+      if (action.write && env.MAINTENANCE_MODE) throw maintenanceError();
       // The caller's own writes always show up on their next dashboard load.
       const writer = action.write ? user : null;
       const data = await action.handler({
@@ -131,7 +136,11 @@ rpcRouter.post("/", async (request, response) => {
       body = { ok: true, data };
     }
   } catch (error) {
-    if (isDomainError(error)) {
+    if (isDatabaseUnavailable(error)) {
+      status = 503;
+      outcome = "unavailable";
+      body = { ok: false, error: { code: "unavailable", message: UNAVAILABLE_MESSAGE } };
+    } else if (isDomainError(error)) {
       status = HTTP_STATUS_BY_DOMAIN_CODE[error.code];
       outcome = error.code === "forbidden" ? "denied" : error.code;
       body = { ok: false, error: { code: error.code, message: error.message } };
@@ -155,5 +164,7 @@ rpcRouter.post("/", async (request, response) => {
     });
   }
 
+  const code = (body.error as { code?: unknown } | undefined)?.code;
+  if (code === "unavailable" || code === "maintenance") response.set("Retry-After", String(RETRY_AFTER_SECONDS[code]));
   response.status(status).json(body.ok ? body : { ...body, requestId: requestIdOf(request) });
 });

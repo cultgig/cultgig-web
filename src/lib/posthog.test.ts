@@ -29,7 +29,7 @@ describe("PostHog consent", () => {
 
   it("initializes opted out when no explicit analytics consent exists", async () => {
     const { initPostHog } = await import("./posthog");
-    initPostHog();
+    await initPostHog();
 
     expect(sdk.init).toHaveBeenCalledWith("phc-test-key", expect.objectContaining({
       opt_out_capturing_by_default: true,
@@ -41,7 +41,7 @@ describe("PostHog consent", () => {
   it("opts in only when the locally stored choice is accepted", async () => {
     localStorage.setItem("cultgig.analytics-consent", "accepted");
     const { initPostHog } = await import("./posthog");
-    initPostHog();
+    await initPostHog();
 
     expect(sdk.opt_in_capturing).toHaveBeenCalledOnce();
     expect(sdk.opt_out_capturing).not.toHaveBeenCalled();

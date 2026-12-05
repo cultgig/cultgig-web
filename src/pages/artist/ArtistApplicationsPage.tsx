@@ -256,7 +256,7 @@ export default function ArtistApplicationsPage() {
                           ? <Link to={`/artist/gigs/${application.gigId}`} className="type-h4 text-ink hover:text-brand">{application.gig.title}</Link>
                           : <p className="type-h4 text-ink">Gig no longer available</p>}
                         <p className="type-caption text-ink-secondary">
-                          {application.gig ? `${application.gig.clientDisplayName}, ${formatDate(application.gig.eventDate)}, ${application.gig.city}` : "The client removed this gig."}
+                          {application.gig ? `${application.gig.clientDisplayName} · ${formatDate(application.gig.eventDate)} · ${application.gig.city}` : "The client removed this gig."}
                         </p>
                       </div>
                       <ApplicationStatusBadge status={application.status} />
@@ -288,7 +288,7 @@ export default function ArtistApplicationsPage() {
               </ul>
               {page.nextCursor && (
                 <div className="flex justify-center">
-                  <Button variant="outline" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more"}</Button>
+                  <Button variant="outline" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more applications"}</Button>
                 </div>
               )}
             </>

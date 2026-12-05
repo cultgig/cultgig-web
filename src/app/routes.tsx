@@ -3,12 +3,12 @@ import { legalKinds, type LegalKind } from "@/pages/public/legalKinds";
 import { matchPath, Navigate } from "@/lib/router";
 import { NotFoundState } from "@/components/shared/states";
 import { RequireAuth, RequireRole } from "./guards";
-import { HomePage } from "@/pages/public/HomePage";
 function named<P extends object = object>(loader: () => Promise<Record<string, unknown>>, name: string) {
   return lazy(async () => ({ default: (await loader())[name] as ComponentType<P> }));
 }
 
-// Public pages beyond the homepage are code-split too, keeping the first load small.
+// Every page is code-split; main.tsx fetches the likely first one while the app starts.
+const HomePage = named(() => import("@/pages/public/HomePage"), "HomePage");
 const ExplorePage = named(() => import("@/pages/public/ExplorePage"), "ExplorePage");
 const CategoriesIndexPage = named(() => import("@/pages/public/CategoriesPages"), "CategoriesIndexPage");
 const CategoryDetailPage = named<{ slug: string }>(() => import("@/pages/public/CategoriesPages"), "CategoryDetailPage");
@@ -88,6 +88,9 @@ interface RouteDef {
   render: (params: Params) => ReactNode;
 }
 
+/** A "not found" that is the whole page needs its own landmark. */
+const notFound = <main id="main-content"><NotFoundState /></main>;
+
 const artist = (node: ReactNode) => <RequireRole role="artist">{node}</RequireRole>;
 const client = (node: ReactNode) => <RequireRole role="client">{node}</RequireRole>;
 const authed = (node: ReactNode) => <RequireAuth>{node}</RequireAuth>;
@@ -112,7 +115,7 @@ const routes: RouteDef[] = [
   { path: "/support", render: () => <SupportPage /> },
   { path: "/contact", render: () => <LegalDocumentPage kind="contact" /> },
   { path: "/accessibility", render: () => <AccessibilityPage /> },
-  { path: "/legal/:kind", render: (p) => (legalKinds.includes(p.kind as LegalKind) ? <LegalDocumentPage kind={p.kind as LegalKind} /> : <NotFoundState />) },
+  { path: "/legal/:kind", render: (p) => (legalKinds.includes(p.kind as LegalKind) ? <LegalDocumentPage kind={p.kind as LegalKind} /> : notFound) },
   { path: "/terms", render: () => <LegalDocumentPage kind="terms" /> },
   { path: "/privacy", render: () => <LegalDocumentPage kind="privacy" /> },
   { path: "/refund-policy", render: () => <LegalDocumentPage kind="refunds" /> },
@@ -193,5 +196,5 @@ export function resolveRoute(pathname: string): ResolvedRoute {
     const params = matchPath(route.path, pathname);
     if (params) return { element: route.render(params), layout: route.layout ?? "public" };
   }
-  return { element: <NotFoundState />, layout: "public" };
+  return { element: notFound, layout: "public" };
 }

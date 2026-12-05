@@ -37,7 +37,7 @@ export function SaveArtistButton({ artistId, className, withLabel = false }: { a
       aria-pressed={saved}
       aria-label={saved ? "Remove from saved artists" : "Save artist"}
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 type-label-sm shadow-xs transition-colors",
+        "inline-flex items-center justify-center gap-1.5 touch:min-h-11 touch:min-w-11 rounded-full border px-2.5 py-1.5 type-label-sm shadow-xs transition-colors",
         saved ? "border-line-selected bg-brand-subtle text-brand" : "border-line bg-surface text-ink hover:bg-surface-low",
         className,
       )}
@@ -57,7 +57,7 @@ export function ArtistCard({ artist }: { artist: ArtistProfile }) {
   return (
     <article className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-surface transition-colors hover:border-line-strong has-[a:focus-visible]:outline has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-line-focus">
       <div className="relative aspect-[4/3] overflow-hidden bg-surface-container">
-        <SafeImage src={cover} alt={featured?.title ?? artist.coverAlt} className="size-full object-cover transition-transform duration-enter group-hover:scale-[1.02]" />
+        <SafeImage src={cover} alt={featured?.title ?? artist.coverAlt} width={640} height={480} className="size-full object-cover transition-transform duration-enter group-hover:scale-[1.02]" />
         <div className="absolute right-3 top-3 z-10">
           <SaveArtistButton artistId={artist.id} />
         </div>

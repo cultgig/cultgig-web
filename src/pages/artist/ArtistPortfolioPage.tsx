@@ -32,7 +32,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { MediaUploader } from "@/components/shared/MediaUploader";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
-import { EmptyState } from "@/components/shared/states";
+import { EmptyState, ErrorState } from "@/components/shared/states";
 import { Field, PageHeader } from "@/components/shared/primitives";
 import { SafeImage } from "@/components/shared/SafeImage";
 import { MEDIA_LIMITS } from "@/domain/mediaLimits";
@@ -94,7 +94,7 @@ function SortablePortfolioCard({
     >
       <div className="relative aspect-[4/3] bg-surface-low">
         {item.type === "image" ? (
-          <SafeImage src={item.mediaUrl} alt={item.title} className="h-full w-full object-cover" />
+          <SafeImage src={item.mediaUrl} alt={item.title} width={640} height={480} className="h-full w-full object-cover" />
         ) : item.type === "video" ? (
           <button
             type="button"
@@ -103,9 +103,9 @@ function SortablePortfolioCard({
             aria-label={`Play ${item.title}`}
           >
             {item.posterUrl
-              ? <SafeImage src={item.posterUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+              ? <SafeImage src={item.posterUrl} alt="" width={640} height={480} className="absolute inset-0 h-full w-full object-cover" />
               : <VideoCamera size={36} aria-hidden />}
-            <span className="relative rounded-full bg-black/70 px-4 py-2 text-sm font-medium text-white">Play video</span>
+            <span className="relative rounded-full bg-overlay-scrim px-4 py-2 text-sm font-medium text-ink-inverse">Play video</span>
           </button>
         ) : item.type === "audio" ? (
           <div className="flex h-full flex-col items-center justify-center gap-4 p-4">
@@ -121,9 +121,9 @@ function SortablePortfolioCard({
             aria-label={`Open ${item.title} link in a new tab`}
           >
             {item.posterUrl
-              ? <SafeImage src={item.posterUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+              ? <SafeImage src={item.posterUrl} alt="" width={640} height={480} className="absolute inset-0 h-full w-full object-cover" />
               : <LinkSimple size={36} aria-hidden />}
-            <span className="relative rounded-full bg-black/70 px-3 py-2 text-sm font-medium text-white">Open link ↗</span>
+            <span className="relative rounded-full bg-overlay-scrim px-3 py-2 text-sm font-medium text-ink-inverse">Open link ↗</span>
           </a>
         )}
         {item.featured && (
@@ -193,7 +193,7 @@ function SortablePortfolioCard({
             <Button
               variant="ghost"
               size="icon"
-              className="min-h-11 min-w-11 text-danger"
+              className="min-h-11 min-w-11 text-status-error"
               disabled={saving}
               onClick={() => onDelete(item)}
               aria-label={`Delete ${item.title}`}
@@ -244,7 +244,7 @@ export default function ArtistPortfolioPage() {
       const result = await backend.market.listMyPortfolio();
       setItems(result);
     } catch (error) {
-      setLoadError(toUserMessage(error, "We couldn't load your portfolio."));
+      setLoadError(toUserMessage(error, "We couldn't load your portfolio. Check your connection and try again."));
     } finally {
       setLoading(false);
     }
@@ -370,10 +370,7 @@ export default function ArtistPortfolioPage() {
           {Array.from({ length: 3 }, (_, index) => <div key={index} className="aspect-[4/3] animate-pulse rounded-xl bg-surface-low" />)}
         </div>
       ) : loadError ? (
-        <div className="rounded-xl border border-danger/30 p-5" role="alert">
-          <p>{loadError}</p>
-          <Button variant="outline" className="mt-3 min-h-11" onClick={() => void loadPortfolio()}>Try again</Button>
-        </div>
+        <ErrorState title="We couldn't load your portfolio" description={loadError} onRetry={() => void loadPortfolio()} />
       ) : items.length ? (
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
           <SortableContext items={items.map((item) => item.id)} strategy={rectSortingStrategy}>
@@ -472,7 +469,7 @@ export default function ArtistPortfolioPage() {
               </DialogFooter>
             </>
           )}
-          {formError && <p className="text-sm text-danger" role="alert">{formError}</p>}
+          {formError && <p className="text-sm text-status-error" role="alert">{formError}</p>}
         </DialogContent>
       </Dialog>
 
@@ -502,7 +499,7 @@ export default function ArtistPortfolioPage() {
               controls
               preload="none"
               playsInline
-              className="max-h-[70dvh] w-full rounded-lg bg-black"
+              className="max-h-[70dvh] w-full rounded-lg bg-ink-strong"
               aria-label={playing.title}
             />
           )}

@@ -171,7 +171,7 @@ function BookingTabs({ role }: { role: MarketplaceRole }) {
             <BookingItems items={current.items} />
             {current.nextCursor && (
               <div className="flex justify-center">
-                <Button variant="outline" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more"}</Button>
+                <Button variant="outline" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more bookings"}</Button>
               </div>
             )}
           </>

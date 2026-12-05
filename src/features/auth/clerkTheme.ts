@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import type { ClerkProvider, SignIn } from "@clerk/clerk-react";
+import type { ClerkProvider, SignIn } from "@clerk/react";
 
 type ProviderProps = ComponentProps<typeof ClerkProvider>;
 
@@ -18,15 +18,15 @@ const buttonBase = { minHeight: "48px", borderRadius: "var(--radius)", fontFamil
 /** Theme for every Clerk surface. Call after globals.css has loaded. */
 export function buildClerkAppearance(): NonNullable<ProviderProps["appearance"]> {
   return {
-    layout: { socialButtonsPlacement: "top", socialButtonsVariant: "blockButton", logoPlacement: "none" },
+    options: { socialButtonsPlacement: "top", socialButtonsVariant: "blockButton", logoPlacement: "none" },
     variables: {
       colorPrimary: token("color-brand-primary"),
-      colorTextOnPrimaryBackground: token("color-text-on-primary"),
-      colorText: token("color-text-primary"),
-      colorTextSecondary: token("color-text-secondary"),
+      colorPrimaryForeground: token("color-text-on-primary"),
+      colorForeground: token("color-text-primary"),
+      colorMutedForeground: token("color-text-secondary"),
       colorBackground: token("color-surface"),
-      colorInputBackground: token("color-surface"),
-      colorInputText: token("color-text-primary"),
+      colorInput: token("color-surface"),
+      colorInputForeground: token("color-text-primary"),
       colorDanger: token("color-error"),
       colorSuccess: token("color-success"),
       colorWarning: token("color-warning"),

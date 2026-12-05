@@ -17,12 +17,12 @@ export function AnalyticsConsentBanner() {
     <aside
       role="region"
       aria-label="Analytics preferences"
-      className="fixed inset-x-3 bottom-3 z-toast mx-auto max-w-3xl rounded-xl border border-line bg-surface p-4 shadow-lg sm:inset-x-6 sm:bottom-6"
+      className="border-b border-line bg-surface-low py-3"
     >
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="page-container flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="max-w-2xl type-body-sm text-ink-secondary">
           Optional analytics help us improve Cultgig. They are off unless you opt in.{" "}
-          <Link to="/privacy" className="text-brand underline">Privacy Policy</Link>
+          <Link to="/privacy" className="text-brand underline touch:inline-flex touch:min-h-11 touch:items-center">Privacy Policy</Link>
         </p>
         <div className="flex shrink-0 flex-wrap gap-2">
           <Button size="sm" variant="outline" onClick={() => choose("rejected")}>Only essential</Button>

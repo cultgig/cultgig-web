@@ -73,9 +73,9 @@ function PortfolioTile({ item, onOpen }: { item: PortfolioItem; onOpen: () => vo
         className="group relative flex aspect-[4/3] flex-col items-center justify-center overflow-hidden rounded-xl border border-line bg-surface-container text-center focus-visible:outline-2"
       >
         {item.posterUrl
-          ? <SafeImage src={item.posterUrl} alt="" className="absolute inset-0 size-full object-cover" />
+          ? <SafeImage src={item.posterUrl} alt="" width={640} height={480} className="absolute inset-0 size-full object-cover" />
           : <LinkSimple size={32} aria-hidden />}
-        <span className="relative rounded-full bg-black/70 px-3 py-2 type-label text-white">Open link ↗</span>
+        <span className="relative rounded-full bg-overlay-scrim px-3 py-2 type-label text-ink-inverse">Open link ↗</span>
         <span className="absolute inset-x-0 bottom-0 bg-surface/90 p-3 text-left">
           <span className="block truncate type-label text-ink">{item.title}</span>
           {item.caption && <span className="block line-clamp-1 type-caption text-ink-secondary">{item.caption}</span>}
@@ -86,7 +86,7 @@ function PortfolioTile({ item, onOpen }: { item: PortfolioItem; onOpen: () => vo
   return (
     <button type="button" onClick={onOpen} className="group relative overflow-hidden rounded-xl border border-line bg-surface-container text-left focus-visible:outline-2">
       {item.type === "image" ? (
-        <SafeImage src={item.mediaUrl} alt={item.title} className="aspect-[4/3] w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
+        <SafeImage src={item.mediaUrl} alt={item.title} width={640} height={480} className="aspect-[4/3] w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
       ) : (
         <div className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-2 text-ink-secondary">
           {item.type === "audio" ? <MusicNotes size={32} aria-hidden /> : <VideoCamera size={32} aria-hidden />}
@@ -121,7 +121,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
       if (!active) return;
       setLoadError(error instanceof DomainError && error.code === "not_found"
         ? "not_found"
-        : toUserMessage(error, "We couldn't load this artist profile."));
+        : toUserMessage(error, "We couldn't load this artist profile. Check your connection and try again."));
     }).finally(() => {
       if (active) setLoading(false);
     });
@@ -137,7 +137,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
 
   if (loading) return <PageSkeleton rows={1} />;
   if (loadError && loadError !== "not_found") {
-    return <ErrorState description={loadError} onRetry={() => setRetry((value) => value + 1)} />;
+    return <ErrorState page title="We couldn't load this profile" description={loadError} onRetry={() => setRetry((value) => value + 1)} />;
   }
   if (!artist) {
     return <NotFoundState title="This artist profile isn't available" description="The artist may have hidden their profile or changed its address. Explore other artists in the same category." backTo="/explore" backLabel="Explore artists" />;
@@ -167,14 +167,14 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
         reviews: [...current.reviews, ...next.reviews],
       } : next);
     } catch (error) {
-      setReviewError(toUserMessage(error, "Couldn't load more reviews."));
+      setReviewError(toUserMessage(error, "Couldn't load more reviews. Check your connection and try again."));
     } finally {
       setLoadingMore(false);
     }
   }
 
   const ctas = (
-    <div className="flex flex-col gap-2">
+    <div className="flex gap-2 *:min-w-0 *:flex-1 max-lg:*:px-2 lg:flex-col">
       {isOwner ? (
         <Button asChild size="lg">
           <Link to="/artist/profile">
@@ -201,7 +201,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
     <main id="main-content" className="pb-24 lg:pb-14">
       <div className="page-container">
         {isOwner && (
-          <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand-soft px-4 py-3">
+          <div role="status" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand/30 bg-brand-subtle px-4 py-3">
             <p className="type-label text-ink">This is how clients see you</p>
             <Button asChild size="sm" variant="outline"><Link to="/artist/profile/edit">Edit profile</Link></Button>
           </div>
@@ -227,7 +227,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
         </Breadcrumb>
 
         <div className="relative h-44 overflow-hidden rounded-2xl bg-surface-container sm:h-72">
-          <SafeImage src={artist.coverUrl} alt={artist.coverAlt} loading="eager" className="size-full object-cover" />
+          <SafeImage src={artist.coverUrl} alt={artist.coverAlt} width={1080} height={360} loading="eager" {...{ fetchpriority: "high" }} className="size-full object-cover" />
         </div>
         <div className="flex items-start justify-between gap-4">
           <UserAvatar name={artist.displayName} src={artist.avatarUrl} className="-mt-12 ml-4 size-24 border-4 border-surface shadow-md sm:-mt-14 sm:ml-6 sm:size-28" />
@@ -239,7 +239,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
                 targetId={artist.id}
                 targetLabel="this profile"
                 trigger={
-                  <Button variant="ghost" size="sm" aria-label="Report profile">
+                  <Button variant="ghost" size="sm" className="touch:min-w-11" aria-label="Report profile">
                     <Flag aria-hidden /> <span className="hidden sm:inline">Report</span>
                   </Button>
                 }
@@ -321,7 +321,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
                     <h2 className="type-h4 text-ink">Also offers</h2>
                     <div className="flex flex-wrap gap-2">
                       {artist.secondaryCategories.map((c) => (
-                        <Link key={c} to={`/categories/${c}`} className="rounded-full bg-surface-low px-3 py-1 type-label-sm text-ink hover:bg-surface-container">
+                        <Link key={c} to={`/categories/${c}`} className="rounded-full bg-surface-low px-3 py-1 type-label-sm text-ink hover:bg-surface-container touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">
                           {categoryLabel(c)}
                         </Link>
                       ))}
@@ -480,7 +480,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
       </div>
 
       {/* Mobile sticky actions */}
-      <div className="pb-safe fixed inset-x-0 bottom-0 z-header border-t border-line bg-surface p-3 lg:hidden">{ctas}</div>
+      <div className="action-bar pb-safe fixed inset-x-0 bottom-0 z-header border-t border-line bg-surface p-3 lg:hidden">{ctas}</div>
 
       <Dialog open={Boolean(lightbox)} onOpenChange={(o) => !o && setLightbox(null)}>
         <DialogContent className="sm:max-w-3xl">
@@ -491,7 +491,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
                 <DialogDescription>{lightbox.caption}</DialogDescription>
               </DialogHeader>
               {lightbox.type === "image" ? (
-                <SafeImage src={lightbox.mediaUrl} alt={lightbox.title} className="max-h-[70vh] w-full rounded-lg object-contain" />
+                <SafeImage src={lightbox.mediaUrl} alt={lightbox.title} width={1080} height={810} className="max-h-[70vh] w-full rounded-lg object-contain" />
               ) : lightbox.type === "audio" ? (
                 <audio controls preload="none" src={lightbox.mediaUrl} className="w-full">
                   Your browser can't play this audio sample.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ClerkFailed, ClerkLoading, SignIn, SignUp, useAuth } from "@clerk/clerk-react";
+import { ClerkFailed, ClerkLoading, SignIn, SignUp, useAuth } from "@clerk/react";
 import { Flask } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Wordmark } from "@/components/layout/SiteHeader";
@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { clerkEnabled } from "@/config/env";
 import { FEATURED_DEMO_ACCOUNTS } from "@/data/demoSeed";
 import { toUserMessage } from "@/domain/errors";
+import { markSignupStarted } from "@/lib/funnel";
 import { embeddedAppearance } from "@/features/auth/clerkTheme";
 import { clearRoleIntent, postAuthDestination, readRedirect, readRoleIntent, rememberRedirect, rememberRoleIntent } from "@/features/auth/session";
 import { useSignOut } from "@/features/auth/useSignOut";
@@ -89,9 +90,9 @@ function SignUpFooter({ redirect }: { redirect: string | null }) {
   return (
     <>
       <p>
-        By creating an account you agree to the <Link to="/legal/terms" className="text-brand underline-offset-2 hover:underline">terms</Link> and{" "}
-        <Link to="/legal/privacy" className="text-brand underline-offset-2 hover:underline">privacy policy</Link>. Artists also agree to the{" "}
-        <Link to="/legal/artist-agreement" className="text-brand underline-offset-2 hover:underline">artist agreement</Link>.
+        By creating an account you agree to the <Link to="/legal/terms" className="text-brand underline underline-offset-2">terms</Link> and{" "}
+        <Link to="/legal/privacy" className="text-brand underline underline-offset-2">privacy policy</Link>. Artists also agree to the{" "}
+        <Link to="/legal/artist-agreement" className="text-brand underline underline-offset-2">artist agreement</Link>.
       </p>
       <p>
         Already have an account?{" "}
@@ -119,6 +120,9 @@ function ClerkSignInPage() {
 function ClerkSignUpPage() {
   const { isSignedIn } = useAuth();
   const { atRoot, redirect } = useAuthIntent("/sign-up");
+  useEffect(() => {
+    if (!isSignedIn) markSignupStarted();
+  }, [isSignedIn]);
   if (isSignedIn && atRoot) return <Navigate to={AFTER_AUTH_PATH} />;
   return (
     <AuthLayout footer={<SignUpFooter redirect={redirect} />}>
@@ -246,6 +250,13 @@ function ClerkAuthCallback() {
   if (isLoaded && !isSignedIn) return <Navigate to="/sign-in" />;
   return (
     <AuthLayout title={error ? "Sign-in didn't complete" : "Signing you in…"} description={error || "One moment."}>
+      {!error && (
+        <div className="space-y-3" aria-busy="true" aria-label="Loading your account">
+          <Skeleton className="h-9 w-3/4" />
+          <Skeleton className="h-24 rounded-lg" />
+          <Skeleton className="h-12 rounded-lg" />
+        </div>
+      )}
       {error && (
         <div className="space-y-2">
           <Button

@@ -20,7 +20,7 @@ const retentionRows = [
   ["Messages", "Kept while accounts are active. After account deletion, messages are deleted or de-identified within 90 days, subject to an active dispute or legal hold."],
   ["Media and portfolio", "Kept while linked to an active profile or portfolio item. Removed items and account-deletion media are queued for removal from Cloudinary."],
   ["Support, safety and disputes", "Kept while a case is open and for any applicable legal or limitation period; the exact schedule requires legal confirmation."],
-  ["Analytics", "PostHog analytics are off unless you opt in. Retention follows the configured project setting, which must be confirmed before launch."],
+  ["Analytics", "PostHog analytics are off unless you opt in. If you opt in, we record which steps you complete, page addresses and error reports against your account id, without your name, email, phone number or messages. Retention follows the configured project setting, which must be confirmed before launch."],
 ];
 
 const legalDocs: Record<
@@ -248,10 +248,10 @@ export function LegalDocumentPage({ kind }: { kind: LegalKind }) {
             <section key={section.heading} className="space-y-3">
               <h2 className="type-h2 text-ink-strong">{section.heading}</h2>
               {section.body.map((paragraph) => (
-                <p key={paragraph} className="max-w-[72ch] text-[15px] leading-7 text-ink">{paragraph}</p>
+                <p key={paragraph} className="max-w-[72ch] text-emphasis leading-7 text-ink">{paragraph}</p>
               ))}
               {section.table && (
-                <div className="overflow-x-auto rounded-xl border border-line">
+                <div className="overflow-x-auto rounded-xl border border-line" role="region" aria-label={`${section.heading} table`} tabIndex={0}>
                   <table className="w-full min-w-[36rem] border-collapse text-left text-sm">
                     <thead className="bg-surface-low">
                       <tr>{section.table.headers.map((header) => <th key={header} scope="col" className="border-b border-line px-4 py-3 font-semibold text-ink">{header}</th>)}</tr>

@@ -65,14 +65,14 @@ export default function ClientDashboardPage() {
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <SectionCard title="Upcoming events" actions={<Link to="/client/bookings" className="type-label text-brand">All bookings</Link>}>
+        <SectionCard title="Upcoming events" actions={<Link to="/client/bookings" className="type-label text-brand touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">All bookings</Link>}>
           {upcoming.length ? (
             <div className="space-y-2">{upcoming.map((b) => <BookingRow key={b.id} booking={b} role="client" />)}</div>
           ) : (
             <EmptyState compact icon={CalendarCheck} title="No upcoming bookings" description="Accept an artist's offer in Messages to create a booking." action={{ label: "Find artists", to: "/explore" }} />
           )}
         </SectionCard>
-        <SectionCard title="Your gigs" actions={<Link to="/client/gigs" className="type-label text-brand">Manage</Link>}>
+        <SectionCard title="Your gigs" actions={<Link to="/client/gigs" className="type-label text-brand touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">Manage</Link>}>
           {activeGigs.length ? (
             <ul className="divide-y divide-line">
               {activeGigs.slice(0, 4).map((g) => {
@@ -82,7 +82,7 @@ export default function ClientDashboardPage() {
                     <Link to={`/client/gigs/${g.id}`} className="flex items-center gap-3 py-2.5 hover:text-brand">
                       <span className="min-w-0 flex-1">
                         <span className="block truncate type-body font-medium text-ink">{g.title}</span>
-                        <span className="type-caption text-ink-secondary">{formatDate(g.eventDate)}, {count} {count === 1 ? "applicant" : "applicants"}</span>
+                        <span className="type-caption text-ink-secondary">{formatDate(g.eventDate)} · {count} {count === 1 ? "applicant" : "applicants"}</span>
                       </span>
                       <GigStatusBadge status={g.status} />
                     </Link>
@@ -96,7 +96,7 @@ export default function ClientDashboardPage() {
         </SectionCard>
       </div>
 
-      <SectionCard title="Saved artists" actions={<Link to="/client/saved" className="type-label text-brand">All saved</Link>}>
+      <SectionCard title="Saved artists" actions={<Link to="/client/saved" className="type-label text-brand touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">All saved</Link>}>
         {saved.length ? (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{saved.map((a) => <ArtistCard key={a.id} artist={a} />)}</div>
         ) : (

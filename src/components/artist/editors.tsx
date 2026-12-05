@@ -370,7 +370,7 @@ export function PortfolioGrid({
         <li key={item.id} className="overflow-hidden rounded-xl border border-line bg-surface">
           <div className="relative">
             {item.type === "image" ? (
-              <SafeImage src={item.mediaUrl} alt={item.title} className="aspect-[4/3] w-full object-cover" />
+              <SafeImage src={item.mediaUrl} alt={item.title} width={640} height={480} className="aspect-[4/3] w-full object-cover" />
             ) : item.type === "video" && item.mediaUrl.startsWith("https://res.cloudinary.com/") ? (
               <video
                 src={item.mediaUrl}
@@ -492,7 +492,7 @@ export function LabeledCheckboxGroup<T extends string>({ legend, options, value,
           return (
             <Label
               key={o.value}
-              className={`flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 type-body-sm font-normal ${checked ? "border-line-selected bg-brand-subtle text-ink" : "border-line text-ink-secondary"} ${disabled ? "cursor-not-allowed opacity-50" : "hover:bg-surface-low"}`}
+              className={`flex cursor-pointer touch:min-h-11 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring items-center gap-2 rounded-full border px-3 py-1.5 type-body-sm font-normal ${checked ? "border-line-selected bg-brand-subtle text-ink" : "border-line text-ink-secondary"} ${disabled ? "cursor-not-allowed opacity-50" : "hover:bg-surface-low"}`}
             >
               <Checkbox checked={checked} disabled={disabled} onCheckedChange={(v) => onChange(v === true ? [...value, o.value] : value.filter((x) => x !== o.value))} className="sr-only" />
               {o.label}

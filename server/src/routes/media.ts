@@ -5,6 +5,8 @@ import {
   signMediaUpload,
   type MediaCloudinaryAdapter,
 } from "../modules/media/actions";
+import { UPLOADS_PAUSED_MESSAGE } from "../../../src/domain/freeLimits";
+import { mediaCreditsExhausted } from "../modules/limits";
 import { requireUser } from "../middleware/auth";
 import { limitPerMinute } from "../middleware/rateLimit";
 
@@ -27,23 +29,26 @@ export function mediaAdapterForRequest(request: Request): MediaCloudinaryAdapter
   return request.app.locals.mediaDependencies as MediaCloudinaryAdapter | undefined;
 }
 
-export const mediaRouter = Router();
-
-// On top of the 30 signatures an hour each user is allowed (modules/media/actions.ts).
-mediaRouter.use(limitPerMinute(30));
-
-mediaRouter.post("/sign", async (request, response, next) => {
-  try {
-    const user = await requireUser(request);
-    const parsed = signInput.safeParse(request.body);
-    if (!parsed.success) throw new DomainError("invalid_input", "The media upload request is invalid.");
-    const data = await signMediaUpload(
-      user,
-      parsed.data,
-      mediaAdapterForRequest(request),
-    );
-    response.json({ ok: true, data });
-  } catch (error) {
-    next(error);
-  }
-});
+export function createMediaRouter(): Router {
+  const router = Router();
+  // On top of the 30 signatures an hour each user is allowed (modules/media/actions.ts).
+  router.use(limitPerMinute(30));
+  router.post("/sign", async (request, response, next) => {
+    try {
+      const user = await requireUser(request);
+      const parsed = signInput.safeParse(request.body);
+      if (!parsed.success) throw new DomainError("invalid_input", "The media upload request is invalid.");
+      // The app shows its own "uploads paused" state for this code; existing media is unaffected.
+      if (mediaCreditsExhausted()) throw new DomainError("unavailable", UPLOADS_PAUSED_MESSAGE);
+      const data = await signMediaUpload(
+        user,
+        parsed.data,
+        mediaAdapterForRequest(request),
+      );
+      response.json({ ok: true, data });
+    } catch (error) {
+      next(error);
+    }
+  });
+  return router;
+}

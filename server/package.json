@@ -10,12 +10,12 @@
     "build": "tsup src/index.ts --format esm --target node20 --out-dir dist --clean",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
-    "lint": "npm run typecheck && node scripts/check-domain-boundaries.mjs",
+    "lint": "npm run typecheck && node scripts/check-domain-boundaries.mjs && node scripts/check-trusted-filters.mjs",
     "test": "vitest run",
     "sync:indexes": "tsx src/scripts/syncIndexes.ts"
   },
   "dependencies": {
-    "@clerk/express": "^2.1.102",
+    "@clerk/express": "^2.1.103",
     "cloudinary": "^2.11.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",

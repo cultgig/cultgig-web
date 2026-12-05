@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useAuth, useClerk } from "@clerk/clerk-react";
+import { useAuth, useClerk } from "@clerk/react";
 import { resetPostHogUser } from "@/lib/posthog";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import { clearSessionCaches } from "./session";

@@ -4,13 +4,15 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PageHeader, SectionCard } from "@/components/shared/primitives";
+import { ErrorState } from "@/components/shared/states";
+import { Skeleton } from "@/components/ui/skeleton";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
 import { toUserMessage } from "@/domain/errors";
 import { addCalendarDays, calendarDayDistance, istDateOnly, istWeekday } from "@/domain/availability";
 import type { ArtistAvailability, ArtistAvailabilityRules } from "@/services/backend/types";
 import { useMarketplace } from "@/state/MarketplaceContext";
-import { formatDate, formatWeekdayDate } from "@/utils/format";
+import { formatDate } from "@/utils/format";
 
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const LIVE_STATUSES = new Set(["awaiting_payment", "confirmed", "in_progress", "completion_pending"]);
@@ -47,15 +49,6 @@ function makeRange(dates: readonly string[]): string[] {
   const start = dates.reduce((min, date) => date < min ? date : min);
   const end = dates.reduce((max, date) => date > max ? date : max);
   return Array.from({ length: calendarDayDistance(start, end) + 1 }, (_, index) => addCalendarDays(start, index));
-}
-
-function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <div className="rounded-xl border border-status-danger/30 bg-status-danger/5 p-4" role="alert">
-      <p className="type-body-sm text-ink">{message}</p>
-      <Button variant="outline" size="sm" className="mt-3" onClick={onRetry}>Try again</Button>
-    </div>
-  );
 }
 
 export default function ArtistAvailabilityPage() {
@@ -96,7 +89,7 @@ export default function ArtistAvailabilityPage() {
       }
     } catch (error) {
       if (requestId === loadRequest.current) {
-        setLoadError(toUserMessage(error, "We couldn't load your availability."));
+        setLoadError(toUserMessage(error, "We couldn't load your availability. Check your connection and try again."));
       }
     } finally {
       if (requestId === loadRequest.current) setLoading(false);
@@ -194,7 +187,7 @@ export default function ArtistAvailabilityPage() {
       toast.success("Weekly availability saved");
       await reload();
     } catch (error) {
-      toast.error(toUserMessage(error, "We couldn't save your availability rules."));
+      toast.error(toUserMessage(error, "We couldn't save your availability rules. Please try again."));
     } finally {
       setSavingRules(false);
     }
@@ -212,14 +205,14 @@ export default function ArtistAvailabilityPage() {
           label: "Undo",
           onClick: () => {
             void backend.market.unblockDates(dates).then(() => reloadRef.current()).catch((error: unknown) => {
-              toast.error(toUserMessage(error, "We couldn't undo that block."));
+              toast.error(toUserMessage(error, "We couldn't undo that block. Please try again."));
             });
           },
         },
       });
       await reload();
     } catch (error) {
-      toast.error(toUserMessage(error, "We couldn't block those dates."));
+      toast.error(toUserMessage(error, "We couldn't block those dates. Please try again."));
     } finally {
       setSavingDates(false);
     }
@@ -237,14 +230,14 @@ export default function ArtistAvailabilityPage() {
           label: "Undo",
           onClick: () => {
             void backend.market.blockDates(dates, "Artist unavailable").then(() => reloadRef.current()).catch((error: unknown) => {
-              toast.error(toUserMessage(error, "We couldn't undo that unblock."));
+              toast.error(toUserMessage(error, "We couldn't undo that unblock. Please try again."));
             });
           },
         },
       });
       await reload();
     } catch (error) {
-      toast.error(toUserMessage(error, "We couldn't unblock those dates."));
+      toast.error(toUserMessage(error, "We couldn't unblock those dates. Please try again."));
     } finally {
       setSavingDates(false);
     }
@@ -264,7 +257,7 @@ export default function ArtistAvailabilityPage() {
       />
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(18rem,0.8fr)]">
-        <SectionCard title="Calendar" description="Select dates to block or unblock. Use Shift-click for a range, or arrow keys to move around.">
+        <SectionCard className="max-sm:-mx-2 max-sm:p-2" title="Calendar" description="Select dates to block or unblock. Use Shift-click for a range, or arrow keys to move around.">
           <div className="flex items-center justify-between gap-2">
             <Button type="button" size="icon" variant="outline" aria-label="Previous month" onClick={() => changeMonth(-1)}>
               <ArrowLeft size={18} aria-hidden />
@@ -275,18 +268,24 @@ export default function ArtistAvailabilityPage() {
             </Button>
           </div>
 
-          <div className="mt-4 grid grid-cols-7 gap-1 text-center" role="grid" aria-label={`${monthTitle(month)} availability`}>
-            {WEEKDAYS.map((day) => (
-              <div key={day} role="columnheader" className="py-2 text-[0.7rem] font-semibold text-ink-secondary">
-                {day.slice(0, 2)}
-              </div>
-            ))}
-          </div>
           {loadError ? (
-            <ErrorState message={loadError} onRetry={() => void reload()} />
+            <div className="mt-4"><ErrorState title="We couldn't load your dates" description={`${loadError} Check your connection, then try again.`} onRetry={() => void reload()} /></div>
+          ) : loading && !availability ? (
+            <div className="mt-4 grid grid-cols-7 gap-0.5 sm:gap-1" aria-busy="true" aria-label="Loading dates">
+              {calendarDates.map((date) => <Skeleton key={date} className="h-11 rounded-lg" />)}
+            </div>
           ) : (
-            <div ref={calendarRef} className="grid grid-cols-7 gap-1" role="grid">
-              {calendarDates.map((date) => {
+            <div ref={calendarRef} className="mt-4 space-y-0.5 text-center sm:space-y-1" role="grid" aria-label={`${monthTitle(month)} availability`}>
+              <div className="grid grid-cols-7 gap-0.5 sm:gap-1" role="row">
+                {WEEKDAYS.map((day) => (
+                  <div key={day} role="columnheader" aria-label={day} className="py-2 type-label-sm text-ink-secondary">
+                    {day.slice(0, 2)}
+                  </div>
+                ))}
+              </div>
+              {Array.from({ length: 6 }, (_, week) => calendarDates.slice(week * 7, week * 7 + 7)).map((dates) => (
+                <div key={dates[0]} className="grid grid-cols-7 gap-0.5 sm:gap-1" role="row">
+                  {dates.map((date) => {
                 const inMonth = date.slice(0, 7) === month.slice(0, 7);
                 const state = dateStates.get(date);
                 const bookings = bookingByDate.get(date) ?? [];
@@ -305,22 +304,22 @@ export default function ArtistAvailabilityPage() {
                       type="button"
                       data-date={date}
                       tabIndex={date === focusedDate ? 0 : -1}
-                      aria-label={`${formatWeekdayDate(date)}, ${status}${bookings.length ? `, ${bookings.length} booking${bookings.length === 1 ? "" : "s"}` : ""}`}
+                      aria-label={`${formatDate(date)}, ${status}${bookings.length ? `, ${bookings.length} booking${bookings.length === 1 ? "" : "s"}` : ""}`}
                       aria-pressed={isSelected}
                       onClick={(event) => toggleDate(date, event.shiftKey)}
                       onKeyDown={(event) => onCalendarKeyDown(event, date)}
                       className={[
-                        "flex min-h-11 w-full flex-col items-center justify-center rounded-lg border px-0.5 py-1 text-xs transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
-                        inMonth ? "text-ink" : "text-ink-tertiary",
+                        "flex min-h-11 w-full min-w-0 flex-col items-center justify-center rounded-lg border px-0.5 py-1 text-xs transition-colors",
+                        inMonth ? "text-ink" : "text-ink-secondary",
                         isSelected ? "border-brand bg-brand/10 ring-1 ring-brand" : "border-transparent hover:bg-surface-low",
                         date === today ? "font-bold" : "",
                         state?.available === true && !block && !bookings.length ? "bg-status-success/5" : "",
                         (state?.available === false || block || bookings.length) && !isSelected ? "bg-surface-low" : "",
                       ].join(" ")}
-                      title={`${formatWeekdayDate(date)} — ${status}`}
+                      title={`${formatDate(date)} — ${status}`}
                     >
                       <span>{Number(date.slice(-2))}</span>
-                      <span className="mt-0.5 flex items-center gap-0.5 text-[0.56rem] leading-none">
+                      <span className="mt-0.5 flex items-center gap-0.5 text-micro leading-none">
                         <Marker size={11} weight="bold" aria-hidden />
                         <span className="sr-only">{status}</span>
                       </span>
@@ -329,7 +328,7 @@ export default function ArtistAvailabilityPage() {
                       <Link
                         key={booking.id}
                         to={`/bookings/${booking.id}`}
-                        className="mt-0.5 block truncate rounded bg-surface-container px-1 py-0.5 text-[0.55rem] text-ink underline underline-offset-2"
+                        className="mt-0.5 block truncate rounded bg-surface-container px-1 py-0.5 text-micro text-ink underline underline-offset-2"
                         aria-label={`Open booking: ${booking.title}`}
                         title={booking.title}
                       >
@@ -338,7 +337,9 @@ export default function ArtistAvailabilityPage() {
                     ))}
                   </div>
                 );
-              })}
+                  })}
+                </div>
+              ))}
             </div>
           )}
 
@@ -361,12 +362,12 @@ export default function ArtistAvailabilityPage() {
             </Button>
           </div>
           {selectedBookingDate && <p className="mt-2 text-xs text-status-warning" role="status">Booking and hold dates are read-only and cannot be manually unblocked.</p>}
-          {loading && <p className="mt-2 text-xs text-ink-secondary" role="status">Loading dates…</p>}
+          {loading && availability && <p className="mt-2 type-caption text-ink-secondary" role="status">Loading dates…</p>}
         </SectionCard>
 
         <div className="space-y-6">
           <SectionCard title="Weekly availability" description="Choose the weekdays you normally accept bookings.">
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-1">
+            <div className="grid gap-2">
               {WEEKDAYS.map((day, index) => {
                 const enabled = rules.weekly.find((rule) => rule.day === index)?.available ?? false;
                 return (

@@ -12,6 +12,8 @@ export type DomainErrorCode =
   | "not_configured"
   | "conflict"
   | "rate_limited"
+  | "unavailable"
+  | "maintenance"
   | "internal_error";
 
 /**

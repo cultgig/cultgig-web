@@ -1,6 +1,7 @@
 import type { RequestHandler } from "express";
 import mongoose from "mongoose";
 import { logger } from "../../lib/logger";
+import { checkBudgets } from "../limits";
 import { runDueJobs } from "./index";
 
 export interface SweepOptions {
@@ -15,7 +16,10 @@ export interface SweepOptions {
  * response has been sent, at most once per interval per instance, and never awaited.
  */
 export function createOpportunisticSweep({
-  run = () => runDueJobs(),
+  run = async () => {
+    await checkBudgets();
+    return runDueJobs();
+  },
   isReady = () => mongoose.connection.readyState === 1,
   now = Date.now,
   intervalMs = 60_000,

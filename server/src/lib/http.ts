@@ -14,5 +14,7 @@ export const HTTP_STATUS_BY_DOMAIN_CODE: Record<DomainErrorCode, number> = {
   not_configured: 503,
   conflict: 409,
   rate_limited: 429,
+  unavailable: 503,
+  maintenance: 503,
   internal_error: 500,
 };

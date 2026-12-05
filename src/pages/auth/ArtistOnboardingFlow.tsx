@@ -589,7 +589,7 @@ export function ArtistOnboardingFlow() {
                 <Label
                   key={value}
                   htmlFor={optionId}
-                  className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 type-body-sm ${checked ? "border-line-selected bg-brand-subtle text-ink" : "border-line bg-surface text-ink-secondary hover:bg-surface-low"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
+                  className={`flex min-h-12 cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring items-center gap-3 rounded-xl border px-3 py-2.5 type-body-sm ${checked ? "border-line-selected bg-brand-subtle text-ink" : "border-line bg-surface text-ink-secondary hover:bg-surface-low"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
                 >
                   <Checkbox
                     id={optionId}
@@ -629,7 +629,7 @@ export function ArtistOnboardingFlow() {
               <Label
                 key={value}
                 htmlFor={optionId}
-                className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 type-body-sm ${checked ? "border-line-selected bg-brand-subtle text-ink" : "border-line bg-surface text-ink-secondary hover:bg-surface-low"}`}
+                className={`flex min-h-12 cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring items-center gap-3 rounded-xl border px-3 py-2.5 type-body-sm ${checked ? "border-line-selected bg-brand-subtle text-ink" : "border-line bg-surface text-ink-secondary hover:bg-surface-low"}`}
               >
                 <RadioGroupItem id={optionId} value={value} />
                 <span>{optionLabel(value)}</span>
@@ -654,7 +654,7 @@ export function ArtistOnboardingFlow() {
     return (
       <OnboardingFrame title="Set up your artist profile">
         <p role="alert" className="type-body text-status-error">We couldn’t load your saved onboarding progress.</p>
-        <Button className="min-h-11" onClick={() => window.location.reload()}>Retry</Button>
+        <Button className="min-h-11" onClick={() => window.location.reload()}>Try again</Button>
       </OnboardingFrame>
     );
   }
@@ -752,7 +752,7 @@ export function ArtistOnboardingFlow() {
                 {!profile.avatar.url && <p role="alert" className="type-caption text-status-error">Add a profile photo to continue.</p>}
               </div>
               <div className="space-y-3">
-                {profile.cover.url ? <img src={profile.cover.url} alt="Cover preview" className="aspect-[16/9] w-full rounded-xl object-cover" /> : <div className="aspect-[16/9] rounded-xl border border-dashed border-line bg-surface-low" />}
+                {profile.cover.url ? <img src={profile.cover.url} alt="Cover preview" width={640} height={360} className="aspect-[16/9] w-full rounded-xl object-cover" /> : <div className="aspect-[16/9] rounded-xl border border-dashed border-line bg-surface-low" />}
                 <MediaUploader
                   purpose="cover"
                   currentCount={profile.cover.publicId ? 1 : 0}

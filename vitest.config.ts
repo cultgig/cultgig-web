@@ -11,5 +11,7 @@ export default defineConfig({
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}", "tests/**/*.test.ts"],
     css: false,
+    // A developer's .env must not switch the tests to the real Clerk or API.
+    env: { VITE_APP_MODE: "", VITE_CLERK_PUBLISHABLE_KEY: "", VITE_API_BASE_URL: "", VITE_POSTHOG_KEY: "" },
   },
 });

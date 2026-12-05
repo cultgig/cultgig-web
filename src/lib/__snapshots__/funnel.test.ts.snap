@@ -1,0 +1,76 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`artist funnel analytics > sends exactly these events and properties, with no personal data 1`] = `
+[
+  [
+    "signup_started",
+    {},
+  ],
+  [
+    "signup_completed",
+    {},
+  ],
+  [
+    "booking_confirmed",
+    {},
+  ],
+  [
+    "payout_received",
+    {},
+  ],
+  [
+    "review_received",
+    {},
+  ],
+  [
+    "role_selected",
+    {
+      "role": "artist",
+    },
+  ],
+  [
+    "onboarding_step_completed",
+    {
+      "step": 3,
+    },
+  ],
+  [
+    "profile_published",
+    {},
+  ],
+  [
+    "portfolio_item_added",
+    {
+      "kind": "image",
+    },
+  ],
+  [
+    "service_created",
+    {},
+  ],
+  [
+    "gig_viewed",
+    {},
+  ],
+  [
+    "application_submitted",
+    {},
+  ],
+  [
+    "offer_sent",
+    {},
+  ],
+  [
+    "offer_sent",
+    {},
+  ],
+  [
+    "offer_accepted",
+    {},
+  ],
+  [
+    "payout_setup_started",
+    {},
+  ],
+]
+`;

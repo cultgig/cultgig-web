@@ -1,8 +1,8 @@
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, CalendarBlank, Star } from "@phosphor-icons/react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Calendar } from "@/components/ui/calendar";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Link } from "@/lib/router";
@@ -28,7 +28,7 @@ export function PageHeader({
     <div className={cn("flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between", className)}>
       <div className="min-w-0 space-y-2">
         {back && (
-          <Link to={back.to} className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 type-label text-ink-secondary transition-colors hover:text-ink">
+          <Link to={back.to} className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 touch:min-h-11 type-label text-ink-secondary transition-colors hover:text-ink">
             <ArrowLeft size={16} aria-hidden />
             {back.label}
           </Link>
@@ -58,7 +58,10 @@ export function SectionCard({ title, description, actions, children, className }
   );
 }
 
-/** Form field wrapper: label, optional hint, and an error announced to screen readers. */
+/**
+ * Form field wrapper: label, optional hint, and an error announced to screen readers. It links
+ * the control with the field's id to the hint or error, whatever kind of control it is.
+ */
 export function Field({
   id,
   label,
@@ -76,8 +79,23 @@ export function Field({
   children: ReactNode;
   className?: string;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const messageId = error ? `${id}-error` : hint ? `${id}-hint` : null;
+  useEffect(() => {
+    const control = ref.current?.querySelector(`[id="${id}"]`);
+    if (!control) return;
+    const others = (control.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .filter((value) => value && value !== `${id}-error` && value !== `${id}-hint`);
+    const described = [...others, ...(messageId ? [messageId] : [])].join(" ");
+    if (described) control.setAttribute("aria-describedby", described);
+    else control.removeAttribute("aria-describedby");
+    if (error) control.setAttribute("aria-invalid", "true");
+    else control.removeAttribute("aria-invalid");
+    if (required && control.matches("input, textarea, select, [role=combobox]")) control.setAttribute("aria-required", "true");
+  });
   return (
-    <div className={cn("space-y-1.5", className)}>
+    <div ref={ref} className={cn("space-y-1.5", className)}>
       <Label htmlFor={id} className="type-label text-ink">
         {label}
         {required && <span className="ml-0.5 text-status-error" aria-hidden>*</span>}
@@ -141,6 +159,9 @@ export function RatingInput({ id, label, value, onChange }: { id: string; label:
   );
 }
 
+/* The calendar library is only fetched when a date picker is opened. */
+const Calendar = lazy(() => import("@/components/ui/calendar").then((module) => ({ default: module.Calendar })));
+
 /** Date picker (YYYY-MM-DD in/out) built from shadcn Popover + Calendar. */
 export function DatePicker({
   id,
@@ -177,6 +198,7 @@ export function DatePicker({
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0" align="start">
+        <Suspense fallback={<Skeleton className="size-72" />}>
         <Calendar
           mode="single"
           selected={selected}
@@ -187,6 +209,7 @@ export function DatePicker({
           }}
           disabled={(d) => (min ? d < min : false) || disabledDates.includes(toDateOnly(d))}
         />
+        </Suspense>
       </PopoverContent>
     </Popover>
   );
@@ -197,7 +220,7 @@ export function StatTile({ label, value, hint, to }: { label: string; value: Rea
     <>
       <p className="type-label text-ink-secondary">{label}</p>
       <div>
-        <p className="figure font-display text-[30px] font-semibold leading-8 tracking-[-0.03em] text-ink-strong">{value}</p>
+        <p className="figure font-display text-figure font-semibold text-ink-strong">{value}</p>
         {hint && <p className="mt-1 type-caption text-ink-secondary">{hint}</p>}
       </div>
     </>

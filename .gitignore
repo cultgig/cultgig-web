@@ -7,3 +7,9 @@ vite.config.js
 vite.config.d.ts
 .DS_Store
 npm-debug.log*
+
+# Browser tests and reports
+dist-e2e/
+test-results/
+playwright-report/
+reports/

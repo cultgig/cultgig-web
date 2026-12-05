@@ -1,3 +1,4 @@
+import type { QuotaWarning } from "../../domain/freeLimits";
 import type { DisputeDecision } from "../../domain/disputes";
 import type { LinkedAccountStatus, PayoutMethodInput } from "../../domain/payouts";
 
@@ -92,6 +93,8 @@ export interface AdminQuota {
   database: { dataBytes: number; indexBytes: number; storageBytes: number } | null;
   media: { name: string; used: number; limit: number | null; usedPercent: number | null }[] | null;
   lastJobRun: { ranAt: string; summary: Record<string, number | "failed"> } | null;
+  /** Whatever is close to a free-plan limit; the server logs the same list. */
+  warnings: QuotaWarning[];
 }
 
 export interface AdminApi {

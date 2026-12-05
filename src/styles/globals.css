@@ -8,7 +8,7 @@
 /* Hallmark · dismissed 58 · the hero paragraph is the owner's copy (two short sentences); a polish does not cut words */
 /* Primary: Bricolage Grotesque (variable, weight + optical size axes). Secondary: Poppins.
    Both are bundled locally, so the strict font-src 'self' policy holds and no third party sees visitors. */
-@import "@fontsource-variable/bricolage-grotesque/opsz.css";
+@import "../assets/fonts/bricolage.css";
 @import "@fontsource/poppins/400.css";
 @import "@fontsource/poppins/500.css";
 @import "@fontsource/poppins/600.css";
@@ -49,7 +49,7 @@
     /* Text & icons */
     --color-text-primary: 41 41 41;           /* #292929 */
     --color-text-strong: 14 15 12;            /* #0E0F0C */
-    --color-text-secondary: 114 114 110;      /* #72726E readable secondary copy */
+    --color-text-secondary: 98 98 94;         /* #62625E secondary copy, 4.5:1 on every surface */
     --color-text-muted: 172 173 168;          /* #ACADA8 disabled / non-essential metadata only */
     --color-text-inverse: 252 252 248;        /* #FCFCF8 */
     --color-text-on-primary: 255 255 255;     /* #FFFFFF */
@@ -69,6 +69,7 @@
     --color-overlay-black-20: rgba(0, 0, 0, 0.20);
     --color-overlay-black-40: rgba(0, 0, 0, 0.40);
     --color-overlay-white-70: rgba(255, 255, 255, 0.70);
+    --color-overlay-scrim: rgba(14, 15, 12, 0.72);  /* labels and players on top of media */
 
     /* Shadows — neutral, diffuse, low-opacity */
     --shadow-xs: 0 1px 2px rgba(14, 15, 12, 0.06);
@@ -113,6 +114,27 @@
     --radius: 0.75rem;
 
     --header-height: 64px;
+    --bottom-nav-height: 0px; /* set while the workspace bottom navigation is on screen */
+  }
+
+  @media (max-width: 1023px) {
+    body:has(.bottom-nav) { --bottom-nav-height: calc(60px + env(safe-area-inset-bottom)); }
+    /* A focused field is never left hidden under a bar pinned to the bottom. */
+    html { scroll-padding-bottom: 144px; }
+    /* On small screens the demo switch sits at the end of the page, clear of the pinned bars. */
+    body:has(.bottom-nav) .demo-control { margin-bottom: calc(var(--bottom-nav-height) + 12px); }
+    body:has(.action-bar) .demo-control { margin-bottom: 88px; }
+
+    /* The public profile's action bar must not cover the end of the footer. */
+    body:has(.action-bar) footer { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+  }
+
+  /* With the on-screen keyboard up, the bottom navigation gives its space back. */
+  @media (max-width: 1023px) and (pointer: coarse) {
+    body:has(.bottom-nav):has(textarea:focus, input:not([type="checkbox"], [type="radio"], [type="file"]):focus) {
+      --bottom-nav-height: 0px;
+    }
+    body:has(textarea:focus, input:not([type="checkbox"], [type="radio"], [type="file"]):focus) .bottom-nav { display: none; }
   }
 
   * {

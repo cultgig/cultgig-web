@@ -8,12 +8,14 @@ import { clerkAuthMiddleware } from "./middleware/auth";
 import { createGlobalRateLimit, limitPerMinute } from "./middleware/rateLimit";
 import { requestLogger } from "./middleware/requestLogger";
 import { DomainError } from "./lib/errors";
-import { healthRouter } from "./routes/health";
+import { createHealthRouter } from "./routes/health";
+import { createPublicProfilesRouter } from "./routes/publicProfiles";
+import { refuseWritesInMaintenance } from "./middleware/maintenance";
 import { createJobsRouter } from "./routes/jobs";
 import { createPaymentsRouter } from "./routes/payments";
 import type { RazorpayGateway } from "./modules/payments/gateway";
 import { createOpportunisticSweep, type SweepOptions } from "./modules/jobs/sweep";
-import { mediaRouter } from "./routes/media";
+import { createMediaRouter } from "./routes/media";
 import { createWebhooksRouter } from "./routes/webhooks";
 import { rpcRouter } from "./rpc/router";
 import type { AuthDependencies } from "./middleware/auth";
@@ -37,7 +39,6 @@ export function createApp(options: {
   app.locals.authDependencies = options.authDependencies;
   app.locals.mediaDependencies = options.mediaDependencies;
   app.locals.paymentGateway = options.paymentGateway;
-  if (!options.authDependencies) app.use(clerkAuthMiddleware);
   app.use(helmet());
   // Before everything that can refuse a request, so every refusal carries a request id.
   app.use(requestLogger(logger));
@@ -50,19 +51,25 @@ export function createApp(options: {
     origin: env.CORS_ORIGINS,
     allowedHeaders: ["Authorization", "Content-Type"],
     methods: ["GET", "POST", "OPTIONS"],
+    exposedHeaders: ["Retry-After", "X-Request-Id"],
   }));
+  // Ahead of Clerk, so a sign-in outage doesn't make the server look down.
+  app.use("/health", createHealthRouter());
+  if (!options.authDependencies) app.use(clerkAuthMiddleware);
   app.use(createGlobalRateLimit());
-  const sweep = options.opportunisticSweep ?? (env.NODE_ENV === "test" ? false : {});
+  const sweep = options.opportunisticSweep ?? (env.NODE_ENV === "test" || env.MAINTENANCE_MODE ? false : {});
   if (sweep) app.use(createOpportunisticSweep(sweep));
+
+  app.use(refuseWritesInMaintenance);
 
   app.use("/webhooks", limitPerMinute(600), express.raw({ type: "application/json", limit: "100kb" }), createWebhooksRouter(options.clerkWebhookSecret, options.razorpayWebhookSecret));
 
   app.use(express.json({ limit: "100kb" }));
-  app.use("/health", healthRouter);
+  app.use("/public", createPublicProfilesRouter());
   app.use("/api/rpc", rpcRouter);
   app.use("/payments", createPaymentsRouter());
   app.use("/internal/jobs", createJobsRouter());
-  app.use("/api/media", mediaRouter);
+  app.use("/api/media", createMediaRouter());
 
   app.use((_request, _response, next) => {
     next(new DomainError("not_found", "Route not found."));

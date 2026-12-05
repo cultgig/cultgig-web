@@ -4,6 +4,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { DemoModeControl } from "@/components/layout/DemoModeControl";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { SiteHeader } from "@/components/layout/SiteHeader";
+import { ServiceBanners } from "@/components/shared/ServiceBanners";
+import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { ErrorBoundary, PageSkeleton } from "@/components/shared/states";
 import { RouterProvider, useRouter } from "@/lib/router";
 import { initBackend, type BackendInit } from "@/services/backend";
@@ -41,16 +43,19 @@ function Shell({ wakeupState, retryWakeup }: { wakeupState: ReturnType<typeof us
           <span>
             {wakeupState === "waking"
               ? "Waking up the server — the first load can take up to a minute."
-              : "Still waking up, try again."}
+              : "The server is still waking up."}
           </span>
           {wakeupState === "stalled" && (
             <button type="button" className="font-semibold underline underline-offset-2" onClick={retryWakeup}>
-              Retry
+              Try again
             </button>
           )}
         </div>
       )}
       <SiteHeader />
+      <OfflineBanner />
+      <ServiceBanners />
+      <AnalyticsConsentBanner />
       <div className="flex-1">
         <ErrorBoundary resetKey={pathname}>
           <Suspense fallback={<PageSkeleton />}>{route.element}</Suspense>
@@ -58,9 +63,24 @@ function Shell({ wakeupState, retryWakeup }: { wakeupState: ReturnType<typeof us
       </div>
       {!bare && route.layout !== "workspace" && <SiteFooter />}
       <LegalConsentGate />
-      <AnalyticsConsentBanner />
       <DemoModeControl />
       <Toaster richColors closeButton />
+    </div>
+  );
+}
+
+/** What index.html already shows, kept on screen until the backend is ready. */
+function BootShell() {
+  return (
+    <div className="min-h-screen bg-background" aria-busy="true">
+      <div className="border-b border-line">
+        <div className="page-container flex h-16 items-center">
+          <span className="font-display text-wordmark font-semibold text-ink-strong">cultgig<span className="text-brand">.</span></span>
+        </div>
+      </div>
+      <div className="page-container py-10">
+        <p className="type-body-sm text-ink-secondary" role="status">Loading…</p>
+      </div>
     </div>
   );
 }
@@ -75,7 +95,7 @@ export default function App() {
       active = false;
     };
   }, []);
-  if (!init) return <div className="min-h-screen bg-background" aria-busy="true" aria-label="Loading Cultgig" />;
+  if (!init) return <BootShell />;
   if (!init.ok) return <ConfigurationErrorPage reason={init.reason} />;
   return (
     <RouterProvider>
