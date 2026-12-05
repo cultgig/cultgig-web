@@ -3,6 +3,7 @@ import { formatPaise } from "../../../../src/domain/money";
 import { decideCapturedPayment } from "../../../../src/domain/payments";
 import type { BookingLifecycleStatus } from "../../../../src/types/marketplace";
 import { env } from "../../config/env";
+import { DomainError } from "../../lib/errors";
 import { logger } from "../../lib/logger";
 import {
   ArtistProfileModel,
@@ -23,6 +24,7 @@ import {
 } from "../bookings/lifecycle";
 import { unlockContactsForConfirmedBooking } from "../chat/actions";
 import { notify } from "../notifications";
+import { cancelPayout } from "../payouts/shared";
 import { alertAdmins } from "./alerts";
 import { RazorpayError, type RazorpayGateway, type RazorpayPaymentEntity, type RazorpayRefundEntity } from "./gateway";
 
@@ -100,6 +102,37 @@ async function queueRefund(
     status: "pending",
   }], { session });
   return String(refund!._id);
+}
+
+/** Money still held for a booking that a cancellation or a dispute can give back. */
+export async function heldPayment(bookingId: Types.ObjectId, session: ClientSession | null = null) {
+  const payment: PaymentDoc = await PaymentModel.findOne({ bookingId, status: "paid" }).session(session).exec();
+  if (!payment) return null;
+  const refundablePaise = Number(payment.capturedPaise || payment.amountPaise) - Number(payment.refundedPaise ?? 0);
+  return { payment, refundablePaise };
+}
+
+/**
+ * Record a decided refund. The caller sends it with `submitRefund` after the transaction commits;
+ * the reconcile job sends anything that gets missed.
+ */
+export async function queuePlannedRefund(
+  held: { payment: PaymentDoc; refundablePaise: number },
+  amountPaise: number,
+  reason: string,
+  session: ClientSession,
+): Promise<string> {
+  const { payment, refundablePaise } = held;
+  const refundId = await queueRefund(payment, payment.razorpayPaymentId, amountPaise, reason, session);
+  if (!refundId) {
+    throw new DomainError("conflict", "This payment already has a refund. Handle the rest from the Razorpay Dashboard.");
+  }
+  await RefundModel.updateOne({ _id: refundId }, { $set: { planned: true } }, { session }).exec();
+  if (amountPaise >= refundablePaise) {
+    payment.status = "refund_pending";
+    await payment.save({ session });
+  }
+  return refundId;
 }
 
 /** The hold placed when the offer was accepted becomes the booking itself. */
@@ -329,21 +362,17 @@ export async function applyRefund(entity: RazorpayRefundEntity, { session }: Set
       if (!await paidElsewhere(payment, session)) {
         booking.paymentStatus = "refunded";
         await booking.save({ session });
-        // A manual payout already paid stays paid; the refund alert below puts a person on it.
-        await PayoutModel.updateOne(
-          { bookingId: booking._id, razorpayTransferId: "", status: { $in: ["held", "releasable", "pending_manual", "failed"] } },
-          { $set: { status: "reversed" } },
-          { session },
-        ).exec();
-        await PayoutModel.updateOne(
-          { bookingId: booking._id, razorpayTransferId: { $ne: "" }, status: { $ne: "reversed" } },
-          { $set: { status: "reversed", reversalDue: true } },
-          { session },
-        ).exec();
+        // The refund alert below puts a person on any payout already sent.
+        await cancelPayout(booking._id, session);
       }
     }
     await payment.save({ session });
-    if (!full || LIVE_STATUSES.includes(booking.status)) {
+    // A cancelled booking whose planned part-refund has gone through is settled.
+    if (!full && booking.status === "cancelled" && booking.paymentStatus === "refund_pending") {
+      booking.paymentStatus = "refunded";
+      await booking.save({ session });
+    }
+    if (!refund.planned && (!full || LIVE_STATUSES.includes(booking.status))) {
       await alertAdmins({
         key: `refund-review:${String(refund._id)}`,
         message: full ? "A live booking was refunded in full." : "A payment was partly refunded.",

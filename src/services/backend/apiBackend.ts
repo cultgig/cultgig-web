@@ -39,6 +39,7 @@ import type {
   UploadedMedia,
 } from "./types";
 import type { ChatMessage, MarketplaceRole, OnboardingState } from "../../types/marketplace";
+import { createApiAdmin } from "./adminApi";
 import { createRpcClient, postApi } from "./serverClient";
 
 export interface ApiBackendOptions {
@@ -392,6 +393,9 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     confirmBookingWithoutPayment: notConfigured("Demo-only booking confirmation"),
     createPaymentOrder: async (bookingId) => rpc("createPaymentOrder", { bookingId }),
     verifyPayment: async (response) => postApi("/payments/verify", response),
+    cancelBooking: async (bookingId, reason) => rpc("cancelBooking", { bookingId, reason }),
+    openDispute: async (input) => rpc("openDispute", input),
+    respondToDispute: async (input) => rpc("respondToDispute", input),
     getEarningsSummary: async () => rpc("getEarningsSummary", {}),
     listEarnings: async (filters = {}) => rpc("listEarnings", filters),
     getCommissionStatement: async (bookingId) => rpc("getCommissionStatement", { bookingId }),
@@ -537,5 +541,5 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     },
   };
 
-  return { auth, market, media };
+  return { admin: createApiAdmin(rpc), auth, market, media };
 }

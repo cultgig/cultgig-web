@@ -1,3 +1,4 @@
+import type { AdminApi } from "./adminTypes";
 import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
 import type { BookingActionFlags } from "../../domain/bookings";
@@ -529,6 +530,23 @@ export interface PayoutSettings {
   setupStatus: LinkedAccountStatus | null;
 }
 
+export interface CancellationResult {
+  status: "cancelled";
+  /** What goes back to the client. */
+  refundPaise: number;
+  /** An artist cancellation counts against the artist. */
+  strike: boolean;
+  /** This cancellation reached the limit and paused the profile. */
+  profilePaused: boolean;
+}
+
+export interface DisputeStatementInput {
+  bookingId: string;
+  details: string;
+  /** Confirmed `disputeEvidence` uploads (their public ids). */
+  evidenceIds: string[];
+}
+
 export interface MarketplaceApi {
   readonly provider: "demo" | "clerk";
   snapshot(): Promise<MarketplaceSnapshot>;
@@ -618,6 +636,11 @@ export interface MarketplaceApi {
   /** Records a report for support; also opens a dispute when work is under way. */
   reportProblem(bookingId: string, reason: string): Promise<{ disputed: boolean }>;
   transitionBooking(bookingId: string, to: BookingLifecycleStatus, reason?: string): Promise<void>;
+  /** Refunds, strikes and releasing the date follow from who cancels and when. Safe to repeat. */
+  cancelBooking(bookingId: string, reason: string): Promise<CancellationResult>;
+  /** Freezes the payout until staff decide. */
+  openDispute(input: DisputeStatementInput & { reason: string }): Promise<{ status: "disputed" }>;
+  respondToDispute(input: DisputeStatementInput): Promise<{ added: true }>;
   /** Demo mode only: confirm without collecting money. Production confirmation comes from a verified payment webhook. */
   confirmBookingWithoutPayment(bookingId: string): Promise<void>;
   /** The server works out the amount; production confirmation then arrives by webhook. */
@@ -654,6 +677,7 @@ export interface MarketplaceApi {
 }
 
 export interface Backend {
+  admin: AdminApi;
   auth: AuthApi;
   market: MarketplaceApi;
   media: MediaApi;

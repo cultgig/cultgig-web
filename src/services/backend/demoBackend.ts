@@ -55,6 +55,7 @@ import type {
   ServicePackage,
 } from "../../types/marketplace";
 import type { KeyValueStore } from "../storage";
+import { createDemoAdmin } from "./adminApi";
 import { compressImage, readMediaDuration, validateDuration, validateMediaFile } from "../media";
 import type {
   AuthApi,
@@ -495,6 +496,10 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     audit(db, viewer.id, `booking.${to}`, "booking", booking.id, reason ?? "");
   }
 
+  function fileDemoReport(db: DemoDatabase, booking: BookingRecord, viewer: UserAccount, details: string) {
+    db.reports.unshift({ id: id("report"), reporterUserId: viewer.id, targetType: "booking", targetId: booking.id, reason: "booking_problem", details: clean(details, 2_000), status: "open", createdAt: now() });
+  }
+
   function fileProblem(db: DemoDatabase, booking: BookingRecord, viewer: UserAccount, reason: string): { disputed: boolean } {
     const details = clean(reason, 500);
     if (details.length < 5) throw new DomainError("invalid_input", "Describe the problem in 5 to 500 characters.");
@@ -504,7 +509,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       db.reports.unshift({ id: id("report"), reporterUserId: viewer.id, targetType: "booking", targetId: booking.id, reason: "booking_problem", details, status: "open", createdAt: now() });
       db.supportTickets.unshift({ id: id("ticket"), userId: viewer.id, issueType: "dispute", bookingReference: booking.id, name: viewer.displayName, email: viewer.email, message: details, status: "recorded_demo", createdAt: now() });
     }
-    if (!canTransition(booking, "disputed", bookingRoleFor(booking, viewer.id)!)) return { disputed: booking.status === "disputed" };
+    if (booking.status === "completed" || !canTransition(booking, "disputed", bookingRoleFor(booking, viewer.id)!)) return { disputed: booking.status === "disputed" };
     moveBooking(db, booking, viewer, "disputed", details);
     return { disputed: true };
   }
@@ -2296,6 +2301,39 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       return mutate((db, viewer) => fileProblem(db, findBooking(db, bookingId, viewer), viewer, reason));
     },
 
+    // The demo takes no money, so a cancellation never has anything to refund.
+    async cancelBooking(bookingId, reason) {
+      return mutate((db, viewer) => {
+        const booking = findBooking(db, bookingId, viewer);
+        const strike = bookingRoleFor(booking, viewer.id) === "artist";
+        if (booking.status !== "cancelled") {
+          if (clean(reason, 500).length < 5) throw new DomainError("invalid_input", "Give a reason in 5 to 500 characters.");
+          moveBooking(db, booking, viewer, "cancelled", reason);
+        }
+        return { status: "cancelled" as const, refundPaise: 0, strike, profilePaused: false };
+      });
+    },
+
+    async openDispute({ bookingId, reason, details }) {
+      return mutate((db, viewer) => {
+        const booking = findBooking(db, bookingId, viewer);
+        if (booking.status !== "disputed") {
+          moveBooking(db, booking, viewer, "disputed", reason);
+          fileDemoReport(db, booking, viewer, details);
+        }
+        return { status: "disputed" as const };
+      });
+    },
+
+    async respondToDispute({ bookingId, details }) {
+      return mutate((db, viewer) => {
+        const booking = findBooking(db, bookingId, viewer);
+        if (booking.status !== "disputed") throw new DomainError("invalid_transition", "There is no open dispute on this booking.");
+        fileDemoReport(db, booking, viewer, details);
+        return { added: true as const };
+      });
+    },
+
     async transitionBooking(bookingId, to, reason) {
       mutate((db, viewer) => {
         const booking = findBooking(db, bookingId, viewer);
@@ -2505,5 +2543,5 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     },
   };
 
-  return { auth, market, media };
+  return { admin: createDemoAdmin(), auth, market, media };
 }

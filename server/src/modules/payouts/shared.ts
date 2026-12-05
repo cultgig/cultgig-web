@@ -1,9 +1,26 @@
 import type { ClientSession, Types } from "mongoose";
-import { BookingModel, ReportModel } from "../../models/Marketplace";
+import { BookingModel, PayoutModel, ReportModel } from "../../models/Marketplace";
 import { notify } from "../notifications";
 
 // Mongoose can't infer types for these models; see BookingDoc.
 export type PayoutDoc = any; // any: see above
+
+/**
+ * The artist gets nothing for this booking. A manual payout already paid stays paid; money still
+ * in a Route transfer is queued to come back.
+ */
+export async function cancelPayout(bookingId: Types.ObjectId, session: ClientSession): Promise<void> {
+  await PayoutModel.updateOne(
+    { bookingId, razorpayTransferId: "", status: { $in: ["held", "releasable", "pending_manual", "failed"] } },
+    { $set: { status: "reversed" } },
+    { session },
+  ).exec();
+  await PayoutModel.updateOne(
+    { bookingId, razorpayTransferId: { $ne: "" }, status: { $ne: "reversed" } },
+    { $set: { status: "reversed", reversalDue: true } },
+    { session },
+  ).exec();
+}
 
 /** A disputed booking, or an open report from the client, freezes the payout. */
 export async function isDisputeOpen(

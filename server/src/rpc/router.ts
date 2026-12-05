@@ -87,6 +87,7 @@ rpcRouter.post("/", async (request, response) => {
         user,
         deleteClerkUser: clerkUserDeleter(request),
         paymentGateway: paymentGatewayForRequest(request),
+        mediaAdapter: mediaAdapterForRequest(request),
         confirmMedia: async (publicId) => {
           if (!user) throw new DomainError("unauthenticated", "Sign in to continue.");
           return confirmMediaUpload(user, publicId, mediaAdapterForRequest(request));

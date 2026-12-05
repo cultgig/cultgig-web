@@ -13,6 +13,8 @@ import { DomainError } from "../../lib/errors";
 import type { AuthenticatedUser } from "../../middleware/auth";
 import { ReportModel } from "../../models/Marketplace";
 import { notify } from "../notifications";
+import type { RazorpayGateway } from "../payments/gateway";
+import { cancelBooking } from "./cancel";
 import {
   applyTransition,
   inTransaction,
@@ -20,7 +22,6 @@ import {
   maskForParticipants,
   postBookingMessage,
   recordCompletion,
-  releaseDateHold,
 } from "./lifecycle";
 
 type StatusResult = { status: BookingLifecycleStatus };
@@ -118,7 +119,8 @@ export async function reportProblem(
       { upsert: true, session },
     ).exec();
 
-    if (!canTransition({ status }, "disputed", role)) {
+    // A finished booking is disputed through the dispute form, which checks the 7 day window.
+    if (status === "completed" || !canTransition({ status }, "disputed", role)) {
       return { status, disputed: status === "disputed" };
     }
     const shared = await maskForParticipants(booking, details, session);
@@ -150,7 +152,13 @@ export async function transitionBooking(
   to: BookingLifecycleStatus,
   reason?: string,
   now = new Date(),
+  gateway: RazorpayGateway | null = null,
 ): Promise<StatusResult> {
+  // Every cancellation goes through the refund and strike rules.
+  if (to === "cancelled") {
+    const { status } = await cancelBooking(user, bookingId, reason ?? "", { gateway, now });
+    return { status };
+  }
   if (to === "in_progress") return markEventStarted(user, bookingId, now);
   if (to === "completion_pending") return markEventCompleted(user, bookingId, now);
   if (to === "disputed") {
@@ -167,13 +175,10 @@ export async function transitionBooking(
     const shared = await maskForParticipants(booking, reason ?? "", session);
     applyTransition(booking, to, { actor: role, actorId: user.id, now, reason: shared });
     await booking.save({ session });
-    if (to === "cancelled") await releaseDateHold(booking, session);
     if (to === "completed") await recordCompletion(booking, session);
 
     const recipientId = role === "artist" ? booking.clientId : booking.artistId;
-    const body = to === "cancelled"
-      ? `Booking cancelled by the ${role}. Reason: ${shared}`
-      : `Booking status changed to ${BOOKING_STATUS_LABELS[to].toLowerCase()}.`;
+    const body = `Booking status changed to ${BOOKING_STATUS_LABELS[to].toLowerCase()}.`;
     await postBookingMessage(booking, body, [recipientId], session);
     await notify({
       userId: String(recipientId),

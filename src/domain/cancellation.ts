@@ -45,3 +45,19 @@ export function computeRefund(params: {
     artistStrike: false,
   };
 }
+
+/** Three artist cancellations in 90 days pause the profile for a staff review. */
+export const ARTIST_STRIKE_LIMIT = 3;
+export const ARTIST_STRIKE_WINDOW_DAYS = 90;
+
+export const ARTIST_CANCEL_WARNING = "Cancelling gives the client a full refund and adds a strike to your profile.";
+
+/** A booking can be cancelled only before the work starts. */
+export function assertCanCancel(booking: { status: string; eventStartsAt: Date | string }, now: Date): void {
+  if (booking.status === "awaiting_payment") return;
+  if (booking.status === "confirmed" && now.getTime() < new Date(booking.eventStartsAt).getTime()) return;
+  throw new DomainError(
+    "invalid_transition",
+    "A booking can be cancelled only before the event starts. After that, raise a dispute.",
+  );
+}

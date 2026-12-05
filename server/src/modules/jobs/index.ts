@@ -1,6 +1,7 @@
 import { addCalendarDays, istDateOnly, istDateTimeToDate } from "../../../../src/domain/availability";
 import { acquireLock, releaseLock } from "../../lib/lease";
 import { logger } from "../../lib/logger";
+import { JobRunModel } from "../../models/Marketplace";
 import { autoCompleteBookings, cancelUnpaidBookings, releaseDuePayouts, startDueEvents } from "../bookings/system";
 import { expireInquiries } from "../inquiries/actions";
 import { cleanupMediaAssets, type MediaCloudinaryAdapter } from "../media/actions";
@@ -92,6 +93,7 @@ export async function runDueJobs(now = new Date(), dependencies: JobDependencies
         logger.error({ step, error: error instanceof Error ? error.message : "Unknown error" }, "Job step failed.");
       }
     }
+    await JobRunModel.updateOne({ name: RUN_LOCK }, { $set: { ranAt: now, summary } }, { upsert: true }).exec();
   } finally {
     await releaseLock(RUN_LOCK, owner);
   }

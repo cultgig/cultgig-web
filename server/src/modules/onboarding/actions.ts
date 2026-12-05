@@ -1,4 +1,5 @@
 import { Types } from "mongoose";
+import { assertNotOnHold } from "../artistProfile/actions";
 import { z } from "zod";
 import { canPublish, type PublishProfile, type PublishService } from "../../../../src/domain/canPublish";
 import {
@@ -658,7 +659,10 @@ export async function completeOnboarding(user: AuthenticatedUser) {
   ).exec();
 
   const { profile, result } = await gateFor(user, true);
-  if (result.canPublish) {
+  if (profile.staffHold) {
+    profile.status = "paused";
+    profile.publishedAt = null;
+  } else if (result.canPublish) {
     profile.status = "published";
     profile.publishedAt = new Date();
   } else {
@@ -666,11 +670,12 @@ export async function completeOnboarding(user: AuthenticatedUser) {
     profile.publishedAt = null;
   }
   await profile.save();
-  return { completed: true, published: result.canPublish, missing: result.missing };
+  return { completed: true, published: result.canPublish && !profile.staffHold, missing: result.missing };
 }
 
 export async function publishProfile(user: AuthenticatedUser) {
   const { profile, result } = await gateFor(user, true);
+  assertNotOnHold(profile);
   if (!result.canPublish) {
     throw new DomainError("invalid_input", `Your profile is missing: ${result.missing.map((item) => item.item).join(", ")}.`);
   }
