@@ -51,4 +51,17 @@ describe("onboarding step validation", () => {
     expect(city).toHaveAttribute("aria-invalid", "true");
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
   });
+
+  it("removes an error as soon as the value is fixed, so nothing moves when Next is pressed", async () => {
+    const user = userEvent.setup();
+    await startOnboarding();
+    const city = screen.getByLabelText(/^City/);
+    await user.clear(city);
+    await user.tab();
+    expect(await screen.findByText("Add your city.")).toBeInTheDocument();
+
+    await user.type(city, "Mumbai");
+    expect(city).toHaveFocus();
+    expect(screen.queryByText("Add your city.")).not.toBeInTheDocument();
+  });
 });

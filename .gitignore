@@ -12,4 +12,6 @@ npm-debug.log*
 dist-e2e/
 test-results/
 playwright-report/
+coverage/
+.cache/
 reports/
