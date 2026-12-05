@@ -654,7 +654,7 @@ export function ArtistOnboardingFlow() {
     return (
       <OnboardingFrame title="Set up your artist profile">
         <p role="alert" className="type-body text-status-error">We couldn’t load your saved onboarding progress.</p>
-        <Button className="min-h-11" onClick={() => window.location.reload()}>Retry</Button>
+        <Button className="min-h-11" onClick={() => window.location.reload()}>Try again</Button>
       </OnboardingFrame>
     );
   }

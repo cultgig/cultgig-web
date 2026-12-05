@@ -121,7 +121,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
       if (!active) return;
       setLoadError(error instanceof DomainError && error.code === "not_found"
         ? "not_found"
-        : toUserMessage(error, "We couldn't load this artist profile."));
+        : toUserMessage(error, "We couldn't load this artist profile. Check your connection and try again."));
     }).finally(() => {
       if (active) setLoading(false);
     });
@@ -167,14 +167,14 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
         reviews: [...current.reviews, ...next.reviews],
       } : next);
     } catch (error) {
-      setReviewError(toUserMessage(error, "Couldn't load more reviews."));
+      setReviewError(toUserMessage(error, "Couldn't load more reviews. Check your connection and try again."));
     } finally {
       setLoadingMore(false);
     }
   }
 
   const ctas = (
-    <div className="flex flex-col gap-2">
+    <div className="flex gap-2 *:min-w-0 *:flex-1 max-lg:*:px-2 lg:flex-col">
       {isOwner ? (
         <Button asChild size="lg">
           <Link to="/artist/profile">

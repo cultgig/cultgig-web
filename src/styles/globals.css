@@ -121,6 +121,10 @@
     body:has(.bottom-nav) { --bottom-nav-height: calc(60px + env(safe-area-inset-bottom)); }
     /* A focused field is never left hidden under a bar pinned to the bottom. */
     html { scroll-padding-bottom: 144px; }
+    /* On small screens the demo switch sits at the end of the page, clear of the pinned bars. */
+    body:has(.bottom-nav) .demo-control { margin-bottom: calc(var(--bottom-nav-height) + 12px); }
+    body:has(.action-bar) .demo-control { margin-bottom: 88px; }
+
     /* The public profile's action bar must not cover the end of the footer. */
     body:has(.action-bar) footer { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
   }

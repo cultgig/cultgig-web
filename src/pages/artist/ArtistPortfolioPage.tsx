@@ -244,7 +244,7 @@ export default function ArtistPortfolioPage() {
       const result = await backend.market.listMyPortfolio();
       setItems(result);
     } catch (error) {
-      setLoadError(toUserMessage(error, "We couldn't load your portfolio."));
+      setLoadError(toUserMessage(error, "We couldn't load your portfolio. Check your connection and try again."));
     } finally {
       setLoading(false);
     }

@@ -16,7 +16,7 @@ function Row({ thread, viewerId }: { thread: ConversationThread; viewerId: strin
   if (!latest) return null;
   return (
     <li className="flex flex-wrap items-center gap-3 rounded-xl border border-line bg-surface p-4">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 basis-full sm:basis-0 sm:flex-1">
         <p className="truncate type-h4 text-ink">{thread.subject}</p>
         <p className="type-caption text-ink-secondary">
           {thread.clientName}, v{latest.version} by {latest.proposedByUserId === viewerId ? "you" : latest.proposedByName}, {formatRelative(latest.createdAt)}, {thread.proposals.length} {thread.proposals.length === 1 ? "version" : "versions"}

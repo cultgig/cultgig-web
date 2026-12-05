@@ -89,7 +89,7 @@ export default function ArtistAvailabilityPage() {
       }
     } catch (error) {
       if (requestId === loadRequest.current) {
-        setLoadError(toUserMessage(error, "We couldn't load your availability."));
+        setLoadError(toUserMessage(error, "We couldn't load your availability. Check your connection and try again."));
       }
     } finally {
       if (requestId === loadRequest.current) setLoading(false);
@@ -187,7 +187,7 @@ export default function ArtistAvailabilityPage() {
       toast.success("Weekly availability saved");
       await reload();
     } catch (error) {
-      toast.error(toUserMessage(error, "We couldn't save your availability rules."));
+      toast.error(toUserMessage(error, "We couldn't save your availability rules. Please try again."));
     } finally {
       setSavingRules(false);
     }
@@ -205,14 +205,14 @@ export default function ArtistAvailabilityPage() {
           label: "Undo",
           onClick: () => {
             void backend.market.unblockDates(dates).then(() => reloadRef.current()).catch((error: unknown) => {
-              toast.error(toUserMessage(error, "We couldn't undo that block."));
+              toast.error(toUserMessage(error, "We couldn't undo that block. Please try again."));
             });
           },
         },
       });
       await reload();
     } catch (error) {
-      toast.error(toUserMessage(error, "We couldn't block those dates."));
+      toast.error(toUserMessage(error, "We couldn't block those dates. Please try again."));
     } finally {
       setSavingDates(false);
     }
@@ -230,14 +230,14 @@ export default function ArtistAvailabilityPage() {
           label: "Undo",
           onClick: () => {
             void backend.market.blockDates(dates, "Artist unavailable").then(() => reloadRef.current()).catch((error: unknown) => {
-              toast.error(toUserMessage(error, "We couldn't undo that unblock."));
+              toast.error(toUserMessage(error, "We couldn't undo that unblock. Please try again."));
             });
           },
         },
       });
       await reload();
     } catch (error) {
-      toast.error(toUserMessage(error, "We couldn't unblock those dates."));
+      toast.error(toUserMessage(error, "We couldn't unblock those dates. Please try again."));
     } finally {
       setSavingDates(false);
     }

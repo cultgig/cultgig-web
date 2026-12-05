@@ -42,11 +42,11 @@ function Shell({ wakeupState, retryWakeup }: { wakeupState: ReturnType<typeof us
           <span>
             {wakeupState === "waking"
               ? "Waking up the server — the first load can take up to a minute."
-              : "Still waking up, try again."}
+              : "The server is still waking up."}
           </span>
           {wakeupState === "stalled" && (
             <button type="button" className="font-semibold underline underline-offset-2" onClick={retryWakeup}>
-              Retry
+              Try again
             </button>
           )}
         </div>

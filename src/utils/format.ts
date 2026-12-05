@@ -1,7 +1,6 @@
 /** Display formatting helpers (en-IN). */
 
 const dateFmt = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
-const shortDateFmt = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" });
 const dayFmt = new Intl.DateTimeFormat("en-IN", { weekday: "short" });
 const timeFmt = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit" });
 
@@ -35,11 +34,6 @@ export function formatDate(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? "Date to be confirmed" : `${dateFmt.format(date)}, ${dayFmt.format(date)}`;
 }
 
-export function formatShortDate(value: string): string {
-  const date = value.length === 10 ? parseDateOnly(value) : new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : shortDateFmt.format(date);
-}
-
 export function formatTime24(value: string): string {
   if (!/^\d{2}:\d{2}$/.test(value)) return value;
   const [h, m] = value.split(":").map(Number);
@@ -57,7 +51,7 @@ export function formatRelative(iso: string, now: Date = new Date()): string {
   if (hours < 24) return `${hours} h ago`;
   const days = Math.round(hours / 24);
   if (days < 7) return `${days} d ago`;
-  return formatShortDate(iso);
+  return formatDate(iso);
 }
 
 export function daysUntil(dateOnly: string, today: string = todayDateOnly()): number {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Heart, MagnifyingGlass, X } from "@phosphor-icons/react";
 import { GigCard } from "@/components/marketplace/GigCard";
 import { ApplicationStatusBadge } from "@/components/shared/StatusBadge";
-import { PageHeader } from "@/components/shared/primitives";
+import { DatePicker, PageHeader } from "@/components/shared/primitives";
 import { EmptyState } from "@/components/shared/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -171,11 +171,11 @@ export default function ArtistGigsPage() {
           ])}
           <div className="space-y-1">
             <Label htmlFor="g-from" className="type-caption text-ink-secondary">Event date from</Label>
-            <Input id="g-from" type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="h-10" />
+            <DatePicker id="g-from" value={from} placeholder="Any date" onChange={(next) => { setFrom(next); if (to && to < next) setTo(""); }} />
           </div>
           <div className="space-y-1">
             <Label htmlFor="g-to" className="type-caption text-ink-secondary">Event date to</Label>
-            <Input id="g-to" type="date" value={to} min={from || undefined} onChange={(event) => setTo(event.target.value)} className="h-10" />
+            <DatePicker id="g-to" value={to} placeholder="Any date" minDate={from || undefined} onChange={setTo} />
           </div>
         </div>
         {(search || category || city || from || to || minimumBudget || savedOnly) && (
@@ -200,7 +200,7 @@ export default function ArtistGigsPage() {
 
       {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-status-error-border bg-status-error-soft p-4 type-body-sm text-ink">
         <span>{error}</span>
-        <Button variant="outline" onClick={() => setReloadId((value) => value + 1)}>Retry</Button>
+        <Button variant="outline" onClick={() => setReloadId((value) => value + 1)}>Try again</Button>
       </div>}
       <p className="type-body-sm text-ink-secondary" aria-live="polite">
         {loading ? "Loading gigs…" : `${shown.length} ${shown.length === 1 ? "gig" : "gigs"} shown`}
@@ -242,7 +242,7 @@ export default function ArtistGigsPage() {
           </div>
           {page.nextCursor && !savedOnly && <div className="flex justify-center">
             <Button variant="outline" onClick={() => void loadMore()} disabled={loadingMore}>
-              {loadingMore ? "Loading…" : "Load more"}
+              {loadingMore ? "Loading…" : "Load more gigs"}
             </Button>
           </div>}
         </>

@@ -34,7 +34,7 @@ no saturated purple, electric blue or neon green.
 | Hover/pressed fill (never a page bg) | `#D5D5D2` | `--color-surface-container-high` | `bg-surface-high` |
 | Text primary | `#292929` | `--color-text-primary` | `text-ink` |
 | Text strong | `#0E0F0C` | `--color-text-strong` | `text-ink-strong` |
-| Text secondary | `#72726E` | `--color-text-secondary` | `text-ink-secondary` |
+| Text secondary | `#62625E` | `--color-text-secondary` | `text-ink-secondary` |
 | Text muted (disabled / non-essential only) | `#ACADA8` | `--color-text-muted` | `text-ink-muted` |
 | Text inverse | `#FCFCF8` | `--color-text-inverse` | `text-ink-inverse` |
 | Border default | `rgba(0,0,0,.10)` | `--color-border` | `border-line` |
@@ -62,11 +62,11 @@ is rare primary-action emphasis only.
 | State | Background | Text | Border |
 |---|---|---|---|
 | Primary button | `#5B6F00` → hover `#435300` → pressed `#354200` | `#FFFFFF` | same as bg |
-| Primary disabled | `#D5D5D2` | `#72726E` | `#D5D5D2` |
+| Primary disabled | `#D5D5D2` | `#62625E` | `#D5D5D2` |
 | Secondary button | `#FFFFFF` → hover `#F7F7F2` → pressed `#EAEBE5` | `#292929` | `rgba(0,0,0,.10)` (pressed `#D5D5D2`) |
 | Light-accent chip | `#B2C248` | `#292929` | — |
 | Subtle chip | `#F0F2E5` | `#5B6F00` | — |
-| Input | `#FFFFFF` | `#292929` | control → hover `#72726E` → focus `#788C15` |
+| Input | `#FFFFFF` | `#292929` | control → hover `#62625E` → focus `#788C15` |
 | Input disabled | `#F7F7F2` | `#ACADA8` | `#D5D5D2` |
 | Selected row | `#F0F2E5` | `#292929` | `#788C15` |
 | Hover / pressed row | `#F7F7F2` / `#EAEBE5` | `#292929` | — |
@@ -79,7 +79,7 @@ Never on controls, essential text or whole sections.
 ## 6. Contrast rules
 
 - Normal text ≥ 4.5:1, large text ≥ 3:1, essential UI boundaries and icons ≥ 3:1.
-- `#292929` on white 14.5:1 · `#72726E` on white 4.8:1 · white on `#5B6F00` 6.0:1 · `#292929` on `#B2C248` 6.0:1.
+- `#292929` on white 14.5:1 · `#62625E` on white 6.1:1 (4.9:1 on `#EAEBE5`) · white on `#5B6F00` 6.0:1 · `#292929` on `#B2C248` 6.0:1.
 - **Never** white text on `#B2C248` (2.2:1). **Never** `#ACADA8` for essential small text (2.3:1).
 - `#788C15` on white is 4.0:1 — large text or non-text accents only.
 - Never communicate status by colour alone.
@@ -90,7 +90,7 @@ Never on controls, essential text or whole sections.
 2. `#5B6F00` for primary actions and meaningful interactive emphasis.
 3. `#B2C248` is a highlight, never a white-text button.
 4. `#292929` is the standard foreground; `#0E0F0C` for strong emphasis.
-5. `#72726E` for secondary copy.
+5. `#62625E` for secondary copy.
 6. Use the four-step surface scale; don't invent greys.
 7. Prefer 1px low-opacity borders over dark outlines.
 8. Keep shadows neutral, diffuse and low-opacity.

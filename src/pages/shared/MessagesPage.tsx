@@ -290,7 +290,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
             <ArrowLeft aria-hidden />
           </Link>
         </Button>
-        <UserAvatar name={otherName} className="size-10" />
+        <UserAvatar name={otherName} className="hidden size-10 sm:flex" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="truncate type-h4 text-ink">{otherName}</h2>
@@ -347,7 +347,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
           <p>
             Contact details stay hidden until the booking is confirmed.{" "}
             <details className="inline">
-              <summary className="inline cursor-pointer text-brand underline underline-offset-2 touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">Why?</summary>
+              <summary className="inline cursor-pointer text-brand underline underline-offset-2 touch:-my-3 touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">Why?</summary>
               <span className="mt-2 block max-w-xl">Keeping contact details in Cultgig protects both sides and helps us support your booking. You can still share event details and attachments here.</span>
             </details>
           </p>
@@ -527,7 +527,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
                     ))}
                     <div className="mt-1 flex items-center justify-end gap-2 type-metadata text-ink-secondary">
                       <span>{formatRelative(m.createdAt)}</span>
-                      {!mine && <ReportDialog targetType="message" targetId={m.id} targetLabel="this message" trigger={<button type="button" className="underline underline-offset-2 touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">Report</button>} />}
+                      {!mine && <ReportDialog targetType="message" targetId={m.id} targetLabel="this message" trigger={<button type="button" className="underline underline-offset-2 touch:-my-3 touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">Report</button>} />}
                       {m.deliveryStatus === "sending" && <span>Sending…</span>}
                       {m.deliveryStatus === "sent" && <span>Sent</span>}
                       {m.deliveryStatus === "failed" && (

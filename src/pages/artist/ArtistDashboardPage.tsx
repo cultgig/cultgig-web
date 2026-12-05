@@ -26,7 +26,7 @@ function useDashboard() {
 
   const load = useCallback(() => {
     setError("");
-    backend.market.getArtistDashboard().then(setData, (cause) => setError(toUserMessage(cause, "We couldn't load your dashboard.")));
+    backend.market.getArtistDashboard().then(setData, (cause) => setError(toUserMessage(cause, "We couldn't load your dashboard. Check your connection and try again.")));
   }, [backend]);
 
   useEffect(load, [load, bookings]);

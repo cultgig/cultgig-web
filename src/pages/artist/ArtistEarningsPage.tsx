@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CurrencyInr, DownloadSimple } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
-import { Field, PageHeader, StatTile } from "@/components/shared/primitives";
+import { DatePicker, Field, PageHeader, StatTile } from "@/components/shared/primitives";
 import { EmptyState, ErrorState, ListSkeleton } from "@/components/shared/states";
 import { isDemoMode } from "@/config/env";
 import { toUserMessage } from "@/domain/errors";
@@ -16,6 +16,9 @@ import { Link } from "@/lib/router";
 import type { EarningsFilters, EarningsRow, EarningsSummaryResult } from "@/services/backend/types";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import { formatDate, todayDateOnly } from "@/utils/format";
+
+/** Radix Select has no empty value, so "All" needs a stand-in. */
+const ALL = "all";
 
 const GROUP_OPTIONS: { value: EarningsGroup | ""; label: string }[] = [
   { value: "", label: "All" },
@@ -91,21 +94,22 @@ export default function ArtistEarningsPage() {
 
       <div className="flex flex-wrap items-end gap-3">
         <Field id="earn-status" label="Status">
-          <select
-            id="earn-status"
-            className="block h-11 rounded-lg border border-line bg-surface px-3 text-ink"
-            value={filters.group}
-            onChange={(event) => setFilters({ ...filters, group: event.target.value as EarningsGroup | "" })}
-          >
-            {GROUP_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-          </select>
+          <Select value={filters.group || ALL} onValueChange={(value) => setFilters({ ...filters, group: value === ALL ? "" : (value as EarningsGroup) })}>
+            <SelectTrigger id="earn-status" className="w-60"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {GROUP_OPTIONS.map((option) => <SelectItem key={option.value || ALL} value={option.value || ALL}>{option.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
         </Field>
         <Field id="earn-from" label="Paid from">
-          <Input id="earn-from" type="date" max={filters.to || todayDateOnly()} value={filters.from} onChange={(event) => setFilters({ ...filters, from: event.target.value })} />
+          <DatePicker id="earn-from" value={filters.from} placeholder="Any date" onChange={(from) => setFilters({ ...filters, from, to: filters.to && filters.to < from ? "" : filters.to })} />
         </Field>
         <Field id="earn-to" label="Paid to">
-          <Input id="earn-to" type="date" min={filters.from} max={todayDateOnly()} value={filters.to} onChange={(event) => setFilters({ ...filters, to: event.target.value })} />
+          <DatePicker id="earn-to" value={filters.to} placeholder="Any date" minDate={filters.from || undefined} onChange={(to) => setFilters({ ...filters, to })} />
         </Field>
+        {(filters.from || filters.to) && (
+          <Button variant="ghost" onClick={() => setFilters({ ...filters, from: "", to: "" })}>Clear dates</Button>
+        )}
         <Button
           variant="outline"
           disabled={!ledger?.rows.length}
@@ -165,7 +169,7 @@ export default function ArtistEarningsPage() {
           {ledger.next && (
             <div className="space-y-1">
               <Button variant="outline" disabled={loadingMore} onClick={() => void load(ledger.next!)}>
-                {loadingMore ? "Loading…" : "Load more"}
+                {loadingMore ? "Loading…" : "Load more earnings"}
               </Button>
               <p className="type-caption text-ink-secondary">The CSV has the rows loaded so far.</p>
             </div>

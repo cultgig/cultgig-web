@@ -288,7 +288,7 @@ export default function ArtistApplicationsPage() {
               </ul>
               {page.nextCursor && (
                 <div className="flex justify-center">
-                  <Button variant="outline" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more"}</Button>
+                  <Button variant="outline" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more applications"}</Button>
                 </div>
               )}
             </>

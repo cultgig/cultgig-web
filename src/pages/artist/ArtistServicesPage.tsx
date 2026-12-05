@@ -289,7 +289,7 @@ export default function ArtistServicesPage() {
     try {
       setServices(await backend.market.listMyServices());
     } catch (error) {
-      setLoadError(toUserMessage(error, "We couldn't load your services."));
+      setLoadError(toUserMessage(error, "We couldn't load your services. Check your connection and try again."));
     } finally {
       setLoading(false);
     }
@@ -389,9 +389,9 @@ export default function ArtistServicesPage() {
       ) : (
         <div className="space-y-3">
           {services.map((service) => (
-            <article key={service.id} className={`rounded-xl border border-line bg-surface p-4 ${service.isActive ? "" : "opacity-75"}`}>
+            <article key={service.id} className={`rounded-xl border border-line p-4 ${service.isActive ? "bg-surface" : "bg-surface-low"}`}>
               <div className="flex flex-wrap items-start justify-between gap-4">
-                <button type="button" onClick={() => { setEditing(service); setEditorOpen(true); }} className="min-w-0 flex-1 text-left">
+                <button type="button" onClick={() => { setEditing(service); setEditorOpen(true); }} className="min-w-0 basis-full text-left sm:basis-0 sm:flex-1">
                   <span className="block break-words text-lg font-semibold text-ink">{service.title}</span>
                   <span className="mt-1 block text-sm text-ink-secondary">
                     {formatPaise(service.basePricePaise)} · {units.find((item) => item.value === service.unit)?.label.toLowerCase()}
@@ -418,7 +418,7 @@ export default function ArtistServicesPage() {
                   >
                     {service.isActive ? "Active" : "Paused"}
                   </button>
-                  <Button variant="outline" className="min-h-11" disabled={busy} onClick={() => { setEditing(service); setEditorOpen(true); }}>Edit</Button>
+                  <Button variant="outline" className="min-h-11" disabled={busy} aria-label={`Edit ${service.title}`} onClick={() => { setEditing(service); setEditorOpen(true); }}>Edit</Button>
                   <Button variant="ghost" size="icon" className="min-h-11 min-w-11 text-status-error" aria-label={`Delete ${service.title}`} disabled={busy} onClick={() => setDeleting(service)}><Trash aria-hidden /></Button>
                 </div>
               </div>

@@ -182,8 +182,8 @@ export function MediaUploader({
               <span className="min-w-0 break-all type-label text-ink">{row.file.name}</span>
               <div className="flex shrink-0 gap-1">
                 {row.error && (
-                  <Button size="sm" variant="ghost" className="min-h-11" onClick={() => void startUpload(row)} aria-label={`Retry ${row.file.name}`}>
-                    <ArrowClockwise aria-hidden /> Retry
+                  <Button size="sm" variant="ghost" className="min-h-11" onClick={() => void startUpload(row)} aria-label={`Try again: upload ${row.file.name}`}>
+                    <ArrowClockwise aria-hidden /> Try again
                   </Button>
                 )}
                 {row.controller && (
