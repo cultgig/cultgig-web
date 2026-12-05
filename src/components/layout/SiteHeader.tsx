@@ -24,7 +24,7 @@ import { formatRelative } from "@/utils/format";
 
 export function Wordmark({ className }: { className?: string }) {
   return (
-    <Link to="/" aria-label="Cultgig home" className={cn("font-display text-[24px] font-semibold leading-7 tracking-[-0.04em] text-ink-strong", className)}>
+    <Link to="/" aria-label="Cultgig home" className={cn("inline-flex items-center touch:min-h-11 font-display text-wordmark font-semibold text-ink-strong", className)}>
       cultgig<span className="text-brand">.</span>
     </Link>
   );
@@ -33,7 +33,7 @@ export function Wordmark({ className }: { className?: string }) {
 function CountBadge({ count, label }: { count: number; label: string }) {
   if (!count) return null;
   return (
-    <span className="absolute -right-0.5 -top-0.5 flex min-w-[18px] items-center justify-center rounded-full bg-brand px-1 text-[10px] font-semibold leading-[18px] text-ink-inverse">
+    <span className="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-brand px-1 text-micro font-semibold text-ink-inverse">
       {count > 9 ? "9+" : count}
       <span className="sr-only"> {label}</span>
     </span>
@@ -150,7 +150,7 @@ export function SiteHeader() {
                 </DropdownMenuContent>
               </DropdownMenu>
               <DropdownMenu>
-                <DropdownMenuTrigger className="ml-1 flex items-center gap-1 rounded-full p-0.5 hover:bg-surface-low" aria-label="Account menu">
+                <DropdownMenuTrigger className="ml-1 flex items-center justify-center gap-1 rounded-full p-0.5 touch:min-h-11 touch:min-w-11 hover:bg-surface-low" aria-label="Account menu">
                   <UserAvatar name={viewer.displayName} src={viewer.avatarUrl} className="size-8" />
                   <CaretDown size={14} className="hidden text-ink-secondary sm:block" aria-hidden />
                 </DropdownMenuTrigger>
@@ -213,24 +213,24 @@ export function SiteHeader() {
               </SheetHeader>
               <nav aria-label="Mobile" className="mt-4 flex flex-col gap-1" onClick={(e) => (e.target as HTMLElement).closest("a") && setMobileOpen(false)}>
                 {headerNavigation.map((item) => (
-                  <Link key={item.path} to={item.path} className="rounded-md px-3 py-2.5 type-body font-medium text-ink hover:bg-surface-low">
+                  <Link key={item.path} to={item.path} className="rounded-md px-3 py-3 type-body font-medium text-ink hover:bg-surface-low">
                     {item.label}
                   </Link>
                 ))}
-                <Link to="/categories" className="rounded-md px-3 py-2.5 type-body font-medium text-ink hover:bg-surface-low">
+                <Link to="/categories" className="rounded-md px-3 py-3 type-body font-medium text-ink hover:bg-surface-low">
                   All categories
                 </Link>
                 <div className="my-2 border-t border-line" />
                 {viewer ? (
-                  <Link to={workspaceHome(viewer)} className="rounded-md px-3 py-2.5 type-body font-medium text-brand hover:bg-surface-low">
+                  <Link to={workspaceHome(viewer)} className="rounded-md px-3 py-3 type-body font-medium text-brand hover:bg-surface-low">
                     Go to my dashboard
                   </Link>
                 ) : (
                   <>
-                    <Link to="/sign-in" className="rounded-md px-3 py-2.5 type-body font-medium text-ink hover:bg-surface-low">
+                    <Link to="/sign-in" className="rounded-md px-3 py-3 type-body font-medium text-ink hover:bg-surface-low">
                       Sign in
                     </Link>
-                    <Link to="/sign-up?role=artist" className="rounded-md px-3 py-2.5 type-body font-medium text-ink hover:bg-surface-low">
+                    <Link to="/sign-up?role=artist" className="rounded-md px-3 py-3 type-body font-medium text-ink hover:bg-surface-low">
                       Join as an artist
                     </Link>
                   </>

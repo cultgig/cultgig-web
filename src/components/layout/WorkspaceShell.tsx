@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { Suspense, useState, type ReactNode } from "react";
 import { ArrowsLeftRight, DotsThreeOutline } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
+import { ErrorBoundary, PageSkeleton } from "@/components/shared/states";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { workspaceNav, type WorkspaceNavItem } from "@/config/workspaceNav";
 import { Link, useRouter } from "@/lib/router";
@@ -34,14 +35,14 @@ function NavLink({ item, pathname, count, onNavigate }: { item: WorkspaceNavItem
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex items-center gap-3 rounded-lg px-3 py-2 type-body font-medium transition-colors",
+        "flex items-center gap-3 rounded-lg px-3 py-2 touch:min-h-11 type-body font-medium transition-colors",
         active ? "bg-brand-subtle text-brand" : "text-ink-secondary hover:bg-surface-low hover:text-ink",
       )}
     >
       <IconCmp size={19} weight={active ? "fill" : "regular"} aria-hidden />
       <span className="flex-1">{item.label}</span>
       {count > 0 && (
-        <span className="rounded-full bg-brand px-1.5 text-[11px] font-semibold leading-5 text-ink-inverse">
+        <span className="rounded-full bg-brand px-1.5 text-micro font-semibold leading-5 text-ink-inverse">
           {count > 9 ? "9+" : count}
           <span className="sr-only"> new</span>
         </span>
@@ -81,7 +82,10 @@ export function WorkspaceShell({ role, children }: { role: MarketplaceRole; chil
       </aside>
 
       <main id="main-content" className="min-w-0 flex-1">
-        {children}
+        {/* Inside the shell, so a slow or broken screen keeps the navigation. */}
+        <ErrorBoundary resetKey={pathname}>
+          <Suspense fallback={<PageSkeleton inset />}>{children}</Suspense>
+        </ErrorBoundary>
       </main>
 
       {/* Mobile bottom navigation */}

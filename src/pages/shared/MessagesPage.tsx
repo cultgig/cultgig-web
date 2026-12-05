@@ -65,7 +65,7 @@ function ConversationList({ threads, activeId, viewerId }: { threads: Conversati
               type="button"
               aria-pressed={filter === f}
               onClick={() => setFilter(f)}
-              className={cn("rounded-full px-3 py-1 type-label-sm", filter === f ? "bg-brand-subtle text-brand" : "text-ink-secondary hover:bg-surface-low")}
+              className={cn("rounded-full px-3 py-1 touch:min-h-11 type-label-sm", filter === f ? "bg-brand-subtle text-brand" : "text-ink-secondary hover:bg-surface-low")}
             >
               {f === "all" ? "All" : f === "unread" ? "Unread" : "Needs response"}
             </button>
@@ -100,7 +100,7 @@ function ConversationList({ threads, activeId, viewerId }: { threads: Conversati
                     </p>
                     {needsResponse && <span className="shrink-0 rounded-full bg-status-warning-soft px-1.5 type-metadata text-status-warning">Offer</span>}
                     {unread > 0 && (
-                      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-brand text-[10px] font-semibold text-ink-inverse">
+                      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-brand text-micro font-semibold text-ink-inverse">
                         {unread}
                         <span className="sr-only"> unread</span>
                       </span>
@@ -153,8 +153,13 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
   );
 
   const updateActivity = () => setLastActivity(Date.now());
+  const [pollFailed, setPollFailed] = useState(false);
   const pollMessages = useCallback(async () => {
-    const page = await backend.market.getMessages(thread.id, cursorRef.current ?? undefined, 50);
+    const page = await backend.market.getMessages(thread.id, cursorRef.current ?? undefined, 50).catch((error: unknown) => {
+      setPollFailed(true);
+      throw error;
+    });
+    setPollFailed(false);
     if (page.items.length) {
       cursorRef.current = page.nextCursor;
       setMessages((current) => {
@@ -342,14 +347,14 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
           <p>
             Contact details stay hidden until the booking is confirmed.{" "}
             <details className="inline">
-              <summary className="inline cursor-pointer text-brand underline underline-offset-2">Why?</summary>
+              <summary className="inline cursor-pointer text-brand underline underline-offset-2 touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">Why?</summary>
               <span className="mt-2 block max-w-xl">Keeping contact details in Cultgig protects both sides and helps us support your booking. You can still share event details and attachments here.</span>
             </details>
           </p>
         </div>
       ) : thread.otherContactPhone ? (
         <p className="border-b border-line bg-surface-low px-4 py-2 type-body-sm text-ink-secondary">
-          Booking confirmed · Contact phone: <a className="text-brand underline" href={`tel:${thread.otherContactPhone}`}>{thread.otherContactPhone}</a>
+          Booking confirmed · Contact phone: <a className="text-brand underline touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center" href={`tel:${thread.otherContactPhone}`}>{thread.otherContactPhone}</a>
         </p>
       ) : null}
 
@@ -476,6 +481,13 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
           </section>
         )}
 
+        {pollFailed && (
+          <p role="alert" className="mb-3 rounded-lg bg-status-warning-soft px-3 py-2 type-body-sm text-status-warning">
+            New messages aren't loading. Check your connection.{" "}
+            <button type="button" className="underline underline-offset-2 touch:inline-flex touch:min-h-11 touch:items-center" onClick={() => void pollMessages().catch(() => {})}>Try again</button>
+          </p>
+        )}
+
         {/* Messages */}
         <ol className="space-y-3" aria-label="Messages" aria-live="polite">
           {messages.map((m, index) => {
@@ -513,7 +525,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
                     ))}
                     <div className="mt-1 flex items-center justify-end gap-2 type-metadata text-ink-secondary">
                       <span>{formatRelative(m.createdAt)}</span>
-                      {!mine && <ReportDialog targetType="message" targetId={m.id} targetLabel="this message" trigger={<button type="button" className="underline underline-offset-2">Report</button>} />}
+                      {!mine && <ReportDialog targetType="message" targetId={m.id} targetLabel="this message" trigger={<button type="button" className="underline underline-offset-2 touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">Report</button>} />}
                       {m.deliveryStatus === "sending" && <span>Sending…</span>}
                       {m.deliveryStatus === "sent" && <span>Sent</span>}
                       {m.deliveryStatus === "failed" && (
@@ -606,7 +618,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
               }
             }}
             placeholder={`Message ${otherName}`}
-            className="max-h-40 min-h-10 resize-none"
+            className="max-h-40 min-h-10 touch:min-h-11 resize-none"
           />
           <Button type="submit" size="icon" disabled={!body.trim() && attachments.length === 0} aria-label="Send message">
             <PaperPlaneRight weight="fill" aria-hidden />

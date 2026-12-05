@@ -589,7 +589,7 @@ export function ArtistOnboardingFlow() {
                 <Label
                   key={value}
                   htmlFor={optionId}
-                  className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 type-body-sm ${checked ? "border-line-selected bg-brand-subtle text-ink" : "border-line bg-surface text-ink-secondary hover:bg-surface-low"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
+                  className={`flex min-h-12 cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring items-center gap-3 rounded-xl border px-3 py-2.5 type-body-sm ${checked ? "border-line-selected bg-brand-subtle text-ink" : "border-line bg-surface text-ink-secondary hover:bg-surface-low"} ${disabled ? "cursor-not-allowed opacity-50" : ""}`}
                 >
                   <Checkbox
                     id={optionId}
@@ -629,7 +629,7 @@ export function ArtistOnboardingFlow() {
               <Label
                 key={value}
                 htmlFor={optionId}
-                className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 type-body-sm ${checked ? "border-line-selected bg-brand-subtle text-ink" : "border-line bg-surface text-ink-secondary hover:bg-surface-low"}`}
+                className={`flex min-h-12 cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring items-center gap-3 rounded-xl border px-3 py-2.5 type-body-sm ${checked ? "border-line-selected bg-brand-subtle text-ink" : "border-line bg-surface text-ink-secondary hover:bg-surface-low"}`}
               >
                 <RadioGroupItem id={optionId} value={value} />
                 <span>{optionLabel(value)}</span>

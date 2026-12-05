@@ -1,5 +1,6 @@
 import type { Config } from 'tailwindcss';
 import animate from 'tailwindcss-animate';
+import plugin from 'tailwindcss/plugin';
 
 /**
  * Tailwind reads every colour from the CSS variables in src/styles/globals.css (see DESIGN.md).
@@ -73,6 +74,7 @@ export default {
           '20': raw('color-overlay-black-20'),
           '40': raw('color-overlay-black-40'),
           'white-70': raw('color-overlay-white-70'),
+          scrim: raw('color-overlay-scrim'),
         },
         status: {
           success: c('color-success'),
@@ -92,6 +94,14 @@ export default {
       fontFamily: {
         sans: ['var(--font-sans)'],
         display: ['var(--font-display)'],
+      },
+      /* Sizes that sit outside the .type-* classes. */
+      fontSize: {
+        micro: ['11px', { lineHeight: '16px' }],
+        compact: ['13px', { lineHeight: '20px' }],
+        emphasis: ['15px', { lineHeight: '24px' }],
+        wordmark: ['24px', { lineHeight: '28px', letterSpacing: '-0.04em' }],
+        figure: ['30px', { lineHeight: '32px', letterSpacing: '-0.03em' }],
       },
       borderRadius: {
         sm: 'calc(var(--radius) - 4px)',
@@ -117,5 +127,9 @@ export default {
       transitionDuration: { DEFAULT: '140ms', micro: '140ms', short: '200ms', enter: '320ms' },
     },
   },
-  plugins: [animate],
+  plugins: [
+    animate,
+    /* `touch:` is for fingers: coarse pointers and phone widths. Used for 44px targets. */
+    plugin(({ addVariant }) => addVariant('touch', '@media (pointer: coarse), (max-width: 767px)')),
+  ],
 } satisfies Config;

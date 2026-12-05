@@ -145,7 +145,7 @@ export default function ArtistEarningsPage() {
                   <TableRow key={row.payoutId}>
                     <TableCell>
                       <Link to={`/bookings/${row.bookingId}`} className="text-brand hover:underline">{row.eventTitle}</Link>
-                      <span className="block type-caption text-ink-secondary">{formatDate(row.eventDate)}, {row.clientName}</span>
+                      <span className="block type-caption text-ink-secondary">{formatDate(row.eventDate)} · {row.clientName}</span>
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{formatPaise(row.agreedPaise)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatPaise(row.commissionPaise)}</TableCell>

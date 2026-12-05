@@ -108,12 +108,12 @@ function ContactCard({ booking }: { booking: BookingDetails }) {
         <ul className="space-y-2 type-body-sm">
           <li className="flex items-center gap-2">
             <EnvelopeSimple size={16} className="shrink-0 text-ink-secondary" aria-hidden />
-            <a href={`mailto:${contact.email}`} className="min-w-0 break-all text-brand underline underline-offset-2">{contact.email}</a>
+            <a href={`mailto:${contact.email}`} className="min-w-0 break-all text-brand underline underline-offset-2 touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">{contact.email}</a>
           </li>
           <li className="flex items-center gap-2">
             <Phone size={16} className="shrink-0 text-ink-secondary" aria-hidden />
             {contact.phone
-              ? <a href={`tel:${contact.phone.replace(/[^\d+]/g, "")}`} className="text-brand underline underline-offset-2">{contact.phone}</a>
+              ? <a href={`tel:${contact.phone.replace(/[^\d+]/g, "")}`} className="text-brand underline underline-offset-2 touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">{contact.phone}</a>
               : <span className="text-ink-secondary">{otherPartyName} hasn't shared a phone number.</span>}
           </li>
         </ul>
@@ -269,7 +269,7 @@ export function BookingDetailPage({ bookingId }: { bookingId: string }) {
     return <NotFoundState title="Booking not found" description="It may belong to a different account, or the link may be wrong." backTo={listPath} backLabel="All bookings" />;
   }
   if (current?.state === "failed") {
-    return <ErrorState title="We couldn't load this booking" description="Check your connection and try again." onRetry={() => { setLoaded(null); setReloadId((value) => value + 1); }} />;
+    return <ErrorState page title="We couldn't load this booking" description="Check your connection and try again." onRetry={() => { setLoaded(null); setReloadId((value) => value + 1); }} />;
   }
   if (!booking) return <ListSkeleton />;
 

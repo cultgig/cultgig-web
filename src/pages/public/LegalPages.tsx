@@ -248,10 +248,10 @@ export function LegalDocumentPage({ kind }: { kind: LegalKind }) {
             <section key={section.heading} className="space-y-3">
               <h2 className="type-h2 text-ink-strong">{section.heading}</h2>
               {section.body.map((paragraph) => (
-                <p key={paragraph} className="max-w-[72ch] text-[15px] leading-7 text-ink">{paragraph}</p>
+                <p key={paragraph} className="max-w-[72ch] text-emphasis leading-7 text-ink">{paragraph}</p>
               ))}
               {section.table && (
-                <div className="overflow-x-auto rounded-xl border border-line">
+                <div className="overflow-x-auto rounded-xl border border-line" role="region" aria-label={`${section.heading} table`} tabIndex={0}>
                   <table className="w-full min-w-[36rem] border-collapse text-left text-sm">
                     <thead className="bg-surface-low">
                       <tr>{section.table.headers.map((header) => <th key={header} scope="col" className="border-b border-line px-4 py-3 font-semibold text-ink">{header}</th>)}</tr>

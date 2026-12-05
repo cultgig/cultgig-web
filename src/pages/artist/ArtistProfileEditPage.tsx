@@ -239,14 +239,14 @@ export default function ArtistProfileEditPage() {
         <div id="photo" className="grid scroll-mt-24 gap-6 sm:grid-cols-2">
           <div className="flex items-center gap-4">
             <UserAvatar name={form.displayName ?? ""} src={form.avatarUrl} className="size-16" />
-            <input ref={avatarInput} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => void uploadImage(event.target.files?.[0], "avatar")} />
+            <input ref={avatarInput} aria-label="Choose profile photo" tabIndex={-1} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => void uploadImage(event.target.files?.[0], "avatar")} />
             <Button type="button" variant="outline" className="min-h-11" disabled={uploading === "avatar"} onClick={() => avatarInput.current?.click()}>
               <UserCircle aria-hidden /> {uploading === "avatar" ? "Uploading…" : "Change profile photo"}
             </Button>
           </div>
           <div className="space-y-2">
             {form.coverUrl && <img src={form.coverUrl} alt="Current profile cover" className="h-24 w-full rounded-lg object-cover" />}
-            <input ref={coverInput} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => void uploadImage(event.target.files?.[0], "cover")} />
+            <input ref={coverInput} aria-label="Choose cover image" tabIndex={-1} type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => void uploadImage(event.target.files?.[0], "cover")} />
             <Button type="button" variant="outline" className="min-h-11" disabled={uploading === "cover"} onClick={() => coverInput.current?.click()}>
               {uploading === "cover" ? "Uploading…" : "Change cover photo"}
             </Button>

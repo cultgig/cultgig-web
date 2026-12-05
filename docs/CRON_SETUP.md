@@ -95,10 +95,8 @@ doesn't replace the schedules above.
 
 ## Rate limits
 
-The job endpoint accepts 10 calls a minute per client address. The API doesn't currently set
-Express's `trust proxy`, so behind Render's proxy different callers can share one address, and
-with it this limit and the global one. If scheduled calls start getting HTTP 429, configure
-`trust proxy` first.
+The job endpoint accepts 10 calls a minute per client address. In production the server trusts one
+proxy hop (`TRUST_PROXY_HOPS`), which is what Render adds, so each caller is limited separately.
 
 ## Changing the secret
 

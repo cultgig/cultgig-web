@@ -6,7 +6,7 @@ import { budgetLabel, deadlineLabel } from "@/components/marketplace/GigCard";
 import { ReportDialog } from "@/components/shared/ReportDialog";
 import { ApplicationStatusBadge, DemoBadge, GigStatusBadge } from "@/components/shared/StatusBadge";
 import { DefinitionList, PageHeader, SectionCard } from "@/components/shared/primitives";
-import { PageSkeleton, NotFoundState } from "@/components/shared/states";
+import { PageSkeleton, ErrorState, NotFoundState } from "@/components/shared/states";
 import { categoryLabel } from "@/data/categories";
 import { isDomainError } from "@/domain/errors";
 import { formatPaise } from "@/domain/money";
@@ -48,13 +48,13 @@ export default function ArtistGigDetailPage({ gigId }: { gigId: string }) {
   if (loadingGig) return <PageSkeleton rows={5} />;
   if (missingGig) return <NotFoundState title="This gig isn't available" description="It may have closed, been filled or removed by the client." backTo="/artist/gigs" backLabel="Discover gigs" />;
   if (loadError && !gig) return (
-    <div className="space-y-4 rounded-xl border border-line bg-surface p-6">
-      <p role="alert" className="type-body text-ink">We couldn't load this gig. It may have closed, or your connection may have dropped.</p>
-      <div className="flex gap-2">
-        <Button onClick={() => setReloadId((value) => value + 1)}>Try again</Button>
-        <Button variant="outline" asChild><Link to="/artist/gigs">Discover gigs</Link></Button>
-      </div>
-    </div>
+    <ErrorState
+      page
+      title="We couldn't load this gig"
+      description="It may have closed, or your connection may have dropped. Try again."
+      onRetry={() => setReloadId((value) => value + 1)}
+      action={<Button variant="ghost" asChild><Link to="/artist/gigs">Discover gigs</Link></Button>}
+    />
   );
   if (!gig) return <NotFoundState title="This gig isn't available" description="It may have been closed, filled or removed by the client." backTo="/artist/gigs" backLabel="Discover gigs" />;
   const existing = applications.find((a) => a.gigId === gig.id && a.artistUserId === viewer?.id);
@@ -122,7 +122,7 @@ export default function ArtistGigDetailPage({ gigId }: { gigId: string }) {
           <SectionCard>
             <p className="type-caption text-ink-secondary">Budget</p>
             <p className="type-h2 text-ink-strong">{budgetLabel(gig)}</p>
-            <p className={`mt-1 type-body-sm ${deadline.urgent ? "font-semibold text-status-warning" : "text-ink-secondary"}`}>{deadline.text}, {formatDate(gig.applicationDeadline)}</p>
+            <p className={`mt-1 type-body-sm ${deadline.urgent ? "font-semibold text-status-warning" : "text-ink-secondary"}`}>{deadline.text} · {formatDate(gig.applicationDeadline)}</p>
             <div className="mt-4">
               {existing ? (
                 <div className="space-y-2">

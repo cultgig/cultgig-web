@@ -2,7 +2,7 @@
 
 const dateFmt = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
 const shortDateFmt = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" });
-const weekdayFmt = new Intl.DateTimeFormat("en-IN", { weekday: "short", day: "numeric", month: "short" });
+const dayFmt = new Intl.DateTimeFormat("en-IN", { weekday: "short" });
 const timeFmt = new Intl.DateTimeFormat("en-IN", { hour: "numeric", minute: "2-digit" });
 
 /** Parse YYYY-MM-DD as a local calendar date (avoids UTC off-by-one). */
@@ -28,20 +28,16 @@ export function addDays(dateOnly: string, days: number): string {
   return toDateOnly(d);
 }
 
+/** "12 Mar 2027, Fri" */
 export function formatDate(value: string | null | undefined): string {
   if (!value) return "Date to be confirmed";
   const date = value.length === 10 ? parseDateOnly(value) : new Date(value);
-  return Number.isNaN(date.getTime()) ? "Date to be confirmed" : dateFmt.format(date);
+  return Number.isNaN(date.getTime()) ? "Date to be confirmed" : `${dateFmt.format(date)}, ${dayFmt.format(date)}`;
 }
 
 export function formatShortDate(value: string): string {
   const date = value.length === 10 ? parseDateOnly(value) : new Date(value);
   return Number.isNaN(date.getTime()) ? "" : shortDateFmt.format(date);
-}
-
-export function formatWeekdayDate(value: string): string {
-  const date = value.length === 10 ? parseDateOnly(value) : new Date(value);
-  return Number.isNaN(date.getTime()) ? "" : weekdayFmt.format(date);
 }
 
 export function formatTime24(value: string): string {

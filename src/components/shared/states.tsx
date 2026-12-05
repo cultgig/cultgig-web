@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Link } from "@/lib/router";
 import { cn } from "@/lib/utils";
+import { usePageMeta } from "@/hooks/usePageMeta";
 
 /* Empty state: every list in the product uses this when it has nothing to show. */
 export function EmptyState({
@@ -58,27 +59,45 @@ export function EmptyState({
   );
 }
 
-export function ErrorState({ title = "Something went wrong", description, onRetry }: { title?: string; description?: string; onRetry?: () => void }) {
-  return (
+export function ErrorState({
+  title = "Something went wrong",
+  description = "Check your connection, then try again.",
+  onRetry,
+  page = false,
+  action,
+}: {
+  title?: string;
+  description?: string;
+  onRetry?: () => void;
+  /** The error is the whole screen: give it the page heading and spacing. */
+  page?: boolean;
+  action?: ReactNode;
+}) {
+  const Title = page ? "h1" : "p";
+  const box = (
     <div role="alert" className="flex flex-col items-center gap-3 rounded-xl border border-status-error-border bg-status-error-soft px-6 py-10 text-center">
       <WarningCircle size={28} className="text-status-error" aria-hidden />
       <div className="space-y-1">
-        <p className="type-h3 text-ink-strong">{title}</p>
-        {description && <p className="type-body-sm text-ink-secondary">{description}</p>}
+        <Title className="type-h3 text-ink-strong">{title}</Title>
+        <p className="type-body-sm text-ink-secondary">{description}</p>
       </div>
-      {onRetry && (
-        <Button variant="outline" onClick={onRetry}>
-          <ArrowClockwise aria-hidden /> Try again
-        </Button>
-      )}
+      <div className="flex flex-wrap justify-center gap-2">
+        {onRetry && (
+          <Button variant="outline" onClick={onRetry}>
+            <ArrowClockwise aria-hidden /> Try again
+          </Button>
+        )}
+        {action}
+      </div>
     </div>
   );
+  return page ? <div className="page-container py-16">{box}</div> : box;
 }
 
 /* Loading skeletons — never a blank page. */
-export function PageSkeleton({ rows = 3 }: { rows?: number }) {
+export function PageSkeleton({ rows = 3, inset = false }: { rows?: number; inset?: boolean }) {
   return (
-    <div className="page-container space-y-6 py-10" aria-busy="true" aria-label="Loading">
+    <div className={cn("space-y-6", !inset && "page-container py-10")} role="status" aria-busy="true" aria-label="Loading">
       <Skeleton className="h-8 w-64" />
       <Skeleton className="h-4 w-96 max-w-full" />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -92,7 +111,7 @@ export function PageSkeleton({ rows = 3 }: { rows?: number }) {
 
 export function ListSkeleton({ count = 4 }: { count?: number }) {
   return (
-    <div className="space-y-3" aria-busy="true" aria-label="Loading">
+    <div className="space-y-3" role="status" aria-busy="true" aria-label="Loading">
       {Array.from({ length: count }).map((_, i) => (
         <Skeleton key={i} className="h-20 rounded-xl" />
       ))}
@@ -112,6 +131,8 @@ export function NotFoundState({
   backTo?: string;
   backLabel?: string;
 }) {
+  // A page that sets its own title runs its effect after this one, so its title wins.
+  usePageMeta("Page not found");
   return (
     <div className="page-container flex min-h-[55vh] flex-col items-center justify-center gap-4 py-16 text-center">
       <h1 className="type-title text-ink-strong">{title}</h1>
@@ -128,7 +149,10 @@ export function NotFoundState({
   );
 }
 
-/* App-wide error boundary: a crash in one screen never leaves the user on a blank page. */
+/**
+ * Catches a crash in one screen so the rest of the app (header, workspace navigation) keeps
+ * working. It resets when the address changes.
+ */
 export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: string }, { error: Error | null }> {
   state: { error: Error | null } = { error: null };
 
@@ -140,6 +164,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: s
     capturePostHogException(error, {
       component_stack: info.componentStack,
     });
+    document.title = "Something went wrong | Cultgig";
     if (import.meta.env.DEV) console.error("Cultgig screen error", error, info.componentStack);
   }
 
@@ -150,13 +175,15 @@ export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: s
   render() {
     if (this.state.error) {
       return (
-        <div className="page-container py-16">
-          <ErrorState
-            title="This screen ran into a problem"
-            description="Your data is safe. Reload the page, or go back and try again. If it keeps happening, contact support."
-            onRetry={() => window.location.reload()}
-          />
-        </div>
+        <ErrorState
+          page
+          title="This screen ran into a problem"
+          description={navigator.onLine
+            ? "Your data is safe. Reload this screen. If it keeps happening, contact support."
+            : "You're offline, so this screen couldn't load. Reconnect, then try again."}
+          onRetry={() => window.location.reload()}
+          action={<Button asChild variant="ghost"><Link to="/support">Contact support</Link></Button>}
+        />
       );
     }
     return this.props.children;

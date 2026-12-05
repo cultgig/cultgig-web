@@ -89,9 +89,9 @@ function SignUpFooter({ redirect }: { redirect: string | null }) {
   return (
     <>
       <p>
-        By creating an account you agree to the <Link to="/legal/terms" className="text-brand underline-offset-2 hover:underline">terms</Link> and{" "}
-        <Link to="/legal/privacy" className="text-brand underline-offset-2 hover:underline">privacy policy</Link>. Artists also agree to the{" "}
-        <Link to="/legal/artist-agreement" className="text-brand underline-offset-2 hover:underline">artist agreement</Link>.
+        By creating an account you agree to the <Link to="/legal/terms" className="text-brand underline underline-offset-2">terms</Link> and{" "}
+        <Link to="/legal/privacy" className="text-brand underline underline-offset-2">privacy policy</Link>. Artists also agree to the{" "}
+        <Link to="/legal/artist-agreement" className="text-brand underline underline-offset-2">artist agreement</Link>.
       </p>
       <p>
         Already have an account?{" "}

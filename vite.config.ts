@@ -59,10 +59,14 @@ function contentSecurityPolicy(env: Record<string, string>): string {
 
 function cloudflareHeadersPlugin(env: Record<string, string>) {
 	const csp = contentSecurityPolicy(env);
+	let outDir = 'dist';
 	return {
 		name: 'cultgig-cloudflare-headers',
+		configResolved(config: { root: string; build: { outDir: string } }) {
+			outDir = resolve(config.root, config.build.outDir);
+		},
 		async closeBundle() {
-			const headersPath = resolve(fileURLToPath(new URL('.', import.meta.url)), 'dist/_headers');
+			const headersPath = resolve(outDir, '_headers');
 			const headers = [
 				'/*',
 				`  Content-Security-Policy: ${csp}`,

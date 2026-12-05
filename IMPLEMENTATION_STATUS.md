@@ -19,7 +19,8 @@ Legend: ✅ done and tested · 🧪 done in demo mode (needs the API backend for
 | Booking lifecycle | 🧪 | State machine in `src/domain/bookings.ts` (unit-tested) |
 | Bookings list, detail and actions (API) | ✅ tested | Run `npm run sync:indexes` before deploying. Confirmation comes from the Razorpay webhook. Cancellation and disputes: see below |
 | Scheduled jobs | ✅ tested · ⏳ | Schedules need configuring (`docs/CRON_SETUP.md`). Includes payment reconciliation and payout release (`docs/PAYOUTS.md`) |
-| Notifications, reviews, reports, blocking, settings | 🧪 | |
+| Notifications, reviews, reports, blocking, settings | 🧪 | Reports and blocking are on the API |
+| Security hardening (permission matrix, injection, limits, logging, spam throttles) | ✅ tested | `docs/SECURITY.md`. **Cloudinary key rotation is still open** |
 | Gig applications (API) | ✅ tested | Apply, withdraw and list. Run `npm run sync:indexes` in `server/` before deploying. No email is sent. Chat messages are not yet masked |
 | Express marketplace API + MongoDB | ⏳ | Session, role, snapshot, artist-side and application calls are wired; some client actions are not implemented |
 | Google OAuth | ⏳ | Configure credentials in Clerk (`docs/INTEGRATIONS.md`) |

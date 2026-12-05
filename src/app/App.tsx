@@ -4,6 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { DemoModeControl } from "@/components/layout/DemoModeControl";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { SiteHeader } from "@/components/layout/SiteHeader";
+import { OfflineBanner } from "@/components/shared/OfflineBanner";
 import { ErrorBoundary, PageSkeleton } from "@/components/shared/states";
 import { RouterProvider, useRouter } from "@/lib/router";
 import { initBackend, type BackendInit } from "@/services/backend";
@@ -51,6 +52,7 @@ function Shell({ wakeupState, retryWakeup }: { wakeupState: ReturnType<typeof us
         </div>
       )}
       <SiteHeader />
+      <OfflineBanner />
       <div className="flex-1">
         <ErrorBoundary resetKey={pathname}>
           <Suspense fallback={<PageSkeleton />}>{route.element}</Suspense>

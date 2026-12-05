@@ -13,7 +13,7 @@ import { createJobsRouter } from "./routes/jobs";
 import { createPaymentsRouter } from "./routes/payments";
 import type { RazorpayGateway } from "./modules/payments/gateway";
 import { createOpportunisticSweep, type SweepOptions } from "./modules/jobs/sweep";
-import { mediaRouter } from "./routes/media";
+import { createMediaRouter } from "./routes/media";
 import { createWebhooksRouter } from "./routes/webhooks";
 import { rpcRouter } from "./rpc/router";
 import type { AuthDependencies } from "./middleware/auth";
@@ -62,7 +62,7 @@ export function createApp(options: {
   app.use("/api/rpc", rpcRouter);
   app.use("/payments", createPaymentsRouter());
   app.use("/internal/jobs", createJobsRouter());
-  app.use("/api/media", mediaRouter);
+  app.use("/api/media", createMediaRouter());
 
   app.use((_request, _response, next) => {
     next(new DomainError("not_found", "Route not found."));

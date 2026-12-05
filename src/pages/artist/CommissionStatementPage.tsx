@@ -58,7 +58,7 @@ export default function CommissionStatementPage({ bookingId }: { bookingId: stri
             <Line label="Artist" value={statement.artistName} />
             <Line label="Client" value={statement.clientName} />
             <Line label="Event" value={statement.eventTitle} />
-            <Line label="Event date and city" value={`${formatDate(statement.eventDate)}, ${statement.city}`} />
+            <Line label="Event date and city" value={`${formatDate(statement.eventDate)} · ${statement.city}`} />
             <Line label="Booking reference" value={statement.bookingId} />
             <Line label="Client paid on" value={formatDate(statement.bookedAt)} />
           </dl>

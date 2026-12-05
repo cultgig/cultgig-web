@@ -37,7 +37,7 @@ export function SaveArtistButton({ artistId, className, withLabel = false }: { a
       aria-pressed={saved}
       aria-label={saved ? "Remove from saved artists" : "Save artist"}
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 type-label-sm shadow-xs transition-colors",
+        "inline-flex items-center justify-center gap-1.5 touch:min-h-11 touch:min-w-11 rounded-full border px-2.5 py-1.5 type-label-sm shadow-xs transition-colors",
         saved ? "border-line-selected bg-brand-subtle text-brand" : "border-line bg-surface text-ink hover:bg-surface-low",
         className,
       )}

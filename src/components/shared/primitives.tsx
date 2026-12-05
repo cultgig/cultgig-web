@@ -28,7 +28,7 @@ export function PageHeader({
     <div className={cn("flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between", className)}>
       <div className="min-w-0 space-y-2">
         {back && (
-          <Link to={back.to} className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 type-label text-ink-secondary transition-colors hover:text-ink">
+          <Link to={back.to} className="-ml-1 inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 touch:min-h-11 type-label text-ink-secondary transition-colors hover:text-ink">
             <ArrowLeft size={16} aria-hidden />
             {back.label}
           </Link>
@@ -197,7 +197,7 @@ export function StatTile({ label, value, hint, to }: { label: string; value: Rea
     <>
       <p className="type-label text-ink-secondary">{label}</p>
       <div>
-        <p className="figure font-display text-[30px] font-semibold leading-8 tracking-[-0.03em] text-ink-strong">{value}</p>
+        <p className="figure font-display text-figure font-semibold text-ink-strong">{value}</p>
         {hint && <p className="mt-1 type-caption text-ink-secondary">{hint}</p>}
       </div>
     </>

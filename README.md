@@ -261,7 +261,7 @@ Follow these, in order:
 1. [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md): Clerk, MongoDB, Resend, Cloudinary and payment setup.
 2. [`PAYMENTS_AND_COMPLIANCE.md`](PAYMENTS_AND_COMPLIANCE.md): provider choice and Indian
    marketplace compliance.
-3. [`SECURITY.md`](SECURITY.md): the pre-launch security checklist.
+3. [`docs/SECURITY.md`](docs/SECURITY.md): the threat model, how each protection is tested, and the pre-launch checklist.
 5. Have the legal pages (`/legal/*`) reviewed by Indian counsel, and fill in the business identity
    variables.
 

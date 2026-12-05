@@ -146,7 +146,7 @@ export function MediaUploader({
         onDragOver={(event) => { event.preventDefault(); if (!disabled) setDragging(true); }}
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
-        className={`flex min-h-28 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
+        className={`flex min-h-28 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed p-4 text-center transition-colors focus-within:ring-2 focus-within:ring-ring ${
           disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"
         } ${dragging ? "border-brand bg-brand-subtle" : "border-line hover:bg-surface-low"}`}
       >
@@ -194,7 +194,7 @@ export function MediaUploader({
               </div>
             </div>
             {row.error ? (
-              <p className="mt-1 type-caption text-danger" role="alert">{row.error}</p>
+              <p className="mt-1 type-caption text-status-error" role="alert">{row.error}</p>
             ) : (
               <progress className="mt-2 h-2 w-full" max={100} value={row.progress} aria-label={`Uploading ${row.file.name}`} />
             )}

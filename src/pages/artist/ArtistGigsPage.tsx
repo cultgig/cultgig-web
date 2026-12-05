@@ -207,7 +207,7 @@ export default function ArtistGigsPage() {
       </p>
 
       {loading ? (
-        <div className="grid gap-4 xl:grid-cols-2" aria-label="Loading gigs">
+        <div className="grid gap-4 xl:grid-cols-2" role="status" aria-busy="true" aria-label="Loading gigs">
           {Array.from({ length: 4 }, (_, index) => <div key={index} className="h-56 animate-pulse rounded-xl bg-surface-low" />)}
         </div>
       ) : shown.length ? (

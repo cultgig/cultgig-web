@@ -13,7 +13,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
-import { EmptyState } from "@/components/shared/states";
+import { EmptyState, ErrorState } from "@/components/shared/states";
 import { Field, PageHeader } from "@/components/shared/primitives";
 import { creativeCategories } from "@/data/categories";
 import { FEES } from "@/domain/fees";
@@ -244,7 +244,7 @@ function ServiceEditorSheet({
                   </div>
                 ))}
               </div>
-              {errors.addOns && <p className="mt-1 text-sm text-danger" role="alert">{errors.addOns}</p>}
+              {errors.addOns && <p className="mt-1 text-sm text-status-error" role="alert">{errors.addOns}</p>}
             </div>
 
             <div className="rounded-xl border border-line bg-surface-low p-4 sm:col-span-2">
@@ -367,10 +367,7 @@ export default function ArtistServicesPage() {
           {[0, 1, 2].map((item) => <div key={item} className="h-28 animate-pulse rounded-xl bg-surface-low" />)}
         </div>
       ) : loadError ? (
-        <div role="alert" className="rounded-xl border border-danger/30 p-5">
-          <p>{loadError}</p>
-          <Button variant="outline" className="mt-3 min-h-11" onClick={() => void loadServices()}>Try again</Button>
-        </div>
+        <ErrorState title="We couldn't load your services" description={loadError} onRetry={() => void loadServices()} />
       ) : services.length === 0 ? (
         <div className="space-y-4">
           <EmptyState compact title="No services yet" description="Start with a template for your category. Prices are left blank until you set them." />
@@ -422,7 +419,7 @@ export default function ArtistServicesPage() {
                     {service.isActive ? "Active" : "Paused"}
                   </button>
                   <Button variant="outline" className="min-h-11" disabled={busy} onClick={() => { setEditing(service); setEditorOpen(true); }}>Edit</Button>
-                  <Button variant="ghost" size="icon" className="min-h-11 min-w-11 text-danger" aria-label={`Delete ${service.title}`} disabled={busy} onClick={() => setDeleting(service)}><Trash aria-hidden /></Button>
+                  <Button variant="ghost" size="icon" className="min-h-11 min-w-11 text-status-error" aria-label={`Delete ${service.title}`} disabled={busy} onClick={() => setDeleting(service)}><Trash aria-hidden /></Button>
                 </div>
               </div>
               {service.inclusions.length > 0 && <ul className="mt-3 flex flex-wrap gap-2">{service.inclusions.map((item, index) => <li key={`${item}-${index}`} className="rounded-full bg-surface-low px-3 py-1 text-xs text-ink-secondary">{item}</li>)}</ul>}
