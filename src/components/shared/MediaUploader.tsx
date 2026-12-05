@@ -31,7 +31,7 @@ const PURPOSE_LABELS: Record<MediaPurpose, string> = {
   portfolioVideo: "portfolio videos",
   portfolioAudio: "portfolio audio",
   chatImage: "chat images",
-  disputeEvidence: "evidence files",
+  disputeEvidence: "evidence images",
 };
 
 function isAbortError(error: unknown): boolean {
@@ -61,7 +61,7 @@ export function MediaUploader({
   const replacementSlot = (purpose === "avatar" || purpose === "cover") && currentCount > 0 && completed === 0 ? 1 : 0;
   const availableCount = Math.max(0, limit.maxFiles - totalCount + replacementSlot - queuedCount);
   const accept = mediaAllowedFormats(purpose).join(",");
-  const isImagePurpose = purpose === "avatar" || purpose === "cover" || purpose === "portfolioImage" || purpose === "chatImage";
+  const isImagePurpose = purpose === "avatar" || purpose === "cover" || purpose === "portfolioImage" || purpose === "chatImage" || purpose === "disputeEvidence";
 
   const startUpload = async (row: UploadRow) => {
     const controller = new AbortController();

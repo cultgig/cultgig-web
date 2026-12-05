@@ -67,6 +67,13 @@ const Checkout = lazy(() => import("@/pages/shared/CheckoutPages").then((m) => (
 const PaymentStatus = lazy(() => import("@/pages/shared/CheckoutPages").then((m) => ({ default: m.PaymentStatusPage })));
 const Readiness = lazy(() => import("@/pages/shared/ReadinessPage"));
 const AdminEmailQuota = lazy(() => import("@/pages/shared/AdminEmailQuotaPage"));
+const AdminQuota = lazy(() => import("@/pages/admin/AdminQuotaPage"));
+const AdminPayouts = lazy(() => import("@/pages/admin/AdminPayoutsPage"));
+const AdminDisputes = lazy(() => import("@/pages/admin/AdminDisputesPage"));
+const AdminDispute = lazy(() => import("@/pages/admin/AdminDisputePage"));
+const AdminReports = lazy(() => import("@/pages/admin/AdminReportsPage"));
+const AdminChats = lazy(() => import("@/pages/admin/AdminChatsPage"));
+const AdminArtists = lazy(() => import("@/pages/admin/AdminArtistsPage"));
 
 export interface ResolvedRoute {
   element: ReactNode;
@@ -151,6 +158,14 @@ const routes: RouteDef[] = [
   { path: "/bookings/:bookingId", layout: "workspace", render: (p) => authed(<BookingDetail bookingId={p.bookingId} />) },
   { path: "/notifications", layout: "workspace", render: () => authed(<Notifications />) },
   { path: "/admin/email-quota", layout: "workspace", render: () => authed(<AdminEmailQuota />) },
+  // Staff area. Guarded by the server on every call; signing in is all the browser checks.
+  { path: "/admin", layout: "public", render: () => authed(<AdminQuota />) },
+  { path: "/admin/payouts", layout: "public", render: () => authed(<AdminPayouts />) },
+  { path: "/admin/disputes", layout: "public", render: () => authed(<AdminDisputes />) },
+  { path: "/admin/disputes/:bookingId", layout: "public", render: (params) => authed(<AdminDispute bookingId={params.bookingId ?? ""} />) },
+  { path: "/admin/reports", layout: "public", render: () => authed(<AdminReports />) },
+  { path: "/admin/chats", layout: "public", render: () => authed(<AdminChats />) },
+  { path: "/admin/artists", layout: "public", render: () => authed(<AdminArtists />) },
   { path: "/settings", layout: "workspace", render: () => authed(<Settings />) },
   { path: "/checkout/:bookingId", render: (p) => authed(<Checkout bookingId={p.bookingId} />) },
   { path: "/payment/:status", render: (p) => <PaymentStatus status={p.status} /> },

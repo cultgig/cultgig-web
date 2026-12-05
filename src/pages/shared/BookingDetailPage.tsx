@@ -7,8 +7,10 @@ import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { BookingStatusBadge, DemoBadge, PaymentStatusBadge } from "@/components/shared/StatusBadge";
 import { DefinitionList, PageHeader, RatingInput, RatingStars, SectionCard, UserAvatar } from "@/components/shared/primitives";
 import { ErrorState, ListSkeleton, NotFoundState } from "@/components/shared/states";
+import { DisputeForm } from "@/features/disputes/DisputeForm";
 import { canPayOnline, isDemoMode } from "@/config/env";
 import { BOOKING_HAPPY_PATH, BOOKING_STATUS_LABELS, isOfferStage, nextBookingStep } from "@/domain/bookings";
+import { ARTIST_CANCEL_WARNING, ARTIST_STRIKE_LIMIT, ARTIST_STRIKE_WINDOW_DAYS } from "@/domain/cancellation";
 import { isDomainError } from "@/domain/errors";
 import { formatPaise } from "@/domain/money";
 import { artistPaymentLabel } from "@/domain/payments";
@@ -131,9 +133,11 @@ function BookingActionsCard({ booking, act }: { booking: BookingDetails; act: <T
   const { actions, otherPartyName: other, viewerRole: role, status, id } = booking;
   const demoConfirm = isDemoMode && role === "client" && status === "awaiting_payment";
   const waitingForEventDay = role === "artist" && status === "confirmed" && !actions.markStarted && !actions.markCompleted;
-  const money = booking.paymentStatus === "paid"
-    ? "Refunds aren't processed automatically yet. Contact support about your payment."
-    : "No payment has been collected through Cultgig for this booking.";
+  const [writing, setWriting] = useState<"open" | "respond" | null>(null);
+  const paid = booking.paymentStatus === "paid";
+  const money = !paid
+    ? "No payment has been collected through Cultgig for this booking."
+    : "You get the agreed amount back 7 or more days before the event, half of it from 2 to 7 days before, and nothing after that. The platform fee isn't refunded.";
 
   return (
     <SectionCard title="Actions">
@@ -179,7 +183,7 @@ function BookingActionsCard({ booking, act }: { booking: BookingDetails; act: <T
         )}
         {booking.problemReported ? (
           <p role="status" className="rounded-lg bg-surface-low p-3 type-body-sm text-ink-secondary">You've reported a problem with this booking.</p>
-        ) : actions.reportProblem && (
+        ) : actions.reportProblem && !(actions.openDispute && actions.reportOpensDispute) && (
           <ConfirmDialog
             trigger={<Button variant="outline">Report a problem</Button>}
             title="Report a problem?"
@@ -195,21 +199,34 @@ function BookingActionsCard({ booking, act }: { booking: BookingDetails; act: <T
             onConfirm={(reason) => act((b) => b.market.reportProblem(id, reason), "Problem reported")}
           />
         )}
-        {/* Refunds and fees on cancellation arrive with Prompt 26. */}
+        {(actions.openDispute || actions.respondDispute) && (writing
+          ? <DisputeForm bookingId={id} mode={writing} onDone={async (send) => { await act(send, writing === "open" ? "Dispute raised" : "Added to the dispute"); setWriting(null); }} onClose={() => setWriting(null)} />
+          : (
+            <Button variant="outline" onClick={() => setWriting(actions.openDispute ? "open" : "respond")}>
+              {actions.openDispute ? "Raise a dispute" : "Add your side of the dispute"}
+            </Button>
+          ))}
         {actions.cancel && (
           <ConfirmDialog
             trigger={<Button variant="outline" className="text-status-error">Cancel booking</Button>}
             title="Cancel this booking?"
             description={
-              <>
-                <p>{other} will be told and the date is released. {money}</p>
-                {booking.cancellationTerms && <p>Agreed cancellation terms: “{booking.cancellationTerms}”.</p>}
-              </>
+              role === "artist" ? (
+                <>
+                  <p>{ARTIST_CANCEL_WARNING}</p>
+                  <p>{other} is told and the date is released. You won't be paid for this booking.{!paid && " The client hasn't paid yet, so there's nothing to refund."} {ARTIST_STRIKE_LIMIT} strikes in {ARTIST_STRIKE_WINDOW_DAYS} days pause your profile for review.</p>
+                </>
+              ) : (
+                <>
+                  <p>{other} will be told and the date is released. {money}</p>
+                  {booking.cancellationTerms && <p>Agreed cancellation terms: “{booking.cancellationTerms}”.</p>}
+                </>
+              )
             }
             confirmLabel="Cancel booking"
             destructive
             requireReason={{ label: "Reason", placeholder: "e.g. Venue closed for renovation", maxLength: 500 }}
-            onConfirm={(reason) => act((b) => b.market.transitionBooking(id, "cancelled", reason), "Booking cancelled")}
+            onConfirm={(reason) => act((b) => b.market.cancelBooking(id, reason), "Booking cancelled")}
           />
         )}
         <Button asChild variant="ghost" className="justify-start">

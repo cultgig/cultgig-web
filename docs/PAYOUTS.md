@@ -44,9 +44,7 @@ Run `npm run sync:indexes` in `server/` after deploying: new indexes include the
 3. An admin lists the queue, reveals the details (audit-logged each time), pays by UPI or bank, and
    marks it paid with the UTR. The artist is told the UTR and date.
 
-The admin screen is not built yet. These are `POST /api/rpc` actions for a signed-in admin:
-`listPayoutQueue`, `revealPayoutMethod {payoutId}`, `markPayoutPaid {payoutId, utr}`,
-`retryPayout {payoutId}`.
+Staff do this at `/admin/payouts`. See [`CANCELLATION_DISPUTES.md`](CANCELLATION_DISPUTES.md).
 
 ## Route mode
 
@@ -54,10 +52,9 @@ Onboarding happens in the Razorpay Dashboard, so Cultgig never receives PAN or b
 only the linked account id and a status on the artist profile.
 
 1. The artist presses **Start payout set-up**. Admins get a notification;
-   `listPayoutSetupRequests` shows the artist's name and email.
+   `/admin/payouts` lists the artist's name and email.
 2. Add them in the Dashboard under Route → Accounts → **+ Add Account** and complete the KYC form.
-3. Record it: `setLinkedAccount {artistUserId, accountId: "acc_…", status: "activated"}` (or
-   `needs_clarification` / `rejected`). The status is not synced from Razorpay automatically.
+3. Record the `acc_…` id and `activated` (or `needs_clarification` / `rejected`) on the same page. The status is not synced from Razorpay automatically.
    New linked accounts have a 24-hour cooling period.
 4. On capture a transfer is created with `on_hold: true`; on release the hold is lifted. With no
    activated account the payout stays `releasable`, the artist is asked to finish set-up, and it is
@@ -79,7 +76,8 @@ Webhooks to enable, on the same URL and secret as payments: `transfer.processed`
   - whether transfers work with test keys, and any time limit for creating one after capture;
   - how long a transfer can stay on hold;
   - whether `transfer.processed` and settlement status behave as assumed for held transfers.
-- A partial refund does not change the payout. Admins are alerted and must decide by hand.
+- A part refund made from the Razorpay Dashboard does not change the payout. Admins are alerted and
+  must decide by hand.
 
 Pages used (December 2026): `razorpay.com/docs/payments/route/` (linked accounts, transfers,
 reversal, FAQs), `razorpay.com/docs/api/payments/route/` (create transfers from payments, modify

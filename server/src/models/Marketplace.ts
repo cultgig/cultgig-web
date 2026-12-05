@@ -409,6 +409,7 @@ const chatAbuseQueueSchema = new Schema({
   status: { type: String, enum: ["open", "reviewed"], default: "open", required: true },
 }, timestamped);
 chatAbuseQueueSchema.index({ status: 1, createdAt: 1 });
+chatAbuseQueueSchema.index({ status: 1, _id: 1 });
 chatAbuseQueueSchema.index({ conversationId: 1, userId: 1, createdAt: -1 });
 export const ChatAbuseQueueModel = models.ChatAbuseQueue ?? model("ChatAbuseQueue", chatAbuseQueueSchema, "chatAbuseQueue");
 
@@ -487,6 +488,7 @@ bookingSchema.pre("validate", function deriveEventStartFromIST() {
 bookingSchema.index({ clientId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ artistId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ gigId: 1 });
+bookingSchema.index({ status: 1, _id: 1 });
 bookingSchema.index({ artistId: 1, "cancellation.at": 1 }, { partialFilterExpression: { "cancellation.strike": true } });
 bookingSchema.index({ applicationId: 1 });
 bookingSchema.index({ status: 1, awaitingPaymentUntil: 1 });
@@ -635,6 +637,7 @@ const reportSchema = new Schema({
   resolvedBy: { type: objectId, ref: "User", default: null },
 }, timestamped);
 reportSchema.index({ status: 1, createdAt: -1 });
+reportSchema.index({ status: 1, _id: 1 });
 reportSchema.index({ targetType: 1, targetId: 1, status: 1 });
 export const ReportModel = models.Report ?? model("Report", reportSchema, "reports");
 
