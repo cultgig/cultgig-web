@@ -143,7 +143,7 @@ export function ArtistOnboardingFlow() {
   const [loadError, setLoadError] = useState(false);
   const [saved, setSaved] = useState(false);
   const [showErrors, setShowErrors] = useState(false);
-  const [errors, setErrorsState] = useState<Record<string, string>>({});
+  const [errorsState, setErrorsState] = useState<Record<string, string>>({});
   const [finishAttempted, setFinishAttempted] = useState(false);
   const [completion, setCompletion] = useState<{
     published: boolean;
@@ -276,6 +276,12 @@ export function ArtistOnboardingFlow() {
 
   const stepErrors = validateStep(step);
   const isStepValid = Object.keys(stepErrors).length === 0;
+  // An error goes as soon as its value is fixed. Waiting for blur moved the "Next" button
+  // while it was being pressed, and the click was lost.
+  // "services" can also report the package being typed, which is not part of the step yet.
+  const errors = Object.fromEntries(
+    Object.entries(errorsState).filter(([key]) => key === "services" || stepErrors[key]),
+  );
 
   const dataForStep = (forStep: number, partial = false): Record<string, unknown> => {
     if (forStep === 2) {

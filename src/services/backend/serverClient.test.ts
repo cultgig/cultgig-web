@@ -109,3 +109,34 @@ describe("RPC server client", () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 });
+
+describe("RPC error mapping", () => {
+  const call = (body: unknown, status: number, action = "saveGig") => createRpcClient({
+    baseUrl: "https://api.example.test",
+    fetch: (async () => response(body, status)) as typeof fetch,
+    getToken: async () => null,
+    sleep: async () => {},
+  })(action, {});
+
+  it.each([
+    [401, "unauthenticated"],
+    [403, "forbidden"],
+    [404, "not_found"],
+    [409, "conflict"],
+    [429, "rate_limited"],
+    [500, "internal_error"],
+  ])("keeps the %s code %s and its message", async (status, code) => {
+    await expect(call({ ok: false, error: { code, message: "Explained." } }, status)).rejects.toMatchObject({ code, message: "Explained." });
+    // The non-RPC routes put the code at the top level.
+    await expect(call({ ok: false, code, message: "Explained." }, status)).rejects.toMatchObject({ code, message: "Explained." });
+  });
+
+  it("doesn't turn an unknown code or an unreadable reply into a domain error", async () => {
+    await expect(call({ ok: false, error: { code: "teapot", message: "No." } }, 418)).rejects.not.toHaveProperty("code");
+    await expect(call(null, 418)).rejects.toThrow("(418)");
+  });
+
+  it("refuses to call anything without an API address", async () => {
+    await expect(createRpcClient({ baseUrl: "" })("me", {})).rejects.toMatchObject({ code: "not_configured" });
+  });
+});
