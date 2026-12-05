@@ -93,7 +93,7 @@ export default function ArtistEarningsPage() {
         <Field id="earn-status" label="Status">
           <select
             id="earn-status"
-            className="h-11 rounded-lg border border-line bg-surface px-3 text-ink"
+            className="block h-11 rounded-lg border border-line bg-surface px-3 text-ink"
             value={filters.group}
             onChange={(event) => setFilters({ ...filters, group: event.target.value as EarningsGroup | "" })}
           >

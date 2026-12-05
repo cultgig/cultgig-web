@@ -32,7 +32,7 @@ runs.
 Back up `PAYOUT_DATA_KEY` somewhere other than the database. If it is lost or changed, saved payout
 methods can't be read and every artist has to enter theirs again. There is no key rotation yet.
 
-Run `npm run db:sync-indexes` in `server/` after deploying: new indexes include the unique one on
+Run `npm run sync:indexes` in `server/` after deploying: new indexes include the unique one on
 `payoutMethods.userId`.
 
 ## Manual mode

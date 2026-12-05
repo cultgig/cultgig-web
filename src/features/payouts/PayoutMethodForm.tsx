@@ -95,9 +95,11 @@ export function PayoutMethodForm() {
             </div>
           )}
           {problem && <p role="alert" className="type-body-sm text-status-error">{problem}</p>}
-          <p className="type-caption text-ink-secondary">
-            Stored encrypted. Only a Cultgig admin can see it, when paying you, and every view is recorded.
-          </p>
+          {!isDemoMode && (
+            <p className="type-caption text-ink-secondary">
+              Stored encrypted. Only a Cultgig admin can see it, when paying you, and every view is recorded.
+            </p>
+          )}
           <Button type="submit" disabled={saving}>{saving ? "Saving…" : settings.method ? "Replace payout method" : "Save payout method"}</Button>
         </form>
       </div>
