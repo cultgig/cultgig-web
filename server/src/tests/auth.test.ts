@@ -5,6 +5,7 @@ import { createApp } from "../app";
 import { ArtistProfileModel, BookingModel, MediaAssetModel } from "../models/Marketplace";
 import { UserModel } from "../models/User";
 import { clearCollections, createFakeAuthSession, seedUser, startTestDatabase, stopTestDatabase } from "./helpers";
+import { currentLegalConsent, LEGAL_VERSIONS } from "../../../src/domain/legalVersions.js";
 
 const webhookSecret = `whsec_${Buffer.from("cultgig-test-webhook-secret").toString("base64")}`;
 const fakeAuth = createFakeAuthSession();
@@ -94,16 +95,34 @@ describe("Clerk authentication and account actions", () => {
     const headers = fakeAuth.authenticate("clerk-terms");
     const response = await request(app).post("/api/rpc").set(headers).send({
       action: "acceptTerms",
-      input: { termsVersion: "2026-12", privacyVersion: "2026-12" },
+      input: currentLegalConsent(true),
     });
 
     expect(response.status).toBe(200);
     expect(response.body.data.consents).toMatchObject({
-      termsVersion: "2026-12",
-      privacyVersion: "2026-12",
+      termsVersion: LEGAL_VERSIONS.terms,
+      privacyVersion: LEGAL_VERSIONS.privacy,
+      artistAgreementVersion: LEGAL_VERSIONS.artistAgreement,
     });
     expect(response.body.data.consents.termsAt).toBeTruthy();
     expect(response.body.data.consents.privacyAt).toBeTruthy();
+    expect(response.body.data.consents.artistAgreementAt).toBeTruthy();
+    expect(response.body.data.consents.adultConfirmedAt).toBeTruthy();
+  });
+
+  it("rejects stale legal versions and missing adult confirmation", async () => {
+    const headers = fakeAuth.authenticate("clerk-stale-terms");
+    const stale = await request(app).post("/api/rpc").set(headers).send({
+      action: "acceptTerms",
+      input: { ...currentLegalConsent(true), termsVersion: "old-version" },
+    });
+    expect(stale.status).toBe(400);
+
+    const noAdultConfirmation = await request(app).post("/api/rpc").set(headers).send({
+      action: "acceptTerms",
+      input: currentLegalConsent(false),
+    });
+    expect(noAdultConfirmation.status).toBe(400);
   });
 
   it("blocks account deletion while an active booking exists", async () => {

@@ -3,6 +3,7 @@ import { Types } from "mongoose";
 import { DomainError } from "../../lib/errors";
 import { ArtistProfileModel, BookingModel, MediaAssetModel, PayoutMethodModel, PayoutModel } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
+import { LEGAL_VERSIONS } from "../../../../src/domain/legalVersions.js";
 import type { AuthenticatedUser, MarketplaceRole } from "../../middleware/auth";
 
 const activeBookingStatuses = ["awaiting_payment", "confirmed", "in_progress", "completion_pending"] as const;
@@ -69,8 +70,16 @@ export async function setActiveRole(user: AuthenticatedUser, role: MarketplaceRo
 
 export async function acceptTerms(
   user: AuthenticatedUser,
-  versions: { termsVersion: string; privacyVersion: string },
+  versions: { termsVersion: string; privacyVersion: string; artistAgreementVersion: string; adultConfirmed: boolean },
 ) {
+  if (
+    versions.termsVersion !== LEGAL_VERSIONS.terms
+    || versions.privacyVersion !== LEGAL_VERSIONS.privacy
+    || versions.artistAgreementVersion !== LEGAL_VERSIONS.artistAgreement
+    || versions.adultConfirmed !== true
+  ) {
+    throw new DomainError("invalid_input", "Review the current legal documents and confirm that you are 18 or older.");
+  }
   const acceptedAt = new Date();
   const updated = await UserModel.findOneAndUpdate(
     { _id: new Types.ObjectId(user.id), status: "active" },
@@ -78,8 +87,11 @@ export async function acceptTerms(
       $set: {
         "consents.termsAt": acceptedAt,
         "consents.privacyAt": acceptedAt,
+        "consents.artistAgreementAt": acceptedAt,
+        "consents.adultConfirmedAt": acceptedAt,
         "consents.termsVersion": versions.termsVersion,
         "consents.privacyVersion": versions.privacyVersion,
+        "consents.artistAgreementVersion": versions.artistAgreementVersion,
       },
     },
     { returnDocument: "after", runValidators: true },

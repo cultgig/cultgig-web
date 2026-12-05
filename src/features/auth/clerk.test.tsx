@@ -82,7 +82,12 @@ function fakeApi(initialRoles: Roles, { artistComplete = false } = {}) {
       },
       services: [],
       availability: { weekly: Array.from({ length: 7 }, (_, day) => ({ day, available: day < 5 })), leadTimeDays: 0, maxBookingsPerDay: 1 },
-      consents: { termsAccepted: false, privacyAccepted: false },
+      consents: {
+        termsAccepted: false,
+        privacyAccepted: false,
+        artistAgreementAccepted: false,
+        adultConfirmed: false,
+      },
       completedAt: null,
       missing: [],
     };

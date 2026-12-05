@@ -13,6 +13,7 @@ import { PayoutMethodForm } from "@/features/payouts/PayoutMethodForm";
 import { useSignOut } from "@/features/auth/useSignOut";
 import { toUserMessage } from "@/domain/errors";
 import { normaliseContactPhone } from "@/domain/phone";
+import { getAnalyticsConsent, saveAnalyticsConsent, type AnalyticsConsent } from "@/lib/posthog";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, useRouter } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
@@ -50,6 +51,7 @@ export default function SettingsPage() {
   const [name, setName] = useState(viewer?.displayName ?? "");
   const [city, setCity] = useState(viewer?.city ?? "");
   const [contactPhone, setContactPhone] = useState(viewer?.contactPhone ?? "");
+  const [analyticsConsent, setAnalyticsConsentState] = useState<AnalyticsConsent>(() => getAnalyticsConsent());
   const [errors, setErrors] = useState<Record<string, string>>({});
   const signOut = useSignOut();
   if (!viewer) return null;
@@ -175,11 +177,28 @@ export default function SettingsPage() {
           </>}
           <SectionCard title="Your data">
             <p className="type-body-sm text-ink-secondary">
-              Download what Cultgig holds about you as a JSON file. Read how we handle it in the <Link to="/legal/privacy" className="text-brand">privacy policy</Link>.
+              Download what Cultgig holds about you or request deletion. Booking and payment records may be de-identified and retained for accounting; media is queued for removal and messages are intended to be deleted or de-identified within 90 days after account deletion. Read the{" "}
+              <Link to="/privacy" className="text-brand">Privacy Policy</Link>.
             </p>
             <Button className="mt-3" variant="outline" onClick={downloadData}>
               <DownloadSimple aria-hidden /> Download my data
             </Button>
+          </SectionCard>
+          <SectionCard title="Optional analytics">
+            <p className="type-body-sm text-ink-secondary">
+              Analytics are off unless you opt in. Your choice is saved in this browser.
+            </p>
+            <ToggleRow
+              id="p-analytics"
+              label="Share optional usage analytics"
+              description="Allow PostHog to collect product usage events. You can turn this off at any time."
+              checked={analyticsConsent === "accepted"}
+              onChange={(enabled) => {
+                const choice = enabled ? "accepted" : "rejected";
+                saveAnalyticsConsent(choice);
+                setAnalyticsConsentState(choice);
+              }}
+            />
           </SectionCard>
           <DeleteAccountCard />
         </TabsContent>

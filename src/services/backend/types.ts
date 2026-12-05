@@ -169,7 +169,12 @@ export interface OnboardingProgress {
     leadTimeDays: number;
     maxBookingsPerDay: number;
   };
-  consents: { termsAccepted: boolean; privacyAccepted: boolean };
+  consents: {
+    termsAccepted: boolean;
+    privacyAccepted: boolean;
+    artistAgreementAccepted: boolean;
+    adultConfirmed: boolean;
+  };
   completedAt: string | null;
   missing: { item: string; screen: string }[];
 }
@@ -595,6 +600,7 @@ export interface MarketplaceApi {
   /** Everything Cultgig holds about the signed-in person. */
   exportMyData(): Promise<Record<string, unknown>>;
   deleteAccount(): Promise<void>;
+  acceptTerms(): Promise<void>;
   getArtistDashboard(): Promise<ArtistDashboard>;
   setActiveRole(role: MarketplaceRole): Promise<void>;
   addRole(role: MarketplaceRole): Promise<void>;

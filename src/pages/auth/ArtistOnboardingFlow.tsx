@@ -104,7 +104,12 @@ function emptyProgress(displayName: string): OnboardingProgress {
     },
     services: [],
     availability: { weekly: DEFAULT_WEEKLY, leadTimeDays: 0, maxBookingsPerDay: 1 },
-    consents: { termsAccepted: false, privacyAccepted: false },
+    consents: {
+      termsAccepted: false,
+      privacyAccepted: false,
+      artistAgreementAccepted: false,
+      adultConfirmed: false,
+    },
     completedAt: null,
     missing: [],
   };
@@ -263,6 +268,8 @@ export function ArtistOnboardingFlow() {
     if (forStep === 8) {
       if (!progress?.consents.termsAccepted) errors.termsAccepted = "Accept the terms to continue.";
       if (!progress?.consents.privacyAccepted) errors.privacyAccepted = "Accept the privacy notice to continue.";
+      if (!progress?.consents.artistAgreementAccepted) errors.artistAgreementAccepted = "Accept the Artist Agreement to continue.";
+      if (!progress?.consents.adultConfirmed) errors.adultConfirmed = "Confirm that you are 18 or older to continue.";
     }
     return errors;
   };
@@ -324,7 +331,12 @@ export function ArtistOnboardingFlow() {
       };
     }
     if (forStep === 7) return availability;
-    return { termsAccepted: true, privacyAccepted: true };
+    return {
+      termsAccepted: progress?.consents.termsAccepted === true,
+      privacyAccepted: progress?.consents.privacyAccepted === true,
+      artistAgreementAccepted: progress?.consents.artistAgreementAccepted === true,
+      adultConfirmed: progress?.consents.adultConfirmed === true,
+    };
   };
 
   const acceptProgress = (result: OnboardingProgress) => {
@@ -925,15 +937,33 @@ export function ArtistOnboardingFlow() {
             </div>
             <div className="space-y-3 rounded-xl border border-line p-4">
               <label className="flex min-h-11 items-start gap-3 text-sm text-ink">
-                <input type="checkbox" checked={progress.consents.termsAccepted} onChange={(event) => setProgress((current) => current ? { ...current, consents: { ...current.consents, termsAccepted: event.target.checked } } : current)} onBlur={() => validateOnBlur(8)} />
-                <span>I agree to the <Link to="/terms" className="text-brand underline">Terms of Service</Link>.</span>
+                <input
+                  type="checkbox"
+                  checked={progress.consents.termsAccepted && progress.consents.privacyAccepted && progress.consents.artistAgreementAccepted && progress.consents.adultConfirmed}
+                  onChange={(event) => setProgress((current) => current ? {
+                    ...current,
+                    consents: {
+                      termsAccepted: event.target.checked,
+                      privacyAccepted: event.target.checked,
+                      artistAgreementAccepted: event.target.checked,
+                      adultConfirmed: event.target.checked,
+                    },
+                  } : current)}
+                  onBlur={() => validateOnBlur(8)}
+                  aria-describedby="artist-legal-consent-help"
+                />
+                <span>
+                  I am 18 or above and accept the{" "}
+                  <Link to="/terms" target="_blank" rel="noopener noreferrer" className="text-brand underline">Terms</Link>,{" "}
+                  <Link to="/privacy" target="_blank" rel="noopener noreferrer" className="text-brand underline">Privacy Policy</Link> and{" "}
+                  <Link to="/artist-agreement" target="_blank" rel="noopener noreferrer" className="text-brand underline">Artist Agreement</Link>.
+                </span>
               </label>
-              {showErrors && errors.termsAccepted && <p role="alert" className="type-caption text-status-error">{errors.termsAccepted}</p>}
-              <label className="flex min-h-11 items-start gap-3 text-sm text-ink">
-                <input type="checkbox" checked={progress.consents.privacyAccepted} onChange={(event) => setProgress((current) => current ? { ...current, consents: { ...current.consents, privacyAccepted: event.target.checked } } : current)} onBlur={() => validateOnBlur(8)} />
-                <span>I acknowledge the <Link to="/privacy" className="text-brand underline">Privacy Notice</Link>.</span>
-              </label>
-              {showErrors && errors.privacyAccepted && <p role="alert" className="type-caption text-status-error">{errors.privacyAccepted}</p>}
+              <p id="artist-legal-consent-help" className="type-caption text-ink-secondary">
+                Read our <Link to="/eligibility" target="_blank" rel="noopener noreferrer" className="text-brand underline">18+ eligibility statement</Link> and{" "}
+                <Link to="/contact" target="_blank" rel="noopener noreferrer" className="text-brand underline">contact details</Link>. These pages are drafts pending legal review.
+              </p>
+              {showErrors && Object.values(errors).map((error) => <p key={error} role="alert" className="type-caption text-status-error">{error}</p>)}
             </div>
             {completion && !completion.published && (
               <div className="space-y-2 rounded-xl border border-line bg-surface-low p-4" role="status">

@@ -33,10 +33,10 @@ export const siteConfig = {
   entityType: entityType || "Pending confirmation",
   registeredAddress: registeredAddress || "Principal address pending owner confirmation",
   grievanceOfficerName: grievanceOfficerName || "Pending appointment",
-  grievanceOfficerEmail: grievanceOfficerEmail || supportEmail,
+  grievanceOfficerEmail,
   cinOrLlpin,
   gstin,
-  policiesLastUpdated: "2026-11-17 (Draft — requires legal review)",
+  policiesLastUpdated: "2026-12-05 (Draft — pending legal review)",
   isBusinessIdentityComplete: Boolean(
     legalEntityName && registeredAddress && supportEmail && grievanceOfficerEmail
   ),

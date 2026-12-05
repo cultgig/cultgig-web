@@ -147,8 +147,11 @@ function toPublishInput(
     consents: {
       termsAt: consents.termsAt ?? null,
       privacyAt: consents.privacyAt ?? null,
+      artistAgreementAt: consents.artistAgreementAt ?? null,
+      adultConfirmedAt: consents.adultConfirmedAt ?? null,
       termsVersion: consents.termsVersion ?? "",
       privacyVersion: consents.privacyVersion ?? "",
+      artistAgreementVersion: consents.artistAgreementVersion ?? "",
     },
     tattooHygieneConfirmedAt: profile.tattooHygieneConfirmedAt ?? null,
   };

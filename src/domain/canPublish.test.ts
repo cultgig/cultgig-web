@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canPublish, type PublishProfile } from "./canPublish";
+import { LEGAL_VERSIONS } from "./legalVersions";
 
 const publishableProfile = (): PublishProfile => ({
   displayName: "The Example Studio",
@@ -13,8 +14,11 @@ const publishableProfile = (): PublishProfile => ({
   consents: {
     termsAt: "2026-12-01T10:00:00.000Z",
     privacyAt: "2026-12-01T10:00:00.000Z",
-    termsVersion: "2026-12",
-    privacyVersion: "2026-12",
+    artistAgreementAt: "2026-12-01T10:00:00.000Z",
+    adultConfirmedAt: "2026-12-01T10:00:00.000Z",
+    termsVersion: LEGAL_VERSIONS.terms,
+    privacyVersion: LEGAL_VERSIONS.privacy,
+    artistAgreementVersion: LEGAL_VERSIONS.artistAgreement,
   },
   tattooHygieneConfirmedAt: null,
 });
@@ -48,6 +52,16 @@ describe("canPublish", () => {
     const missing = canPublish(profile).missing;
     expect(missing).toContainEqual({ item: "Bio of at least 80 characters", screen: "/artist/profile/edit#bio" });
     expect(missing).toContainEqual({ item: "Terms and privacy acceptance", screen: "/artist/profile/edit#terms" });
+  });
+
+  it("requires a fresh artist agreement version and adult confirmation", () => {
+    const profile = publishableProfile();
+    profile.consents.artistAgreementVersion = "outdated";
+    profile.consents.adultConfirmedAt = null;
+    expect(canPublish(profile).missing).toContainEqual({
+      item: "Terms and privacy acceptance",
+      screen: "/artist/profile/edit#terms",
+    });
   });
 
   it("requires tattoo hygiene confirmations only for tattoo profiles", () => {

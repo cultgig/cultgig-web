@@ -1,8 +1,13 @@
+import { LEGAL_VERSIONS } from "./legalVersions";
+
 export interface PublishConsent {
   termsAt: Date | string | null;
   privacyAt: Date | string | null;
+  artistAgreementAt: Date | string | null;
+  adultConfirmedAt: Date | string | null;
   termsVersion: string;
   privacyVersion: string;
+  artistAgreementVersion: string;
 }
 
 export interface PublishService {
@@ -65,8 +70,11 @@ export function canPublish(profile: PublishProfile): PublishGateResult {
   if (
     !hasTimestamp(profile.consents.termsAt)
     || !hasTimestamp(profile.consents.privacyAt)
-    || !hasValue(profile.consents.termsVersion)
-    || !hasValue(profile.consents.privacyVersion)
+    || !hasTimestamp(profile.consents.artistAgreementAt)
+    || !hasTimestamp(profile.consents.adultConfirmedAt)
+    || profile.consents.termsVersion !== LEGAL_VERSIONS.terms
+    || profile.consents.privacyVersion !== LEGAL_VERSIONS.privacy
+    || profile.consents.artistAgreementVersion !== LEGAL_VERSIONS.artistAgreement
   ) {
     addMissing("Terms and privacy acceptance", "/artist/profile/edit#terms");
   }

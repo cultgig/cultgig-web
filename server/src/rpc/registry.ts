@@ -182,6 +182,8 @@ const roleInput = actionObject({ role: z.enum(["artist", "client"]) });
 const acceptTermsInput = actionObject({
   termsVersion: requiredText(40),
   privacyVersion: requiredText(40),
+  artistAgreementVersion: requiredText(40),
+  adultConfirmed: z.literal(true),
 });
 const createInquiryInput = actionObject({
   artistProfileId: objectId,

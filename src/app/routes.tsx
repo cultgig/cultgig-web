@@ -110,11 +110,15 @@ const routes: RouteDef[] = [
   { path: "/safety", render: () => <TrustAndSafetyPage /> },
   { path: "/trust-and-safety", render: () => <Navigate to="/safety" /> },
   { path: "/support", render: () => <SupportPage /> },
-  { path: "/contact", render: () => <SupportPage /> },
+  { path: "/contact", render: () => <LegalDocumentPage kind="contact" /> },
   { path: "/accessibility", render: () => <AccessibilityPage /> },
   { path: "/legal/:kind", render: (p) => (legalKinds.includes(p.kind as LegalKind) ? <LegalDocumentPage kind={p.kind as LegalKind} /> : <NotFoundState />) },
-  { path: "/terms", render: () => <Navigate to="/legal/terms" /> },
-  { path: "/privacy", render: () => <Navigate to="/legal/privacy" /> },
+  { path: "/terms", render: () => <LegalDocumentPage kind="terms" /> },
+  { path: "/privacy", render: () => <LegalDocumentPage kind="privacy" /> },
+  { path: "/refund-policy", render: () => <LegalDocumentPage kind="refunds" /> },
+  { path: "/community-guidelines", render: () => <LegalDocumentPage kind="community-guidelines" /> },
+  { path: "/artist-agreement", render: () => <LegalDocumentPage kind="artist-agreement" /> },
+  { path: "/eligibility", render: () => <LegalDocumentPage kind="eligibility" /> },
   { path: "/system/readiness", render: () => <Readiness /> },
 
   // Auth

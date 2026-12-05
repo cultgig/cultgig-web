@@ -16,7 +16,11 @@ they are not available yet, so keep demo mode for normal local use.
 2. Add Google as an OAuth provider in Clerk and configure its redirect URLs with Google Cloud.
 3. Set `VITE_CLERK_PUBLISHABLE_KEY` in the frontend and `CLERK_SECRET_KEY`,
    `CLERK_PUBLISHABLE_KEY`, and `CLERK_WEBHOOK_SECRET` in the API environment.
-4. Run the checks in [`MANUAL_QA.md`](MANUAL_QA.md) and test the webhook.
+4. Before submitting the Google OAuth app for production verification, deploy the legal pages on
+   the production domain. In particular, provide Google's public privacy-policy URL (`/privacy`)
+   and confirm the app name, logo and requested scopes match the deployed product.
+5. Have counsel review the draft policies, then run the checks in [`MANUAL_QA.md`](MANUAL_QA.md)
+   and test the webhook.
 
 Keep all secret credentials in the server environment, never in `VITE_*` variables.
 

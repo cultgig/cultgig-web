@@ -49,6 +49,12 @@ export interface UserAccount {
   roles: MarketplaceRole[];
   activeRole: MarketplaceRole;
   onboarding: Record<MarketplaceRole, OnboardingState>;
+  legalConsents?: {
+    termsVersion: string;
+    privacyVersion: string;
+    artistAgreementVersion: string;
+    adultConfirmed: boolean;
+  };
   authProvider: "demo" | "clerk";
   /** Demo records are illustrative fixtures and never real users. */
   isSample: boolean;
