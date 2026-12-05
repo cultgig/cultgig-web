@@ -392,6 +392,12 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     confirmBookingWithoutPayment: notConfigured("Demo-only booking confirmation"),
     createPaymentOrder: async (bookingId) => rpc("createPaymentOrder", { bookingId }),
     verifyPayment: async (response) => postApi("/payments/verify", response),
+    getEarningsSummary: async () => rpc("getEarningsSummary", {}),
+    listEarnings: async (filters = {}) => rpc("listEarnings", filters),
+    getCommissionStatement: async (bookingId) => rpc("getCommissionStatement", { bookingId }),
+    getPayoutSettings: async () => rpc("getPayoutSettings", {}),
+    savePayoutMethod: async (method) => rpc("savePayoutMethod", { method }),
+    startPayoutSetup: async () => rpc("startPayoutSetup", {}),
     listNotifications: async () => rpc("listNotifications", {}),
     markNotificationRead: async (notificationId) => {
       await rpc("markNotificationRead", { notificationId });

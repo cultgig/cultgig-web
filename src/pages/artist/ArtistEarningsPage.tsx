@@ -1,67 +1,176 @@
-import { CurrencyInr } from "@phosphor-icons/react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CurrencyInr, DownloadSimple } from "@phosphor-icons/react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
-import { BookingStatusBadge, PaymentStatusBadge } from "@/components/shared/StatusBadge";
-import { PageHeader, StatTile } from "@/components/shared/primitives";
-import { EmptyState } from "@/components/shared/states";
+import { Field, PageHeader, StatTile } from "@/components/shared/primitives";
+import { EmptyState, ErrorState, ListSkeleton } from "@/components/shared/states";
+import { isDemoMode } from "@/config/env";
+import { toUserMessage } from "@/domain/errors";
 import { formatPaise } from "@/domain/money";
+import { PAYOUT_STATUS_LABELS, type EarningsGroup } from "@/domain/payouts";
+import { downloadCsv, ledgerCsv } from "@/features/payouts/ledgerCsv";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
+import type { EarningsFilters, EarningsRow, EarningsSummaryResult } from "@/services/backend/types";
 import { useMarketplace } from "@/state/MarketplaceContext";
-import { formatDate } from "@/utils/format";
+import { formatDate, todayDateOnly } from "@/utils/format";
 
-/**
- * Earnings only count money that was actually paid and settled through Cultgig. Demo or unpaid
- * bookings are listed for reference but never counted as earnings or payouts.
- */
+const GROUP_OPTIONS: { value: EarningsGroup | ""; label: string }[] = [
+  { value: "", label: "All" },
+  { value: "held", label: "Held until completion" },
+  { value: "processing", label: "Releasable / processing" },
+  { value: "paid", label: "Paid out" },
+  { value: "reversed", label: "Reversed" },
+];
+
+function statusNote(row: EarningsRow): string {
+  if (row.status === "paid" && row.paidAt) return `${formatDate(row.paidAt)}${row.utr ? `, UTR ${row.utr}` : ""}`;
+  if (row.status === "held" && row.releaseAfter) return `Releases after ${formatDate(row.releaseAfter)}`;
+  return "";
+}
+
 export default function ArtistEarningsPage() {
   usePageMeta("Earnings");
-  const { bookings, viewer } = useMarketplace();
-  const mine = bookings.filter((b) => b.artistUserId === viewer?.id && b.status !== "cancelled").sort((a, b) => b.eventDate.localeCompare(a.eventDate));
-  const paid = mine.filter((b) => b.paymentStatus === "paid");
-  const paidTotal = paid.filter((b) => b.status === "completed").reduce((s, b) => s + b.artistSharePaise, 0);
-  const pending = paid.filter((b) => b.status !== "completed").reduce((s, b) => s + b.artistSharePaise, 0);
-  const agreedValue = mine.reduce((s, b) => s + b.artistSharePaise, 0);
+  const { backend } = useMarketplace();
+  const [summary, setSummary] = useState<EarningsSummaryResult | null>(null);
+  const [filters, setFilters] = useState<{ group: EarningsGroup | ""; from: string; to: string }>({ group: "", from: "", to: "" });
+  const [ledger, setLedger] = useState<{ rows: EarningsRow[]; next: string | null } | null>(null);
+  const [error, setError] = useState("");
+  const [loadingMore, setLoadingMore] = useState(false);
+  // Answers for filters that have since changed are thrown away.
+  const request = useRef(0);
+
+  const load = useCallback(async (cursor?: string) => {
+    const mine = ++request.current;
+    const query: EarningsFilters = {
+      ...(filters.group ? { group: filters.group } : {}),
+      ...(filters.from ? { from: filters.from } : {}),
+      ...(filters.to ? { to: filters.to } : {}),
+      ...(cursor ? { cursor } : {}),
+    };
+    setError("");
+    if (!cursor) setLedger(null);
+    setLoadingMore(Boolean(cursor));
+    try {
+      const [page, totals] = await Promise.all([
+        backend.market.listEarnings(query),
+        cursor ? null : backend.market.getEarningsSummary(),
+      ]);
+      if (mine !== request.current) return;
+      if (totals) setSummary(totals);
+      setLedger((current) => ({ rows: cursor ? [...(current?.rows ?? []), ...page.items] : page.items, next: page.nextCursor }));
+    } catch (failure) {
+      if (mine === request.current) setError(toUserMessage(failure));
+    } finally {
+      if (mine === request.current) setLoadingMore(false);
+    }
+  }, [backend, filters]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const filtered = Boolean(filters.group || filters.from || filters.to);
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Earnings" description="Payouts and settlements for bookings paid through Cultgig." />
-      <NoticeBanner tone="warning" title="Online payments and payouts aren't live yet">
-        Until a marketplace payment provider is approved, Cultgig doesn't collect money or settle payouts, so paid earnings stay at ₹0. Booking values below are agreed amounts, not payments.
-      </NoticeBanner>
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatTile label="Total paid earnings" value={formatPaise(paidTotal)} hint="Settled to your bank" />
-        <StatTile label="Pending settlements" value={formatPaise(pending)} hint="Paid, awaiting completion" />
-        <StatTile label="Completed settlements" value={paid.filter((b) => b.status === "completed").length} />
-        <StatTile label="Agreed booking value" value={formatPaise(agreedValue)} hint="Not a payment" />
+      <PageHeader title="Earnings" description="What you've earned through Cultgig and where each payout stands." />
+      {isDemoMode && (
+        <NoticeBanner title="The demo takes no money">Earnings stay at ₹0 here. They appear once a client pays for a booking.</NoticeBanner>
+      )}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
+        <StatTile label="This month" value={summary ? formatPaise(summary.thisMonthPaise) : "—"} hint="Bookings paid this month" />
+        <StatTile label="Held until completion" value={summary ? formatPaise(summary.heldPaise) : "—"} />
+        <StatTile label="Releasable / processing" value={summary ? formatPaise(summary.processingPaise) : "—"} />
+        <StatTile label="Paid out" value={summary ? formatPaise(summary.paidPaise) : "—"} />
+        <StatTile label="Lifetime" value={summary ? formatPaise(summary.lifetimePaise) : "—"} hint="Last 5 years, without reversals" />
       </div>
-      {mine.length ? (
-        <div className="overflow-x-auto rounded-xl border border-line bg-surface">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Event date</TableHead>
-                <TableHead>Booking</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Payment</TableHead>
-                <TableHead className="text-right">Your share</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {mine.map((b) => (
-                <TableRow key={b.id}>
-                  <TableCell className="whitespace-nowrap">{formatDate(b.eventDate)}</TableCell>
-                  <TableCell><Link to={`/bookings/${b.id}`} className="text-brand hover:underline">{b.title}</Link><span className="block type-caption text-ink-secondary">{b.clientName}</span></TableCell>
-                  <TableCell><BookingStatusBadge status={b.status} /></TableCell>
-                  <TableCell><PaymentStatusBadge status={b.paymentStatus} /></TableCell>
-                  <TableCell className="text-right tabular-nums">{formatPaise(b.artistSharePaise)}</TableCell>
+      <Button asChild variant="outline">
+        <Link to="/artist/earnings/payouts">Payout set-up</Link>
+      </Button>
+
+      <div className="flex flex-wrap items-end gap-3">
+        <Field id="earn-status" label="Status">
+          <select
+            id="earn-status"
+            className="h-11 rounded-lg border border-line bg-surface px-3 text-ink"
+            value={filters.group}
+            onChange={(event) => setFilters({ ...filters, group: event.target.value as EarningsGroup | "" })}
+          >
+            {GROUP_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </Field>
+        <Field id="earn-from" label="Paid from">
+          <Input id="earn-from" type="date" max={filters.to || todayDateOnly()} value={filters.from} onChange={(event) => setFilters({ ...filters, from: event.target.value })} />
+        </Field>
+        <Field id="earn-to" label="Paid to">
+          <Input id="earn-to" type="date" min={filters.from} max={todayDateOnly()} value={filters.to} onChange={(event) => setFilters({ ...filters, to: event.target.value })} />
+        </Field>
+        <Button
+          variant="outline"
+          disabled={!ledger?.rows.length}
+          onClick={() => downloadCsv(`cultgig-earnings-${todayDateOnly()}.csv`, ledgerCsv(ledger!.rows))}
+        >
+          <DownloadSimple aria-hidden /> Export CSV
+        </Button>
+      </div>
+
+      {error && <ErrorState description={error} onRetry={() => void load()} />}
+      {!error && !ledger && <ListSkeleton count={3} />}
+      {ledger && !ledger.rows.length && (
+        <EmptyState
+          icon={CurrencyInr}
+          title={filtered ? "Nothing matches these filters" : "No earnings yet"}
+          description={filtered ? "Try another status or date range." : "A booking appears here once the client pays."}
+          action={filtered ? undefined : { label: "Discover gigs", to: "/artist/gigs" }}
+        />
+      )}
+      {ledger && ledger.rows.length > 0 && (
+        <>
+          <div className="overflow-x-auto rounded-xl border border-line bg-surface">
+            <Table>
+              <caption className="sr-only">Earnings by booking</caption>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Event</TableHead>
+                  <TableHead className="text-right">Agreed</TableHead>
+                  <TableHead className="text-right">Cultgig commission</TableHead>
+                  <TableHead className="text-right">You receive</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Statement</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : (
-        <EmptyState icon={CurrencyInr} title="No bookings yet" description="Booking-wise earnings appear here once clients accept your offers." action={{ label: "Discover gigs", to: "/artist/gigs" }} />
+              </TableHeader>
+              <TableBody>
+                {ledger.rows.map((row) => (
+                  <TableRow key={row.payoutId}>
+                    <TableCell>
+                      <Link to={`/bookings/${row.bookingId}`} className="text-brand hover:underline">{row.eventTitle}</Link>
+                      <span className="block type-caption text-ink-secondary">{formatDate(row.eventDate)}, {row.clientName}</span>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{formatPaise(row.agreedPaise)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatPaise(row.commissionPaise)}</TableCell>
+                    <TableCell className="text-right font-semibold tabular-nums">{formatPaise(row.receivePaise)}</TableCell>
+                    <TableCell>
+                      {PAYOUT_STATUS_LABELS[row.status]}
+                      <span className="block type-caption text-ink-secondary">{statusNote(row)}</span>
+                    </TableCell>
+                    <TableCell>
+                      <Link to={`/artist/earnings/statement/${row.bookingId}`} className="text-brand hover:underline" aria-label={`Commission statement for ${row.eventTitle}`}>View</Link>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          {ledger.next && (
+            <div className="space-y-1">
+              <Button variant="outline" disabled={loadingMore} onClick={() => void load(ledger.next!)}>
+                {loadingMore ? "Loading…" : "Load more"}
+              </Button>
+              <p className="type-caption text-ink-secondary">The CSV has the rows loaded so far.</p>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

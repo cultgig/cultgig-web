@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { DomainError } from "../../lib/errors";
-import { ArtistProfileModel, BookingModel, MediaAssetModel, PayoutModel } from "../../models/Marketplace";
+import { ArtistProfileModel, BookingModel, MediaAssetModel, PayoutMethodModel, PayoutModel } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
 import type { AuthenticatedUser, MarketplaceRole } from "../../middleware/auth";
 
@@ -114,6 +114,7 @@ export async function deleteAccount(
     { ownerId: userObjectId },
     { $set: { status: "orphan" } },
   ).exec();
+  await PayoutMethodModel.deleteOne({ userId: userObjectId }).exec();
   await UserModel.updateOne(
     { _id: userObjectId, status: "active" },
     { $set: { status: "deleted", email: "", name: "", avatarUrl: "", roles: [] } },

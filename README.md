@@ -108,7 +108,7 @@ details → a conversation opens. The artist replies with an offer, and you nego
 | Marketplace API and MongoDB data | ⏳ Express API scaffolded; marketplace actions are not wired yet |
 | Google sign-in | ⏳ Configure Google OAuth in Clerk (`docs/INTEGRATIONS.md`) |
 | Transactional email | ⏳ Configure Resend (`docs/INTEGRATIONS.md`) |
-| Online payments and payouts | 🧪 Razorpay test mode only ([`docs/PAYMENTS_TEST.md`](docs/PAYMENTS_TEST.md)); live payments and payouts are blocked until a marketplace payment provider approves Cultgig |
+| Online payments and payouts | 🧪 Razorpay test mode only ([`docs/PAYMENTS_TEST.md`](docs/PAYMENTS_TEST.md)); live payments are blocked until a marketplace payment provider approves Cultgig. Payouts: [`docs/PAYOUTS.md`](docs/PAYOUTS.md) |
 
 **Demo mode is a fully clickable product, but it is not a real backend.** Data lives in one
 browser. Two people on different computers can't talk to each other until the API is wired.

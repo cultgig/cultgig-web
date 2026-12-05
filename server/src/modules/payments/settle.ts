@@ -41,6 +41,8 @@ export interface SettleOutcome {
   changed: boolean;
   /** Refunds to send to Razorpay once the transaction has committed. */
   refundIds: string[];
+  /** Route payouts whose held transfer can be made once the transaction has committed. */
+  transferPayoutIds?: string[];
 }
 
 export const NOTHING: SettleOutcome = { changed: false, refundIds: [] };
@@ -117,14 +119,15 @@ async function convertDateHold(booking: BookingDoc, session: ClientSession): Pro
   ).exec();
 }
 
-async function confirmBooking(booking: BookingDoc, payment: PaymentDoc, { session, now }: SettleContext): Promise<void> {
+async function confirmBooking(booking: BookingDoc, payment: PaymentDoc, { session, now }: SettleContext): Promise<string[]> {
   applyTransition(booking, "confirmed", { actor: "system", actorId: null, now, reason: "Payment received." });
   booking.paymentStatus = "paid";
   await booking.save({ session });
   await convertDateHold(booking, session);
 
+  const transferPayoutIds: string[] = [];
   if (!await PayoutModel.exists({ bookingId: booking._id }).session(session)) {
-    await PayoutModel.create([{
+    const [payout] = await PayoutModel.create([{
       bookingId: booking._id,
       artistId: booking.artistId,
       amountPaise: booking.feeSnapshot.artistPayoutPaise,
@@ -132,6 +135,7 @@ async function confirmBooking(booking: BookingDoc, payment: PaymentDoc, { sessio
       status: "held",
       releaseAfter: null,
     }], { session });
+    if (env.PAYOUT_MODE === "route") transferPayoutIds.push(String(payout!._id));
   }
 
   // Posts the "confirmed" system message itself when it finds a locked thread.
@@ -149,6 +153,7 @@ async function confirmBooking(booking: BookingDoc, payment: PaymentDoc, { sessio
     "Payment is in. Contact details are on the booking.", session);
   await tell(booking, "client", "booking_confirmed", "confirmed", "Booking confirmed",
     `We received ${formatPaise(payment.amountPaise)}. Contact details are on the booking.`, session);
+  return transferPayoutIds;
 }
 
 async function refundUnwantedPayment(
@@ -239,8 +244,7 @@ export async function applyCapturedPayment(entity: RazorpayPaymentEntity, contex
 
   payment.status = "paid";
   await payment.save({ session });
-  await confirmBooking(booking, payment, context);
-  return CHANGED;
+  return { ...CHANGED, transferPayoutIds: await confirmBooking(booking, payment, context) };
 }
 
 export async function applyFailedPayment(entity: RazorpayPaymentEntity, { session, eventId }: SettleContext): Promise<SettleOutcome> {
@@ -325,9 +329,15 @@ export async function applyRefund(entity: RazorpayRefundEntity, { session }: Set
       if (!await paidElsewhere(payment, session)) {
         booking.paymentStatus = "refunded";
         await booking.save({ session });
+        // A manual payout already paid stays paid; the refund alert below puts a person on it.
         await PayoutModel.updateOne(
-          { bookingId: booking._id, status: { $in: ["held", "releasable"] } },
+          { bookingId: booking._id, razorpayTransferId: "", status: { $in: ["held", "releasable", "pending_manual", "failed"] } },
           { $set: { status: "reversed" } },
+          { session },
+        ).exec();
+        await PayoutModel.updateOne(
+          { bookingId: booking._id, razorpayTransferId: { $ne: "" }, status: { $ne: "reversed" } },
+          { $set: { status: "reversed", reversalDue: true } },
           { session },
         ).exec();
       }

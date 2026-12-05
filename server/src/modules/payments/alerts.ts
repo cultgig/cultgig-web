@@ -10,15 +10,19 @@ export async function alertAdmins(input: {
   /** One alert per key and admin. */
   key: string;
   message: string;
-  bookingId: Types.ObjectId;
+  /** What the alert is about: a booking, or failing that a person. */
+  bookingId?: Types.ObjectId;
+  userId?: Types.ObjectId;
+  title?: string;
   session?: ClientSession;
 }): Promise<void> {
-  const bookingId = String(input.bookingId);
-  logger.error({ bookingId, alert: input.key }, input.message);
+  const targetType = input.bookingId ? "booking" : "user";
+  const targetId = input.bookingId ?? input.userId;
+  logger.error({ targetType, targetId: String(targetId), alert: input.key }, input.message);
   await AuditLogModel.create([{
     action: "payment.alert",
-    targetType: "booking",
-    targetId: input.bookingId,
+    targetType,
+    targetId,
     meta: { key: input.key, message: input.message },
   }], { session: input.session });
   if (!env.ADMIN_USER_IDS.length) return;
@@ -32,8 +36,8 @@ export async function alertAdmins(input: {
     await notify({
       userId: String(admin._id),
       type: "system",
-      title: "A payment needs your attention",
-      body: `${input.message} Booking ${bookingId}.`,
+      title: input.title ?? "A payment needs your attention",
+      body: `${input.message} ${input.bookingId ? "Booking" : "User"} ${String(targetId)}.`,
       dedupeKey: `alert:${input.key}`,
       session: input.session,
     });

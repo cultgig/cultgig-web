@@ -114,9 +114,13 @@ const artistProfileSchema = new Schema({
   ratingCount: { type: Number, min: 0, default: 0, validate: Number.isInteger },
   completedBookings: { type: Number, min: 0, default: 0, validate: Number.isInteger },
   responseStats: { type: responseStatsSchema, default: () => ({}) },
+  /** Razorpay Route. Nothing about KYC or bank details is kept here, by design. */
+  razorpayLinkedAccountId: { type: String, maxlength: 64, default: undefined, select: false },
+  payoutAccountStatus: { type: String, enum: ["created", "needs_clarification", "activated", "rejected"], default: undefined, select: false },
 }, timestamped);
 artistProfileSchema.index({ userId: 1 }, { unique: true });
 artistProfileSchema.index({ slug: 1 }, { unique: true });
+artistProfileSchema.index({ razorpayLinkedAccountId: 1 }, { sparse: true });
 export const ArtistProfileModel = models.ArtistProfile ?? model("ArtistProfile", artistProfileSchema, "artistProfiles");
 
 const slugReservationSchema = new Schema({
@@ -522,10 +526,30 @@ const payoutSchema = new Schema({
   paidAt: { type: Date, default: null },
   /** Unknown until the booking completes and the hold period starts. */
   releaseAfter: { type: Date, default: null },
+  /** The release step leaves this payout alone until then. Null means as soon as possible. */
+  nextAttemptAt: { type: Date, default: null },
+  /** Route only: money moved to a linked account has to be pulled back. */
+  reversalDue: { type: Boolean, default: false },
 }, timestamped);
 payoutSchema.index({ bookingId: 1 }, { unique: true });
 payoutSchema.index({ status: 1, releaseAfter: 1 });
+payoutSchema.index({ status: 1, nextAttemptAt: 1 });
+payoutSchema.index({ artistId: 1, createdAt: -1 });
+payoutSchema.index({ reversalDue: 1 }, { partialFilterExpression: { reversalDue: true } });
+payoutSchema.index({ razorpayTransferId: 1 });
 export const PayoutModel = models.Payout ?? model("Payout", payoutSchema, "payouts");
+
+/** Manual mode: one per artist. Only ciphertext and a masked label are ever stored. */
+const payoutMethodSchema = new Schema({
+  userId: { type: objectId, ref: "User", required: true },
+  kind: { type: String, enum: ["upi", "bank"], required: true },
+  ciphertext: { type: String, required: true, maxlength: 2_000 },
+  iv: { type: String, required: true, maxlength: 32 },
+  authTag: { type: String, required: true, maxlength: 32 },
+  masked: { type: String, required: true, maxlength: 120 },
+}, timestamped);
+payoutMethodSchema.index({ userId: 1 }, { unique: true });
+export const PayoutMethodModel = models.PayoutMethod ?? model("PayoutMethod", payoutMethodSchema, "payoutMethods");
 
 const refundSchema = new Schema({
   bookingId: { type: objectId, ref: "Booking", required: true },

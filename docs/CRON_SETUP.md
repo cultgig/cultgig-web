@@ -1,6 +1,6 @@
 # Scheduled jobs setup
 
-Payment reconciliation, payment windows, event starts, auto-completion, payout holds, reminders and
+Payment reconciliation, payment windows, event starts, auto-completion, payout holds and releases, reminders and
 emails all depend on one endpoint being called regularly:
 
 ```

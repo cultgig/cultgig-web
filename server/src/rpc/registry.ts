@@ -101,6 +101,10 @@ import {
 import { UserModel } from "../models/User";
 import type { AuthenticatedUser, MarketplaceRole } from "../middleware/auth";
 import { assertOwns } from "./ownership";
+import { EARNINGS_GROUPS, LINKED_ACCOUNT_STATUSES } from "../../../src/domain/payouts";
+import { listPayoutQueue, listPayoutSetupRequests, markPayoutPaid, retryPayout, revealPayoutMethod } from "../modules/payouts/admin";
+import { getCommissionStatement, getEarningsSummary, listEarnings } from "../modules/payouts/earnings";
+import { getPayoutSettings, savePayoutMethod, setLinkedAccount, startPayoutSetup } from "../modules/payouts/methods";
 
 export type RpcRole = MarketplaceRole | "admin" | "public";
 
@@ -661,6 +665,125 @@ const actions = [
         releaseAfter: payout.releaseAfter,
       };
     },
+  }),
+  defineAction({
+    name: "getEarningsSummary",
+    roles: ["artist"],
+    input: emptyInput,
+    async handler(context) {
+      return getEarningsSummary(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "listEarnings",
+    roles: ["artist"],
+    input: actionObject({
+      group: z.enum(EARNINGS_GROUPS).optional(),
+      from: z.string().date().optional(),
+      to: z.string().date().optional(),
+      cursor: z.string().max(64).optional(),
+    }),
+    async handler(context, input) {
+      return listEarnings(requireUser(context), input);
+    },
+  }),
+  defineAction({
+    name: "getCommissionStatement",
+    roles: ["artist"],
+    input: actionObject({ bookingId: objectId }),
+    async handler(context, input) {
+      return getCommissionStatement(requireUser(context), input.bookingId);
+    },
+  }),
+  defineAction({
+    name: "getPayoutSettings",
+    roles: ["artist"],
+    input: emptyInput,
+    async handler(context) {
+      return getPayoutSettings(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "savePayoutMethod",
+    roles: ["artist"],
+    input: actionObject({
+      method: z.discriminatedUnion("kind", [
+        actionObject({ kind: z.literal("upi"), upiId: requiredText(120) }),
+        actionObject({ kind: z.literal("bank"), accountHolder: requiredText(120), accountNumber: requiredText(32), ifsc: requiredText(16) }),
+      ]),
+    }),
+    async handler(context, input) {
+      return savePayoutMethod(requireUser(context), input.method);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "startPayoutSetup",
+    roles: ["artist"],
+    input: emptyInput,
+    async handler(context) {
+      return startPayoutSetup(requireUser(context));
+    },
+    write: true,
+  }),
+  // The admin payout queue; its screen comes with the admin area.
+  defineAction({
+    name: "listPayoutQueue",
+    roles: ["admin"],
+    input: actionObject({ status: z.enum(["pending_manual", "failed"]).default("pending_manual"), after: objectId.optional() }),
+    async handler(context, input) {
+      requireUser(context);
+      return listPayoutQueue(input);
+    },
+  }),
+  defineAction({
+    name: "revealPayoutMethod",
+    roles: ["admin"],
+    input: actionObject({ payoutId: objectId }),
+    async handler(context, input) {
+      return revealPayoutMethod(requireUser(context), input.payoutId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "markPayoutPaid",
+    roles: ["admin"],
+    input: actionObject({ payoutId: objectId, utr: requiredText(64) }),
+    async handler(context, input) {
+      return markPayoutPaid(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "retryPayout",
+    roles: ["admin"],
+    input: actionObject({ payoutId: objectId }),
+    async handler(context, input) {
+      return retryPayout(requireUser(context), input.payoutId);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "listPayoutSetupRequests",
+    roles: ["admin"],
+    input: emptyInput,
+    async handler(context) {
+      requireUser(context);
+      return listPayoutSetupRequests();
+    },
+  }),
+  defineAction({
+    name: "setLinkedAccount",
+    roles: ["admin"],
+    input: actionObject({
+      artistUserId: objectId,
+      accountId: z.string().trim().regex(/^acc_[A-Za-z0-9]{6,40}$/).optional(),
+      status: z.enum(LINKED_ACCOUNT_STATUSES),
+    }),
+    async handler(context, input) {
+      return setLinkedAccount(requireUser(context), input);
+    },
+    write: true,
   }),
   defineAction({
     name: "getConversationMessages",

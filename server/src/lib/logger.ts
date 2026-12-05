@@ -8,6 +8,12 @@ export const REDACT_PATHS = [
   "req.headers['x-cron-secret']",
   "req.headers.svix-signature",
   "headers.authorization",
+  // Payout details and PAN: never meant to be logged, and censored if they ever are.
+  ...["upiId", "accountNumber", "accountHolder", "ifsc", "pan", "payoutMethod"].flatMap((field) => [
+    field,
+    `*.${field}`,
+    `*.*.${field}`,
+  ]),
 ];
 
 export const logger = pino({

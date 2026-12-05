@@ -62,6 +62,20 @@ function fakeRazorpay() {
       const sent = state.refundRequests[0]!;
       return { id: refundId, payment_id: sent.paymentId, amount: sent.amountPaise, status: "processed", notes: sent.notes };
     },
+    // Payout transfers are covered in payouts.test.ts.
+    async createTransfer(input) {
+      return { id: "trf_1", amount: input.amountPaise, status: "processed", notes: input.notes };
+    },
+    async fetchPaymentTransfers() {
+      return [];
+    },
+    async fetchTransfer(transferId) {
+      return { id: transferId, amount: 0, status: "processed", notes: {} };
+    },
+    async releaseTransfer(transferId) {
+      return { id: transferId, amount: 0, status: "processed", notes: {} };
+    },
+    async reverseTransfer() {},
   };
   return { gateway, state };
 }

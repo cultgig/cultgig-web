@@ -47,6 +47,8 @@ const ArtistApplications = lazy(() => import("@/pages/artist/ArtistApplicationsP
 const ArtistProposals = lazy(() => import("@/pages/artist/ArtistProposalsPage"));
 const ArtistAvailability = lazy(() => import("@/pages/artist/ArtistAvailabilityPage"));
 const ArtistEarnings = lazy(() => import("@/pages/artist/ArtistEarningsPage"));
+const ArtistPayoutSetup = lazy(() => import("@/pages/artist/ArtistPayoutSetupPage"));
+const CommissionStatement = lazy(() => import("@/pages/artist/CommissionStatementPage"));
 
 const ClientDashboard = lazy(() => import("@/pages/client/ClientDashboardPage"));
 const ClientSaved = lazy(() => import("@/pages/client/ClientSavedArtistsPage"));
@@ -129,6 +131,8 @@ const routes: RouteDef[] = [
   { path: "/artist/bookings", layout: "workspace", render: () => artist(<BookingsList role="artist" />) },
   { path: "/artist/availability", layout: "workspace", render: () => artist(<ArtistAvailability />) },
   { path: "/artist/earnings", layout: "workspace", render: () => artist(<ArtistEarnings />) },
+  { path: "/artist/earnings/payouts", layout: "workspace", render: () => artist(<ArtistPayoutSetup />) },
+  { path: "/artist/earnings/statement/:bookingId", layout: "bare", render: (params) => artist(<CommissionStatement bookingId={params.bookingId ?? ""} />) },
 
   // Client workspace
   { path: "/client/dashboard", layout: "workspace", render: () => client(<ClientDashboard />) },

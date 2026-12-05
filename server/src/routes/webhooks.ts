@@ -9,6 +9,7 @@ import { UserModel } from "../models/User";
 import { processRazorpayEvent, razorpayEventSchema } from "../modules/payments/events";
 import { paymentGatewayForRequest, verifyHmacSignature } from "../modules/payments/gateway";
 import { submitRefund } from "../modules/payments/settle";
+import { ensureHeldTransfer } from "../modules/payouts/route";
 
 const clerkUserPayloadSchema = z.object({
   id: z.string().min(1),
@@ -137,6 +138,12 @@ export function createWebhooksRouter(
         // Sent after the reply; anything that fails stays pending for the reconcile job.
         void submitRefund(refundId, gateway).catch((error: unknown) => {
           logger.error({ eventId, refundId, error: error instanceof Error ? error.message : "Unknown error" }, "Refund follow-up failed.");
+        });
+      }
+      for (const payoutId of outcome.transferPayoutIds ?? []) {
+        // The job runner makes any transfer this misses.
+        void ensureHeldTransfer(payoutId, gateway).catch((error: unknown) => {
+          logger.error({ eventId, payoutId, error: error instanceof Error ? error.message : "Unknown error" }, "Transfer follow-up failed.");
         });
       }
     } catch (error) {

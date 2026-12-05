@@ -1,3 +1,4 @@
+import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
 import type { BookingActionFlags } from "../../domain/bookings";
 import type { GigDraftInput } from "../../domain/gigs";
@@ -488,6 +489,46 @@ export interface PaymentVerification {
   paymentStatus: PaymentStatus;
 }
 
+export interface EarningsFilters {
+  group?: EarningsGroup;
+  /** Date range (IST, inclusive) on when the client paid. */
+  from?: string;
+  to?: string;
+  cursor?: string;
+}
+
+export interface EarningsRow {
+  payoutId: string;
+  bookingId: string;
+  eventTitle: string;
+  eventDate: string;
+  city: string;
+  clientName: string;
+  agreedPaise: number;
+  commissionPaise: number;
+  receivePaise: number;
+  status: PayoutStatus;
+  bookedAt: string;
+  releaseAfter: string | null;
+  paidAt: string | null;
+  utr: string;
+}
+
+export interface EarningsLedgerPage {
+  items: EarningsRow[];
+  nextCursor: string | null;
+}
+
+export type EarningsSummaryResult = EarningsSummary & { since: string };
+
+export interface PayoutSettings {
+  mode: PayoutMode;
+  /** Only ever the masked form. */
+  method: { kind: "upi" | "bank"; masked: string; updatedAt: string } | null;
+  /** Route only. */
+  setupStatus: LinkedAccountStatus | null;
+}
+
 export interface MarketplaceApi {
   readonly provider: "demo" | "clerk";
   snapshot(): Promise<MarketplaceSnapshot>;
@@ -583,6 +624,14 @@ export interface MarketplaceApi {
   createPaymentOrder(bookingId: string): Promise<PaymentOrder>;
   /** Checks a checkout response and reports where the booking stands. Changes nothing. */
   verifyPayment(response: { orderId: string; paymentId: string; signature: string }): Promise<PaymentVerification>;
+
+  // Earnings & payouts (the signed-in artist's own)
+  getEarningsSummary(): Promise<EarningsSummaryResult>;
+  listEarnings(filters?: EarningsFilters): Promise<EarningsLedgerPage>;
+  getCommissionStatement(bookingId: string): Promise<EarningsRow & { artistName: string }>;
+  getPayoutSettings(): Promise<PayoutSettings>;
+  savePayoutMethod(method: PayoutMethodInput): Promise<PayoutSettings>;
+  startPayoutSetup(): Promise<PayoutSettings>;
 
   // Notifications
   updateNotificationPrefs(patch: { eventReminderEmail: boolean }): Promise<void>;
