@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Faders, MagnifyingGlass, X } from "@phosphor-icons/react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -6,28 +6,31 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { ArtistCard } from "@/components/marketplace/ArtistCard";
+import { ArtistGrid } from "@/components/marketplace/VirtualArtistGrid";
 import { DatePicker } from "@/components/shared/primitives";
 import { EmptyState, ErrorState } from "@/components/shared/states";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { Skeleton } from "@/components/ui/skeleton";
+import { toUserMessage } from "@/domain/errors";
+import { useSearchArtists } from "@/services/queries";
+import { useMarketplace } from "@/state/MarketplaceContext";
 import { categoryLabel, creativeCategories, indianCities } from "@/data/categories";
 import {
   activeSearchFilterCount,
   defaultSearchFilters,
   EVENT_TYPE_OPTIONS,
+  PRICE_BANDS,
   searchFiltersFromQuery,
   searchFiltersToQuery,
   toSearchInput,
   type SearchFilters,
 } from "@/features/discovery/searchFilters";
-import { useArtistSearch } from "@/features/discovery/useArtistSearch";
-import { useSearchFacets } from "@/features/discovery/useSearchFacets";
-import { ARTIST_SEARCH_COUNT_CAP, type ArtistSearchMinRating, type ArtistSearchSort } from "@/domain/artistSearch";
+import { ARTIST_SEARCH_COUNT_CAP, type ArtistCardDto, type ArtistSearchMinRating, type ArtistSearchSort } from "@/domain/artistSearch";
 import { useOnline } from "@/hooks/useOnline";
 import { prefillCategory, useClientPrefill } from "@/features/onboarding/clientPrefill";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, useRouter } from "@/lib/router";
+import { cn } from "@/lib/utils";
 import { formatDate, todayDateOnly } from "@/utils/format";
 
 const ANY = "any";
@@ -55,18 +58,10 @@ function FilterSelect({ id, label, value, onChange, options }: { id: string; lab
 }
 
 function FilterFields({ f, set, cities }: { f: SearchFilters; set: (patch: Partial<SearchFilters>) => void; cities: readonly string[] }) {
-  const cityOptions = [...new Set([...(f.city ? [f.city] : []), ...cities])];
   return (
     <div className="space-y-4">
-      <FilterSelect id="f-category" label="Creative category" value={f.category} onChange={(v) => set({ category: v as SearchFilters["category"] })} options={[{ value: ANY, label: "All categories" }, ...creativeCategories.map((c) => ({ value: c.slug, label: c.label }))]} />
-      <FilterSelect id="f-city" label="City" value={f.city} onChange={(v) => set({ city: v })} options={[{ value: ANY, label: "Anywhere in India" }, ...cityOptions.map((c) => ({ value: c, label: c }))]} />
-      <FilterSelect
-        id="f-price"
-        label="Starting price up to"
-        value={f.maxPriceInr ? String(f.maxPriceInr) : ""}
-        onChange={(v) => set({ maxPriceInr: v ? Number(v) : null })}
-        options={[{ value: ANY, label: "Any budget" }, ...[10000, 20000, 30000, 50000, 100000].map((n) => ({ value: String(n), label: `₹${n.toLocaleString("en-IN")}` }))]}
-      />
+      <FilterSelect id="f-city" label="City" value={f.city} onChange={(v) => set({ city: v })} options={[{ value: ANY, label: "Anywhere in India" }, ...cities.map((c) => ({ value: c, label: c }))]} />
+      <FilterSelect id="f-price" label="Starting price" value={f.price} onChange={(v) => set({ price: v as SearchFilters["price"] })} options={[{ value: ANY, label: "Any budget" }, ...PRICE_BANDS.map((band) => ({ value: band.value, label: band.label }))]} />
       <div className="space-y-1.5">
         <Label htmlFor="f-date" className="type-label text-ink">
           Available on
@@ -81,7 +76,24 @@ function FilterFields({ f, set, cities }: { f: SearchFilters; set: (patch: Parti
         </div>
       </div>
       <FilterSelect id="f-event" label="Event type" value={f.eventType} onChange={(v) => set({ eventType: v })} options={[{ value: ANY, label: "Any event" }, ...EVENT_TYPE_OPTIONS]} />
-      <FilterSelect id="f-rating" label="Rating" value={f.minRating ? String(f.minRating) : ""} onChange={(v) => set({ minRating: (v ? Number(v) : 0) as ArtistSearchMinRating })} options={[{ value: ANY, label: "Any rating" }, { value: "3", label: "3.0 and above" }, { value: "4", label: "4.0 and above" }, { value: "4.5", label: "4.5 and above" }]} />
+      <FilterSelect id="f-rating" label="Minimum rating" value={f.minRating ? String(f.minRating) : ""} onChange={(v) => set({ minRating: (v ? Number(v) : 0) as ArtistSearchMinRating })} options={[{ value: ANY, label: "Any rating" }, { value: "3", label: "3.0 and above" }, { value: "4", label: "4.0 and above" }, { value: "4.5", label: "4.5 and above" }]} />
+    </div>
+  );
+}
+
+/** One tap per category. The address bar holds the choice, so it can be shared. */
+function CategoryChips({ value, onChange }: { value: SearchFilters["category"]; onChange: (slug: SearchFilters["category"]) => void }) {
+  const chip = "shrink-0 touch:min-h-11 rounded-full border px-3.5 py-1.5 type-label-sm transition-colors";
+  return (
+    <div role="group" aria-label="Category" className="-mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:px-0">
+      <button type="button" aria-pressed={value === ""} onClick={() => onChange("")} className={cn(chip, value === "" ? "border-line-selected bg-brand-subtle text-brand" : "border-line text-ink-secondary hover:bg-surface-low")}>
+        All
+      </button>
+      {creativeCategories.map((category) => (
+        <button key={category.slug} type="button" aria-pressed={value === category.slug} onClick={() => onChange(value === category.slug ? "" : category.slug)} className={cn(chip, value === category.slug ? "border-line-selected bg-brand-subtle text-brand" : "border-line text-ink-secondary hover:bg-surface-low")}>
+          {category.shortLabel}
+        </button>
+      ))}
     </div>
   );
 }
@@ -99,9 +111,9 @@ function Chip({ children, onRemove }: { children: ReactNode; onRemove: () => voi
 
 const SORT_LABELS: Record<ArtistSearchSort, string> = {
   best: "Best match",
-  rating: "Rating",
-  price_low: "Price: low to high",
-  price_high: "Price: high to low",
+  rating: "Highest rated",
+  price_low: "Price low to high",
+  price_high: "Price high to low",
   newest: "Newest",
 };
 
@@ -111,48 +123,93 @@ export function resetExplorePrefillForTests() {
   prefilledExplore = false;
 }
 
+export const SEARCH_DEBOUNCE_MS = 350;
+export const SEARCH_MIN_CHARS = 2;
+
+/** The same artist never appears twice, even if a page boundary shifts between requests. */
+function uniqueItems(pages: { items: ArtistCardDto[] }[]): ArtistCardDto[] {
+  const seen = new Set<string>();
+  return pages.flatMap((page) => page.items).filter((item) => (seen.has(item.id) ? false : (seen.add(item.id), true)));
+}
+
 export function ExplorePage() {
   usePageMeta("Explore artists & creative services", "Search and filter creative talent by category, city, price and availability across India.");
   const { query, navigate, pathname } = useRouter();
+  const { viewer, gigs } = useMarketplace();
   const online = useOnline();
+  // The address bar is the only source of truth. Everything below reads from it and writes to it.
   const filters = useMemo(() => searchFiltersFromQuery(query), [query]);
   const [text, setText] = useState(filters.q);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const { facets } = useSearchFacets();
-  const search = useArtistSearch(useMemo(() => toSearchInput(filters), [filters]));
-  const cities = facets?.cities.length ? facets.cities.map((item) => item.city) : indianCities;
+  const prefill = useClientPrefill();
+  const search = useSearchArtists(useMemo(() => toSearchInput(filters), [filters]));
+  const items = useMemo(() => uniqueItems(search.data?.pages ?? []), [search.data]);
 
-  useEffect(() => setText(filters.q), [filters.q]);
+  // Home city first, then the bundled list.
+  const homeCity = prefill?.city || (viewer?.activeRole === "client" ? viewer.city : "") || "";
+  const cities = useMemo(() => [...new Set([homeCity, filters.city, ...indianCities].filter(Boolean))], [homeCity, filters.city]);
+
+  const go = (patch: Partial<SearchFilters>, replace = false) => navigate(`${pathname}${searchFiltersToQuery({ ...filters, ...patch })}`, { replace });
+  const set = (patch: Partial<SearchFilters>) => go(patch);
+  // A pending typed search must apply to the filters as they are when it fires, not when it was scheduled.
+  const goLatest = useRef(go);
+  goLatest.current = go;
+
+  // Typing waits 350ms and needs 2 characters. Typed searches replace the current history entry,
+  // so Back returns to the last deliberate choice instead of stepping through keystrokes.
+  const pushedQuery = useRef(filters.q);
+  useEffect(() => {
+    if (filters.q !== pushedQuery.current) {
+      pushedQuery.current = filters.q;
+      setText(filters.q);
+    }
+  }, [filters.q]);
+  useEffect(() => {
+    const typed = text.trim();
+    if (typed === filters.q || (typed.length > 0 && typed.length < SEARCH_MIN_CHARS)) return;
+    const timer = setTimeout(() => {
+      pushedQuery.current = typed;
+      goLatest.current({ q: typed }, true);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, filters.q]);
 
   // A client who finished onboarding lands on their own city and categories. Applied once per
   // session and only to an empty address, so "Clear all" and shared links keep working.
-  const prefill = useClientPrefill();
   useEffect(() => {
     if (!prefill || prefilledExplore || query.toString()) return;
     prefilledExplore = true;
     const category = prefillCategory(prefill);
     if (!category && !prefill.city) return;
-    navigate(`${pathname}${searchFiltersToQuery({ ...filters, city: prefill.city, category })}`, { replace: true });
+    go({ city: prefill.city, category }, true);
   }, [prefill]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const set = (patch: Partial<SearchFilters>) => navigate(`${pathname}${searchFiltersToQuery({ ...filters, ...patch })}`, { replace: true });
   const clearAll = () => {
     setText("");
-    navigate(pathname, { replace: true });
+    pushedQuery.current = "";
+    navigate(pathname);
   };
   const onSearch = (e: FormEvent) => {
     e.preventDefault();
-    set({ q: text.trim() });
+    const typed = text.trim();
+    if (typed.length === 0 || typed.length >= SEARCH_MIN_CHARS) {
+      pushedQuery.current = typed;
+      go({ q: typed });
+    }
   };
 
   const count = activeSearchFilterCount(filters);
-  const total = search.approximateCount;
+  const total = search.data?.pages[0]?.approximateCount ?? null;
   const totalLabel = total === null ? "" : total >= ARTIST_SEARCH_COUNT_CAP ? `${ARTIST_SEARCH_COUNT_CAP}+` : String(total);
   const noun = total === 1 ? "artist" : "artists";
   const filtered = count > 0 || Boolean(filters.q);
+  const errorMessage = search.error ? toUserMessage(search.error, "We couldn't load artists. Check your connection and try again.") : "";
+  const showPostCta = !viewer || (viewer.activeRole === "client" && !gigs.some((gig) => gig.clientId === viewer.id));
+  const announcement = search.isPending ? "Loading artists" : search.isError && !items.length ? "" : `${totalLabel || items.length} ${noun} found${filters.q ? ` for ${filters.q}` : ""}`;
 
   return (
-    <main id="main-content" className="page-container space-y-6 py-8 lg:py-10">
+    <main id="main-content" className={cn("page-container space-y-6 py-8 lg:py-10", showPostCta && "pb-28 lg:pb-10")}>
       <div className="space-y-2">
         <h1 className="type-h1 text-ink-strong">Explore artists</h1>
         <p className="type-body text-ink-secondary">Search by name, craft, service or city. Every result has a portfolio and clear pricing or quotation terms.</p>
@@ -160,43 +217,46 @@ export function ExplorePage() {
 
       {!online && (
         <NoticeBanner tone="warning" title="You're offline">
-          {search.items.length ? "Showing the artists we loaded earlier. New searches will work when you're back online." : "Searching needs a connection. We'll try again when you're back online."}
+          {items.length ? "Showing the artists we loaded earlier. New searches will work when you're back online." : "Searching needs a connection. We'll try again when you're back online."}
         </NoticeBanner>
       )}
 
-      <form onSubmit={onSearch} role="search" className="flex gap-2">
-        <div className="relative flex-1">
-          <MagnifyingGlass size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-secondary" aria-hidden />
-          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Artist name, tagline or style" aria-label="Search artists" maxLength={80} className="h-11 pl-10" />
+      <form onSubmit={onSearch} role="search" aria-label="Search and filter artists" className="space-y-4">
+        <div className="flex gap-2">
+          <div className="relative flex-1">
+            <MagnifyingGlass size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-secondary" aria-hidden />
+            <Input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Artist name, tagline or style" aria-label="Search artists" maxLength={80} className="h-11 pl-10" />
+          </div>
+          <Button type="submit" className="h-11">
+            Search
+          </Button>
+          <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+            <SheetTrigger asChild>
+              <Button type="button" variant="outline" className="h-11 lg:hidden" aria-label={`Filters${count ? `, ${count} active` : ""}`}>
+                <Faders aria-hidden />
+                <span className="hidden sm:inline">Filters</span>
+                {count > 0 && <Badge className="ml-1 h-5 px-1.5">{count}</Badge>}
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="bottom" className="max-h-[85vh] overflow-y-auto rounded-t-2xl">
+              <SheetHeader>
+                <SheetTitle className="text-left">Filters</SheetTitle>
+              </SheetHeader>
+              <div className="py-4">
+                <FilterFields f={filters} set={set} cities={cities} />
+              </div>
+              <SheetFooter className="sticky bottom-0 flex-row gap-2 bg-surface pt-2">
+                <Button type="button" variant="outline" className="flex-1" onClick={clearAll}>
+                  Clear all
+                </Button>
+                <Button type="button" className="flex-1" onClick={() => setSheetOpen(false)}>
+                  {total === null ? "Show artists" : `Show ${totalLabel} ${noun}`}
+                </Button>
+              </SheetFooter>
+            </SheetContent>
+          </Sheet>
         </div>
-        <Button type="submit" className="h-11">
-          Search
-        </Button>
-        <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-          <SheetTrigger asChild>
-            <Button variant="outline" className="h-11 lg:hidden" aria-label={`Filters${count ? `, ${count} active` : ""}`}>
-              <Faders aria-hidden />
-              <span className="hidden sm:inline">Filters</span>
-              {count > 0 && <Badge className="ml-1 h-5 px-1.5">{count}</Badge>}
-            </Button>
-          </SheetTrigger>
-          <SheetContent side="bottom" className="max-h-[85vh] overflow-y-auto rounded-t-2xl">
-            <SheetHeader>
-              <SheetTitle className="text-left">Filters</SheetTitle>
-            </SheetHeader>
-            <div className="py-4">
-              <FilterFields f={filters} set={set} cities={cities} />
-            </div>
-            <SheetFooter className="sticky bottom-0 flex-row gap-2 bg-surface pt-2">
-              <Button variant="outline" className="flex-1" onClick={clearAll}>
-                Clear all
-              </Button>
-              <Button className="flex-1" onClick={() => setSheetOpen(false)}>
-                {total === null ? "Show artists" : `Show ${totalLabel} ${noun}`}
-              </Button>
-            </SheetFooter>
-          </SheetContent>
-        </Sheet>
+        <CategoryChips value={filters.category} onChange={(category) => set({ category })} />
       </form>
 
       <div className="flex gap-8">
@@ -216,8 +276,8 @@ export function ExplorePage() {
 
         <section className="min-w-0 flex-1 space-y-4" aria-label="Results">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="type-body-sm text-ink-secondary" aria-live="polite">
-              {search.loading ? "Loading artists…" : search.error ? "" : `${totalLabel} ${noun}${filters.q ? ` for “${filters.q}”` : ""}`}
+            <p className="type-body-sm text-ink-secondary" role="status" aria-live="polite">
+              {announcement}
             </p>
             <div className="flex items-center gap-2">
               <Label htmlFor="sort" className="type-body-sm text-ink-secondary">
@@ -238,35 +298,30 @@ export function ExplorePage() {
 
           {count > 0 && (
             <div className="flex flex-wrap gap-2">
-              {filters.category && <Chip onRemove={() => set({ category: "" })}>{categoryLabel(filters.category)}</Chip>}
               {filters.city && <Chip onRemove={() => set({ city: "" })}>{filters.city}</Chip>}
-              {filters.maxPriceInr && <Chip onRemove={() => set({ maxPriceInr: null })}>Up to ₹{filters.maxPriceInr.toLocaleString("en-IN")}</Chip>}
+              {filters.price && <Chip onRemove={() => set({ price: "" })}>{PRICE_BANDS.find((band) => band.value === filters.price)?.label}</Chip>}
               {filters.availableOn && <Chip onRemove={() => set({ availableOn: "" })}>Free on {formatDate(filters.availableOn)}</Chip>}
               {filters.eventType && <Chip onRemove={() => set({ eventType: "" })}>{EVENT_TYPE_OPTIONS.find((item) => item.value === filters.eventType)?.label ?? filters.eventType}</Chip>}
               {filters.minRating > 0 && <Chip onRemove={() => set({ minRating: defaultSearchFilters.minRating })}>{filters.minRating}+ rating</Chip>}
             </div>
           )}
 
-          {search.error && search.items.length === 0 ? (
-            <ErrorState title="We couldn't load artists" description={search.error} onRetry={search.retry} />
-          ) : search.loading ? (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-busy="true">
+          {search.isError && items.length === 0 ? (
+            <ErrorState title="We couldn't load artists" description={errorMessage} onRetry={() => void search.refetch()} />
+          ) : search.isPending ? (
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-busy="true" data-testid="results-skeleton">
               {Array.from({ length: 6 }).map((_, i) => (
                 <Skeleton key={i} className="h-80 rounded-xl" />
               ))}
             </div>
-          ) : search.items.length ? (
+          ) : items.length ? (
             <>
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {search.items.map((a) => (
-                  <ArtistCard key={a.id} artist={a} />
-                ))}
-              </div>
-              {search.loadMoreError && <ErrorState title="We couldn't load more artists" description={search.loadMoreError} onRetry={search.loadMore} />}
-              {search.hasMore && !search.loadMoreError && (
+              <ArtistGrid items={items} />
+              {search.isFetchNextPageError && <ErrorState title="We couldn't load more artists" description={errorMessage} onRetry={() => void search.fetchNextPage()} />}
+              {search.hasNextPage && !search.isFetchNextPageError && (
                 <div className="flex justify-center">
-                  <Button variant="outline" onClick={search.loadMore} disabled={search.loadingMore || !online}>
-                    {search.loadingMore ? "Loading…" : "Show more artists"}
+                  <Button variant="outline" onClick={() => void search.fetchNextPage()} disabled={search.isFetchingNextPage || !online}>
+                    {search.isFetchingNextPage ? "Loading…" : "Show more artists"}
                   </Button>
                 </div>
               )}
@@ -282,7 +337,7 @@ export function ExplorePage() {
             />
           )}
 
-          {!search.loading && search.items.length > 0 && (
+          {!search.isPending && items.length > 0 && (
             <div className="rounded-xl border border-line bg-surface-low p-5 text-center">
               <p className="type-body text-ink">Not finding the right fit?</p>
               <p className="type-body-sm text-ink-secondary">
@@ -295,6 +350,14 @@ export function ExplorePage() {
           )}
         </section>
       </div>
+
+      {showPostCta && (
+        <div className="pb-safe fixed inset-x-0 bottom-0 z-header border-t border-line bg-surface/95 px-4 py-3 backdrop-blur lg:hidden">
+          <Button asChild className="w-full">
+            <Link to="/client/gigs/new">Post a gig</Link>
+          </Button>
+        </div>
+      )}
     </main>
   );
 }

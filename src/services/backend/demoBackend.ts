@@ -1394,7 +1394,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     async searchArtists(input) {
       const snapshot = buildSnapshot(load());
       const sortMap: Record<string, ArtistSort> = { best: "relevance", rating: "rating", price_low: "price_asc", price_high: "price_desc", newest: "recommended" };
-      const matches = filterArtists(snapshot.artists, snapshot.reviews, {
+      const priced = filterArtists(snapshot.artists, snapshot.reviews, {
         ...defaultArtistFilters,
         q: input.q ?? "",
         category: input.category ?? "",
@@ -1403,6 +1403,12 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         availableOn: input.availableOn ?? "",
         minRating: input.minRating ?? 0,
         sort: sortMap[input.sort ?? "best"] ?? "relevance",
+      });
+      // Price bands overlap the artist's range, like the server's denormalised min/max.
+      const matches = priced.filter((artist) => {
+        if (input.minPricePaise === undefined) return true;
+        const top = artist.priceMaxInr ?? artist.startingPriceInr;
+        return top !== null && top * 100 >= input.minPricePaise;
       });
       const limit = Math.min(input.limit ?? ARTIST_SEARCH_MAX_LIMIT, ARTIST_SEARCH_MAX_LIMIT);
       const offset = input.cursor ? Math.max(0, Number.parseInt(input.cursor, 10) || 0) : 0;
