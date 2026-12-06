@@ -407,7 +407,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     if (!state.clientType) missing.push({ item: "clientType", label: "Who you are hiring for" });
     else if (CLIENT_TYPES_WITH_ORGANISATION.includes(state.clientType as ClientType) && !state.organisationName) missing.push({ item: "organisationName", label: "Organisation name" });
     if (!state.city) missing.push({ item: "city", label: "Your city" });
-    if (!state.termsAccepted) missing.push({ item: "terms", label: "Accept the Terms and Privacy Policy" });
+    if (!state.termsAccepted) missing.push({ item: "terms", label: "Accept the Terms, Privacy Policy and Client Agreement" });
     return missing;
   }
   function clientProgress(db: DemoDatabase, viewer: UserAccount): ClientOnboardingProgress {
@@ -1181,6 +1181,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
             termsVersion: LEGAL_VERSIONS.terms,
             privacyVersion: LEGAL_VERSIONS.privacy,
             artistAgreementVersion: LEGAL_VERSIONS.artistAgreement,
+            clientAgreementVersion: LEGAL_VERSIONS.clientAgreement,
             adultConfirmed: true,
           };
         }
@@ -1889,9 +1890,15 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
             state.quickAnswers = next;
             state.firstEventDate = date;
           } else if (step === 5) {
-            if (data.acceptTerms !== true) bad("Accept the Terms and Privacy Policy to continue.");
+            if (data.acceptTerms !== true) bad("Accept the Terms, Privacy Policy and Client Agreement to continue.");
             state.termsAccepted = true;
-            viewer.legalConsents = { termsVersion: LEGAL_VERSIONS.terms, privacyVersion: LEGAL_VERSIONS.privacy, artistAgreementVersion: viewer.legalConsents?.artistAgreementVersion ?? "", adultConfirmed: true };
+            viewer.legalConsents = {
+              termsVersion: LEGAL_VERSIONS.terms,
+              privacyVersion: LEGAL_VERSIONS.privacy,
+              artistAgreementVersion: viewer.legalConsents?.artistAgreementVersion ?? "",
+              clientAgreementVersion: LEGAL_VERSIONS.clientAgreement,
+              adultConfirmed: true,
+            };
           }
           state.step = Math.max(state.step, step);
         }

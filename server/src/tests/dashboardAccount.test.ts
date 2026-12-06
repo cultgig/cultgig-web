@@ -5,6 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../app";
 import { indexModels } from "../models";
 import {
+  ApplicationModel,
+  BookingModel,
   ConversationModel,
   GigModel,
   InquiryModel,
@@ -220,7 +222,16 @@ describe("dashboard and account", () => {
   it("exports the caller's data and none of the other party's private fields", async () => {
     const pair = await seedPair();
     const stranger = await seedPair();
-    await UserModel.updateOne({ _id: pair.client._id }, { $set: { contactPhone: "+919000000001", city: "CLIENTCITY" } });
+    await UserModel.updateOne(
+      { _id: pair.client._id },
+      {
+        $set: {
+          contactPhone: "+919000000001",
+          city: "CLIENTCITY",
+          clientProfile: { displayName: "Riya Client", city: "CLIENTCITY", quickAnswers: { c2: ["music-and-bands"] } },
+        },
+      },
+    );
     await UserModel.updateOne({ _id: pair.artist._id }, { $set: { contactPhone: "+919000000002" } });
     const booking = await seedBooking(pair, "confirmed", soon(100), {
       cancelReason: "",
@@ -235,6 +246,28 @@ describe("dashboard and account", () => {
     await InquiryModel.create({
       artistId: pair.profile._id, clientId: pair.client._id, eventTitle: "Sangeet", eventType: "wedding", eventDate: "2027-01-10", city: "Mumbai",
       venue: "CLIENTVENUE", requirements: "CLIENTNEEDS", message: "CLIENTINQUIRY", status: "open", expiresAt: soon(48),
+    });
+    const clientGig = await GigModel.create({
+      clientId: pair.client._id,
+      title: "A private client gig",
+      category: "music-and-bands",
+      description: "A private gig description for the export.",
+      city: "Mumbai",
+      venueType: "indoor",
+      eventDate: "2027-01-10",
+      startTime: "18:00",
+      durationHours: 2,
+      budgetMinPaise: 100_000,
+      budgetMaxPaise: 200_000,
+      status: "open",
+      expiresAt: soon(24 * 10),
+    });
+    await ApplicationModel.create({
+      gigId: clientGig._id,
+      artistId: stranger.profile._id,
+      coverNote: "PRIVATE_APPLICANT_NOTE",
+      quotePaise: 150_000,
+      status: "submitted",
     });
     await ReviewModel.create({ bookingId: booking._id, artistId: pair.artist._id, clientId: pair.client._id, rating: 4, text: "Good set" });
     await PayoutMethodModel.create({ userId: pair.artist._id, kind: "upi", ciphertext: "SECRETCIPHER", iv: "SECRETIV", authTag: "SECRETTAG", masked: "••••@bank" });
@@ -260,7 +293,74 @@ describe("dashboard and account", () => {
     expect(JSON.stringify(clientData)).toContain("CLIENTINQUIRY");
     expect(JSON.stringify(clientData)).not.toContain("MYTYPED");
     expect(clientData.bookings[0]).not.toHaveProperty("payoutPaise");
+    expect(clientData.account.clientProfile).toBeDefined();
+    expect(clientData.applicationsReceived).toMatchObject([{ gigId: String(clientGig._id), status: "submitted", quotePaise: 150_000 }]);
+    expect(JSON.stringify(clientData)).not.toContain("PRIVATE_APPLICANT_NOTE");
     expect(await ConversationModel.countDocuments()).toBe(1);
+  });
+
+  it("closes and redacts client gigs on deletion without deleting another artist's application or reply", async () => {
+    const pair = await seedPair();
+    await UserModel.updateOne(
+      { _id: pair.client._id },
+      { $set: { clientProfile: { displayName: "Riya Client", city: "Mumbai", quickAnswers: { c2: ["music-and-bands"] } } } },
+    );
+    const gig = await GigModel.create({
+      clientId: pair.client._id,
+      title: "Riya's private event",
+      category: "music-and-bands",
+      description: "Personal event details that should be removed.",
+      city: "Mumbai",
+      venueType: "indoor",
+      eventDate: "2027-01-10",
+      startTime: "18:00",
+      durationHours: 2,
+      budgetMinPaise: 100_000,
+      budgetMaxPaise: 200_000,
+      status: "open",
+      expiresAt: soon(24 * 10),
+    });
+    const application = await ApplicationModel.create({
+      gigId: gig._id,
+      artistId: pair.profile._id,
+      coverNote: "Artist-owned application content",
+      quotePaise: 150_000,
+      status: "submitted",
+    });
+    await InquiryModel.create({
+      artistId: pair.profile._id,
+      clientId: pair.client._id,
+      eventTitle: "Private inquiry",
+      eventType: "wedding",
+      eventDate: "2027-01-10",
+      city: "Mumbai",
+      message: "Remove my inquiry",
+      status: "open",
+      expiresAt: soon(48),
+    });
+    const booking = await seedBooking(pair, "completed", soon(-24));
+    const review = await ReviewModel.create({
+      bookingId: booking._id,
+      artistId: pair.artist._id,
+      clientId: pair.client._id,
+      rating: 5,
+      text: "Client-owned review text",
+      artistReply: "Artist-owned reply",
+    });
+
+    expect((await rpc(pair.client.clerkUserId, "deleteAccount")).status).toBe(200);
+    const [closedGig, retainedApplication, redactedReview, deletedClient] = await Promise.all([
+      GigModel.findById(gig._id).lean().exec(),
+      ApplicationModel.findById(application._id).lean().exec(),
+      ReviewModel.findById(review._id).lean().exec(),
+      UserModel.findById(pair.client._id).lean().exec(),
+    ]);
+    expect(closedGig).toMatchObject({ status: "closed", title: "Removed at client's request", description: "", city: "" });
+    expect(retainedApplication).toMatchObject({ status: "declined", coverNote: "Artist-owned application content" });
+    expect(redactedReview).toMatchObject({ text: "", artistReply: "Artist-owned reply" });
+    expect(deletedClient?.clientProfile).toBeUndefined();
+    expect(await InquiryModel.countDocuments({ clientId: pair.client._id })).toBe(0);
+    expect(await BookingModel.findById(booking._id).lean()).not.toBeNull();
   });
 
   it("clears the phone and city when an account is deleted", async () => {

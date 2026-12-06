@@ -76,6 +76,7 @@ function mapViewer(user: Doc): MarketplaceSnapshot["viewer"] {
       termsVersion: stringOf(consents.termsVersion),
       privacyVersion: stringOf(consents.privacyVersion),
       artistAgreementVersion: stringOf(consents.artistAgreementVersion),
+      clientAgreementVersion: stringOf(consents.clientAgreementVersion),
       adultConfirmed: Boolean(dateOf(consents.adultConfirmedAt)),
     },
     authProvider: "clerk",

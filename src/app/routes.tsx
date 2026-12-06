@@ -123,6 +123,7 @@ const routes: RouteDef[] = [
   { path: "/terms", render: () => <LegalDocumentPage kind="terms" /> },
   { path: "/privacy", render: () => <LegalDocumentPage kind="privacy" /> },
   { path: "/refund-policy", render: () => <LegalDocumentPage kind="refunds" /> },
+  { path: "/client-agreement", render: () => <LegalDocumentPage kind="client-agreement" /> },
   { path: "/community-guidelines", render: () => <LegalDocumentPage kind="community-guidelines" /> },
   { path: "/artist-agreement", render: () => <LegalDocumentPage kind="artist-agreement" /> },
   { path: "/eligibility", render: () => <LegalDocumentPage kind="eligibility" /> },

@@ -1,10 +1,20 @@
 import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { DomainError } from "../../lib/errors";
-import { ArtistProfileModel, BookingModel, MediaAssetModel, PayoutMethodModel, PayoutModel } from "../../models/Marketplace";
+import {
+  ArtistProfileModel,
+  BookingModel,
+  GigModel,
+  InquiryModel,
+  MediaAssetModel,
+  PayoutMethodModel,
+  PayoutModel,
+  ReviewModel,
+} from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
 import { LEGAL_VERSIONS } from "../../../../src/domain/legalVersions.js";
 import type { AuthenticatedUser, MarketplaceRole } from "../../middleware/auth";
+import { closeClientWork } from "../account/settings";
 
 const activeBookingStatuses = ["awaiting_payment", "confirmed", "in_progress", "completion_pending"] as const;
 const unpaidPayoutStatuses = ["held", "releasable", "released", "pending_manual", "failed"] as const;
@@ -70,41 +80,53 @@ export async function setActiveRole(user: AuthenticatedUser, role: MarketplaceRo
 
 export async function acceptTerms(
   user: AuthenticatedUser,
-  versions: { termsVersion: string; privacyVersion: string; artistAgreementVersion: string; adultConfirmed: boolean },
+  versions: {
+    termsVersion: string;
+    privacyVersion: string;
+    artistAgreementVersion: string;
+    clientAgreementVersion: string;
+    adultConfirmed: boolean;
+  },
 ) {
   if (
     versions.termsVersion !== LEGAL_VERSIONS.terms
     || versions.privacyVersion !== LEGAL_VERSIONS.privacy
-    || versions.artistAgreementVersion !== LEGAL_VERSIONS.artistAgreement
+    || (user.roles.includes("artist") && versions.artistAgreementVersion !== LEGAL_VERSIONS.artistAgreement)
+    || (user.roles.includes("client") && versions.clientAgreementVersion !== LEGAL_VERSIONS.clientAgreement)
     || versions.adultConfirmed !== true
   ) {
     throw new DomainError("invalid_input", "Review the current legal documents and confirm that you are 18 or older.");
   }
-  return stampConsents(user, true, versions);
+  return stampConsents(user, versions);
 }
 
 /**
- * Clients accept the Terms and Privacy Policy only. The artist agreement is never
- * stamped for them, so a client who later becomes an artist still has to accept it.
+ * Client onboarding only accepts the client documents; an artist agreement is never
+ * stamped for a client who may enable the artist role later.
  */
 export async function acceptClientTerms(
   user: AuthenticatedUser,
-  versions: { termsVersion: string; privacyVersion: string; adultConfirmed: boolean },
+  versions: { termsVersion: string; privacyVersion: string; clientAgreementVersion: string; adultConfirmed: boolean },
 ) {
   if (
     versions.termsVersion !== LEGAL_VERSIONS.terms
     || versions.privacyVersion !== LEGAL_VERSIONS.privacy
+    || versions.clientAgreementVersion !== LEGAL_VERSIONS.clientAgreement
     || versions.adultConfirmed !== true
   ) {
     throw new DomainError("invalid_input", "Review the current legal documents and confirm that you are 18 or older.");
   }
-  return stampConsents(user, false, { ...versions, artistAgreementVersion: "" });
+  return stampConsents(user, versions);
 }
 
 async function stampConsents(
   user: AuthenticatedUser,
-  includeArtistAgreement: boolean,
-  versions: { termsVersion: string; privacyVersion: string; artistAgreementVersion: string },
+  versions: {
+    termsVersion: string;
+    privacyVersion: string;
+    artistAgreementVersion?: string;
+    clientAgreementVersion?: string;
+  },
 ) {
   const acceptedAt = new Date();
   const updated = await UserModel.findOneAndUpdate(
@@ -116,8 +138,11 @@ async function stampConsents(
         "consents.adultConfirmedAt": acceptedAt,
         "consents.termsVersion": versions.termsVersion,
         "consents.privacyVersion": versions.privacyVersion,
-        ...(includeArtistAgreement
+        ...(versions.artistAgreementVersion
           ? { "consents.artistAgreementAt": acceptedAt, "consents.artistAgreementVersion": versions.artistAgreementVersion }
+          : {}),
+        ...(versions.clientAgreementVersion
+          ? { "consents.clientAgreementAt": acceptedAt, "consents.clientAgreementVersion": versions.clientAgreementVersion }
           : {}),
       },
     },
@@ -146,6 +171,34 @@ export async function deleteAccount(
     throw new DomainError("conflict", "Resolve active bookings and unpaid payouts before deleting your account.");
   }
 
+  if (user.roles.includes("client")) {
+    await closeClientWork(userObjectId);
+    await Promise.all([
+      GigModel.updateMany(
+        { clientId: userObjectId },
+        {
+          $set: {
+            title: "Removed at client's request",
+            category: "",
+            secondaryCategories: [],
+            description: "",
+            city: "",
+            eventDate: "",
+            venueArea: "",
+            requirements: "",
+            deliverables: "",
+            specialInstructions: "",
+            references: "",
+            equipmentAndSpaceNotes: "",
+          },
+          $unset: { budgetMinPaise: 1, budgetMaxPaise: 1 },
+        },
+      ).exec(),
+      InquiryModel.deleteMany({ clientId: userObjectId }).exec(),
+      ReviewModel.updateMany({ clientId: userObjectId }, { $set: { text: "" } }).exec(),
+    ]);
+  }
+
   await ArtistProfileModel.updateMany(
     { userId: userObjectId },
     { $set: { status: "paused", publishedAt: null } },
@@ -157,7 +210,10 @@ export async function deleteAccount(
   await PayoutMethodModel.deleteOne({ userId: userObjectId }).exec();
   await UserModel.updateOne(
     { _id: userObjectId, status: "active" },
-    { $set: { status: "deleted", email: "", name: "", avatarUrl: "", city: "", contactPhone: "", roles: [] } },
+    {
+      $set: { status: "deleted", email: "", name: "", avatarUrl: "", city: "", contactPhone: "", roles: [] },
+      $unset: { clientProfile: 1 },
+    },
   ).exec();
   await deleteClerkUser(user.clerkUserId);
   return { deleted: true };

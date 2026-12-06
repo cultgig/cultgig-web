@@ -129,11 +129,15 @@ describe("client onboarding", () => {
     expect(user.clientProfile.phone).toBeUndefined();
   });
 
-  it("stamps terms and privacy but not the artist agreement", async () => {
+  it("stamps client terms and agreement but not the artist agreement", async () => {
     const headers = await newClient();
     await through(headers, 5);
     const user = await UserModel.findOne({ clerkUserId: "clerk_client_1" }).lean<any>().exec();
-    expect(user.consents).toMatchObject({ termsVersion: LEGAL_VERSIONS.terms, privacyVersion: LEGAL_VERSIONS.privacy });
+    expect(user.consents).toMatchObject({
+      termsVersion: LEGAL_VERSIONS.terms,
+      privacyVersion: LEGAL_VERSIONS.privacy,
+      clientAgreementVersion: LEGAL_VERSIONS.clientAgreement,
+    });
     expect(user.consents.adultConfirmedAt).toBeInstanceOf(Date);
     expect(user.consents.artistAgreementAt ?? null).toBeNull();
     expect(user.consents.artistAgreementVersion ?? "").toBe("");

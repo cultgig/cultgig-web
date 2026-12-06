@@ -150,7 +150,7 @@ export async function deactivationBlockers(userId: Types.ObjectId, roles: string
   return blockers;
 }
 
-async function closeClientWork(userId: Types.ObjectId): Promise<void> {
+export async function closeClientWork(userId: Types.ObjectId): Promise<void> {
   const gigs = await GigModel.find({ clientId: userId, status: trusted({ $in: LIVE_GIG_STATUSES }) })
     .select("title")
     .limit(GIG_LIMIT)

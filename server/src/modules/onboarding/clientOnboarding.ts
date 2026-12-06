@@ -15,7 +15,7 @@ import {
   CLIENT_CITY_CHOICES,
   type ClientType,
 } from "../../../../src/domain/clientOnboardingQuestions";
-import { currentLegalConsent, LEGAL_VERSIONS } from "../../../../src/domain/legalVersions.js";
+import { LEGAL_VERSIONS } from "../../../../src/domain/legalVersions.js";
 import { ONBOARDING_CATEGORIES } from "../../../../src/domain/onboardingQuestions";
 import { DomainError } from "../../lib/errors";
 import type { AuthenticatedUser } from "../../middleware/auth";
@@ -49,7 +49,7 @@ const lookingStep = z.object({
   budgetBand: z.enum(CLIENT_BUDGET_BANDS).optional(),
   firstEventDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid date.").optional().or(z.literal("")),
 }).strict();
-const termsStep = z.object({ acceptTerms: z.literal(true, { error: "Accept the Terms and Privacy Policy to continue." }), adultConfirmed: z.literal(true).optional() }).strict();
+const termsStep = z.object({ acceptTerms: z.literal(true, { error: "Accept the Terms, Privacy Policy and Client Agreement to continue." }), adultConfirmed: z.literal(true).optional() }).strict();
 
 export const clientOnboardingInput = z.object({
   step: z.number().int().min(1).max(TOTAL_STEPS).optional(),
@@ -107,9 +107,9 @@ function aboutIsValid(profile: Rec): boolean {
 
 function termsAccepted(user: Rec): boolean {
   const consents = asRec(user.consents);
-  const current = currentLegalConsent(true);
-  return consents.termsVersion === current.termsVersion
-    && consents.privacyVersion === current.privacyVersion
+  return consents.termsVersion === LEGAL_VERSIONS.terms
+    && consents.privacyVersion === LEGAL_VERSIONS.privacy
+    && consents.clientAgreementVersion === LEGAL_VERSIONS.clientAgreement
     && Boolean(consents.termsAt)
     && Boolean(consents.adultConfirmedAt);
 }
@@ -130,7 +130,7 @@ function missingForGate(user: Rec) {
     missing.push({ item: "organisationName", label: "Organisation name" });
   }
   if (!str(profile.city).trim()) missing.push({ item: "city", label: "Your city" });
-  if (!termsAccepted(user)) missing.push({ item: "terms", label: "Accept the Terms and Privacy Policy" });
+  if (!termsAccepted(user)) missing.push({ item: "terms", label: "Accept the Terms, Privacy Policy and Client Agreement" });
   return missing;
 }
 
@@ -218,7 +218,12 @@ async function applyStep(user: AuthenticatedUser, step: number, data: unknown) {
     }
     case 5:
       parse(termsStep, data);
-      await acceptClientTerms(user, { termsVersion: LEGAL_VERSIONS.terms, privacyVersion: LEGAL_VERSIONS.privacy, adultConfirmed: true });
+      await acceptClientTerms(user, {
+        termsVersion: LEGAL_VERSIONS.terms,
+        privacyVersion: LEGAL_VERSIONS.privacy,
+        clientAgreementVersion: LEGAL_VERSIONS.clientAgreement,
+        adultConfirmed: true,
+      });
       break;
     default:
       invalidInput("Choose an onboarding step from 1 to 5.");

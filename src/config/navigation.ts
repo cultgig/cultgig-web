@@ -39,7 +39,7 @@ export const footerColumns: FooterColumn[] = [
       { label: "For businesses & hosts", path: "/for-businesses" },
       { label: "How Cultgig works", path: "/how-it-works" },
       { label: "Planning guides", path: "/guides" },
-      { label: "Client agreement", path: "/legal/client-agreement" },
+      { label: "Client agreement", path: "/client-agreement" },
     ],
   },
   {

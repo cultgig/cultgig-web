@@ -540,6 +540,9 @@ const paymentSchema = new Schema({
   bookingId: { type: objectId, ref: "Booking", required: true },
   razorpayOrderId: { type: String, required: true, trim: true, maxlength: 128 },
   razorpayPaymentId: { type: String, default: "", maxlength: 128 },
+  termsVersion: { type: String, default: "", maxlength: 40 },
+  refundPolicyVersion: { type: String, default: "", maxlength: 40 },
+  consentAcceptedAt: { type: Date, default: null },
   amountPaise: derivedPaiseField,
   /** `captured` means money arrived but the booking was not confirmed with it (see `flagReason`). */
   status: { type: String, enum: ["created", "pending", "authorized", "captured", "paid", "failed", "refund_pending", "refunded"], required: true },

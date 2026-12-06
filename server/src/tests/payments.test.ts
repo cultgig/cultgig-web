@@ -22,6 +22,7 @@ import {
 } from "../models/Marketplace";
 import { runDueJobs } from "../modules/jobs";
 import { istDateOnly } from "../../../src/domain/availability";
+import { LEGAL_VERSIONS } from "../../../src/domain/legalVersions.js";
 import { EMAIL_DAILY_LIMIT, processPendingNotificationEmails, setNotificationEmailAutoDispatchForTests, setNotificationEmailSenderForTests } from "../modules/notifications";
 import { RazorpayError, type RazorpayGateway, type RazorpayPaymentEntity } from "../modules/payments/gateway";
 import { reconcilePayments } from "../modules/payments/reconcile";
@@ -176,7 +177,13 @@ describe("payments", () => {
       expect(response.status).toBe(200);
       expect(response.body.data).toEqual({ orderId: expect.any(String), amountPaise: TOTAL, currency: "INR", keyId: "rzp_test_cultgig" });
       expect(razorpay.state.orderRequests).toEqual([{ amountPaise: TOTAL, receipt: id, notes: { bookingId: id } }]);
-      expect(await paymentFor(response.body.data.orderId)).toMatchObject({ amountPaise: TOTAL, status: "pending" });
+      expect(await paymentFor(response.body.data.orderId)).toMatchObject({
+        amountPaise: TOTAL,
+        status: "pending",
+        termsVersion: LEGAL_VERSIONS.terms,
+        refundPolicyVersion: LEGAL_VERSIONS.refunds,
+        consentAcceptedAt: expect.any(Date),
+      });
       expect((await reload(booking._id)).paymentStatus).toBe("pending");
     });
 

@@ -106,7 +106,7 @@ function payloadFor(step: number, d: Draft): { data?: Record<string, unknown>; e
       return { errors, data: { categories: d.categories, ...(d.budgetBand ? { budgetBand: d.budgetBand } : {}), ...(d.firstEventDate ? { firstEventDate: d.firstEventDate } : {}) } };
     }
     default:
-      if (!d.accepted) errors.accepted = "Accept the Terms and Privacy Policy to continue.";
+      if (!d.accepted) errors.accepted = "Accept the Terms, Privacy Policy and Client Agreement to continue.";
       return Object.keys(errors).length ? { errors } : { errors, data: { acceptTerms: true } };
   }
 }
@@ -378,6 +378,10 @@ export function ClientOnboardingPage() {
                 and{" "}
                 <Link to="/privacy" target="_blank" className="underline">
                   Privacy Policy
+                </Link>
+                {" "}and the{" "}
+                <Link to="/client-agreement" target="_blank" className="underline">
+                  Client Agreement
                 </Link>
                 .
               </span>

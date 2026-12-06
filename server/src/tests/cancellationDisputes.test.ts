@@ -149,7 +149,7 @@ describe("cancellation, disputes and the staff area", () => {
   describe("refund table", () => {
     it.each([
       { name: "client, 7 days or more", by: "client", startsIn: 8 * DAY, refund: 200_000, strike: false },
-      { name: "client, 2 to 7 days", by: "client", startsIn: 4 * DAY, refund: 100_000, strike: false },
+      { name: "client, 2 days or more but under 7 days", by: "client", startsIn: 4 * DAY, refund: 100_000, strike: false },
       { name: "client, under 2 days", by: "client", startsIn: DAY, refund: 0, strike: false },
       { name: "artist, any time", by: "artist", startsIn: DAY, refund: 210_000, strike: true },
     ])("$name", async ({ by, startsIn, refund, strike }) => {

@@ -134,16 +134,22 @@ function Checkout({ booking, onSettled }: { booking: BookingDetails; onSettled: 
         {payable && showGuide && <FirstBookingGuide onDismiss={dismissGuide} />}
 
         {payable && (
-          <Button
-            className="w-full"
-            size="lg"
-            disabled={!canPayOnline || inProgress || showGuide}
-            aria-busy={inProgress}
-            onClick={() => void checkout.pay()}
-          >
-            <LockSimple aria-hidden />
-            {phase === "starting" ? "Preparing secure checkout…" : phase === "confirming" ? "Confirming your payment…" : checkout.canRetry ? `Try again · ${formatPaise(netPaise)}` : `Pay ${formatPaise(netPaise)}`}
-          </Button>
+          <>
+            <p className="type-caption text-ink-secondary">
+              By paying you accept the <Link to="/terms" className="underline underline-offset-2">Terms</Link> and the{" "}
+              <Link to="/refund-policy" className="underline underline-offset-2">cancellation policy</Link>.
+            </p>
+            <Button
+              className="w-full"
+              size="lg"
+              disabled={!canPayOnline || inProgress || showGuide}
+              aria-busy={inProgress}
+              onClick={() => void checkout.pay()}
+            >
+              <LockSimple aria-hidden />
+              {phase === "starting" ? "Preparing secure checkout…" : phase === "confirming" ? "Confirming your payment…" : checkout.canRetry ? `Try again · ${formatPaise(netPaise)}` : `Pay ${formatPaise(netPaise)}`}
+            </Button>
+          </>
         )}
 
         {checkout.canRetry && booking.paymentDueAt && !windowClosed && (

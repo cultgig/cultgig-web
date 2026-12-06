@@ -8,6 +8,29 @@ export interface CancellationRefund {
   artistStrike: boolean;
 }
 
+export const CANCELLATION_REFUND_THRESHOLDS = {
+  fullRefundDays: 7,
+  halfRefundDays: 2,
+} as const;
+
+export const CANCELLATION_REFUND_BANDS = [
+  {
+    when: `${CANCELLATION_REFUND_THRESHOLDS.fullRefundDays} days or more before the event`,
+    agreedAmount: "Full agreed amount",
+    serviceFee: "Not refunded",
+  },
+  {
+    when: `${CANCELLATION_REFUND_THRESHOLDS.halfRefundDays} days or more, but under ${CANCELLATION_REFUND_THRESHOLDS.fullRefundDays} days before the event`,
+    agreedAmount: "Half of the agreed amount",
+    serviceFee: "Not refunded",
+  },
+  {
+    when: `Less than ${CANCELLATION_REFUND_THRESHOLDS.halfRefundDays} days before the event`,
+    agreedAmount: "No refund",
+    serviceFee: "Not refunded",
+  },
+] as const;
+
 export function computeRefund(params: {
   cancelledBy: "client" | "artist";
   eventStartsAt: Date | string;
@@ -30,11 +53,11 @@ export function computeRefund(params: {
     };
   }
 
-  const sevenDaysMs = 7 * 24 * 60 * 60 * 1_000;
-  const twoDaysMs = 2 * 24 * 60 * 60 * 1_000;
-  const agreedRefundPaise = timeLeftMs >= sevenDaysMs
+  const fullRefundMs = CANCELLATION_REFUND_THRESHOLDS.fullRefundDays * 24 * 60 * 60 * 1_000;
+  const halfRefundMs = CANCELLATION_REFUND_THRESHOLDS.halfRefundDays * 24 * 60 * 60 * 1_000;
+  const agreedRefundPaise = timeLeftMs >= fullRefundMs
     ? params.fees.agreedPaise
-    : timeLeftMs >= twoDaysMs
+    : timeLeftMs >= halfRefundMs
       ? Math.floor(params.fees.agreedPaise / 2)
       : 0;
 
@@ -64,4 +87,4 @@ export function assertCanCancel(booking: { status: string; eventStartsAt: Date |
 
 /** One line for checkout. It mirrors `computeRefund`, which stays the rule that decides. */
 export const CANCELLATION_SUMMARY =
-  "Cancel 7 or more days before the event for a full refund of the agreed amount, 2 to 7 days for half, and under 2 days for none. The service fee isn't refunded if you cancel. If the artist cancels, you get everything back.";
+  `Cancel ${CANCELLATION_REFUND_THRESHOLDS.fullRefundDays} or more days before the event for a full refund of the agreed amount; from ${CANCELLATION_REFUND_THRESHOLDS.halfRefundDays} days up to under ${CANCELLATION_REFUND_THRESHOLDS.fullRefundDays} days for half; and under ${CANCELLATION_REFUND_THRESHOLDS.halfRefundDays} days for none. The service fee isn't refunded if you cancel. If the artist cancels, you get everything back.`;

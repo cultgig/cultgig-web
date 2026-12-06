@@ -77,7 +77,7 @@ describe("client onboarding page", () => {
 
     expect(await screen.findByRole("heading", { level: 2, name: "Terms" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^finish$/i }));
-    expect(await screen.findByText(/Accept the Terms and Privacy Policy/)).toBeInTheDocument();
+    expect(await screen.findByText(/Accept the Terms, Privacy Policy and Client Agreement/)).toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: /I am 18 or above/ }));
     await user.click(screen.getByRole("button", { name: /^finish$/i }));
     await waitFor(() => expect(address()).toBe("/client/dashboard"));

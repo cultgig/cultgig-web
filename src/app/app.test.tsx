@@ -110,6 +110,7 @@ describe("app routes", () => {
       ["/terms", "Terms & Conditions"],
       ["/privacy", "Privacy Policy"],
       ["/refund-policy", "Refund & Cancellation Policy"],
+      ["/client-agreement", "Client Agreement"],
       ["/community-guidelines", "Community Guidelines"],
       ["/artist-agreement", "Artist Agreement"],
       ["/contact", "Contact Cultgig"],

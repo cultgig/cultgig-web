@@ -4,6 +4,7 @@ import { assertPayable, chargeablePaise } from "../../../../src/domain/payments"
 import type { PaymentOrder, PaymentVerification } from "../../../../src/services/backend/types";
 import type { BookingLifecycleStatus, PaymentStatus } from "../../../../src/types/marketplace";
 import { env } from "../../config/env";
+import { LEGAL_VERSIONS } from "../../../../src/domain/legalVersions.js";
 import { DomainError } from "../../lib/errors";
 import { acquireLock, releaseLock } from "../../lib/lease";
 import { logger } from "../../lib/logger";
@@ -86,7 +87,14 @@ export async function createPaymentOrder(
       await PaymentModel.updateOne(
         { razorpayOrderId: orderId },
         {
-          $set: { status: "pending", pendingSince: now, lastReconciledAt: null },
+          $set: {
+            status: "pending",
+            pendingSince: now,
+            lastReconciledAt: null,
+            termsVersion: LEGAL_VERSIONS.terms,
+            refundPolicyVersion: LEGAL_VERSIONS.refunds,
+            consentAcceptedAt: now,
+          },
           $setOnInsert: { bookingId: booking._id, amountPaise },
         },
         { upsert: true, session, runValidators: true },
