@@ -117,7 +117,7 @@ function ConversationList({ threads, activeId, viewerId }: { threads: Conversati
   );
 }
 
-function ThreadView({ thread }: { thread: ConversationThread }) {
+function ThreadView({ thread, openOfferOnMount = false }: { thread: ConversationThread; openOfferOnMount?: boolean }) {
   const { viewer, run, bookings, backend } = useMarketplace();
   const { navigate } = useRouter();
   const [body, setBody] = useState("");
@@ -147,6 +147,11 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
   const history = sorted.filter((p) => p.id !== pending?.id);
   const today = todayDateOnly();
   const roundsExhausted = thread.proposals.length >= MAX_PROPOSAL_ROUNDS;
+  useEffect(() => {
+    if (!openOfferOnMount) return;
+    setComposer({ open: true, basis: latest });
+    navigate(`/messages/${thread.id}`, { replace: true });
+  }, [latest, navigate, openOfferOnMount, thread.id]);
   const dateUnavailable = Boolean(
     pending
     && proposalDateAvailable?.date === pending.eventDate
@@ -647,12 +652,14 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
 
 export default function MessagesPage({ conversationId }: { conversationId?: string }) {
   usePageMeta("Messages");
+  const { query } = useRouter();
   const { viewer, conversations, refresh } = useMarketplace();
   const poll = useCallback(async () => {
     if (!await refresh()) throw new Error("The message refresh failed.");
   }, [refresh]);
   usePollQuery(["conversation-list", viewer?.id ?? null], poll, 30_000, { enabled: Boolean(viewer) });
   const active = useMemo(() => conversations.find((c) => c.id === conversationId), [conversations, conversationId]);
+  const openOfferOnMount = query.get("compose") === "offer";
   if (!viewer) return null;
 
   if (conversationId && !active) {
@@ -682,7 +689,7 @@ export default function MessagesPage({ conversationId }: { conversationId?: stri
         </div>
         <div className={cn("min-h-0 min-w-0", !active && "hidden lg:flex lg:items-center lg:justify-center")}>
           {active ? (
-            <ThreadView key={active.id} thread={active} />
+            <ThreadView key={active.id} thread={active} openOfferOnMount={openOfferOnMount} />
           ) : (
             <div className="p-8 text-center">
               <ChatCircleText size={36} className="mx-auto text-ink-muted" aria-hidden />

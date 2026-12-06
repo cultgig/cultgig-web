@@ -289,7 +289,9 @@ describe("gigs and applications", () => {
     const thread = snap.conversations.find((c) => c.id === conversationId)!;
     expect(thread.proposals).toHaveLength(1);
     expect(thread.proposals[0]).toMatchObject({ version: 1, amountPaise: 4_000_000, proposedByUserId: "demo-artist-rhea" });
-    expect(snap.applications.find((a) => a.id === app.id)?.status).toBe("in_negotiation");
+    await b.market.sendMessage(conversationId, "Thanks for applying. Could you share a revised quote?");
+    const updated = await b.market.snapshot();
+    expect(updated.applications.find((a) => a.id === app.id)?.status).toBe("in_negotiation");
   });
 
   it("opens a thread on apply, lists the application and closes the offer on withdrawal", async () => {

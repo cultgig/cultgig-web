@@ -10,7 +10,9 @@ import {
 } from "../../../../src/domain/availability";
 import { findContactDetails } from "../../../../src/domain/masking";
 import { CLIENT_GIG_CONTACT_MESSAGE, createGigPatchSchema, gigPublishMissingFields } from "../../../../src/domain/gigPosting";
-import type { CategorySlug } from "../../../../src/types/marketplace";
+import type { ArtistCardDto } from "../../../../src/domain/artistSearch";
+import type { CategorySlug, EventGig, GigStatus } from "../../../../src/types/marketplace";
+import { toCard } from "../search/artistSearch";
 import { DomainError } from "../../lib/errors";
 import type { AuthenticatedUser } from "../../middleware/auth";
 import {
@@ -489,6 +491,342 @@ function toClientGig(gig: {
   [key: string]: unknown;
 }) {
   return { ...gig, id: String(gig._id), _id: undefined };
+}
+
+function toManagedGig(row: Record<string, unknown> & { _id: Types.ObjectId }): EventGig {
+  const date = (value: unknown) => value instanceof Date ? value.toISOString() : String(value ?? "");
+  const startTime = String(row.startTime ?? "19:00");
+  const durationHours = Number(row.durationHours ?? 0);
+  const budgetMin = typeof row.budgetMinPaise === "number" ? row.budgetMinPaise / 100 : null;
+  const budgetMax = typeof row.budgetMaxPaise === "number" ? row.budgetMaxPaise / 100 : null;
+  const venueType = ["indoor", "outdoor", "both", "online"].includes(String(row.venueType))
+    ? row.venueType as EventGig["venueType"]
+    : "indoor";
+  return {
+    id: String(row._id),
+    isSample: false,
+    clientId: String(row.clientId ?? ""),
+    clientDisplayName: "You",
+    clientType: "individual",
+    title: String(row.title ?? ""),
+    category: String(row.category ?? "") as CategorySlug,
+    secondaryCategories: Array.isArray(row.secondaryCategories) ? row.secondaryCategories as CategorySlug[] : [],
+    eventType: String(row.title ?? ""),
+    description: String(row.description ?? ""),
+    eventDate: String(row.eventDate ?? ""),
+    startTime,
+    endTime: String(row.endTime || endTime(startTime, durationHours)),
+    city: String(row.city ?? ""),
+    venueType,
+    headcount: typeof row.headcount === "number" ? row.headcount : undefined,
+    urgent: row.urgent === true,
+    venueArea: String(row.venueArea ?? ""),
+    workingMode: venueType === "online" ? "remote" : "on_site",
+    artistsNeeded: Number(row.artistsNeeded ?? row.headcount ?? 1),
+    durationSummary: String(row.durationSummary || `${durationHours} hours`),
+    requirements: String(row.requirements ?? ""),
+    deliverables: String(row.deliverables ?? ""),
+    specialInstructions: String(row.specialInstructions ?? ""),
+    references: String(row.references ?? ""),
+    equipmentAndSpaceNotes: String(row.equipmentAndSpaceNotes ?? ""),
+    budgetMode: "range",
+    budgetMinInr: budgetMin,
+    budgetMaxInr: budgetMax,
+    travelCovered: row.travelCovered === true,
+    applicationDeadline: date(row.expiresAt),
+    experiencePreference: String(row.experiencePreference ?? ""),
+    locationPreference: String(row.locationPreference ?? ""),
+    status: String(row.status) as GigStatus,
+    createdAt: date(row.createdAt),
+    updatedAt: date(row.updatedAt),
+  };
+}
+
+export interface ClientGigItem {
+  gig: EventGig;
+  applicationCount: number;
+  newApplicationCount: number;
+  shortlistedCount: number;
+}
+
+export interface ClientGigCounts {
+  draft: number;
+  open: number;
+  paused: number;
+  filled: number;
+  closed: number;
+}
+
+export interface ClientGigPage {
+  items: ClientGigItem[];
+  counts: ClientGigCounts;
+  nextCursor: string | null;
+}
+
+export interface ClientGigDetail {
+  gig: EventGig;
+  applicantSummary: { total: number; byStatus: Record<string, number> };
+}
+
+export interface GigApplicantItem {
+  applicationId: string;
+  status: string;
+  quotePaise: number;
+  coverNote: string;
+  submittedAt: string;
+  artist: ArtistCardDto;
+  matchReasons: string[];
+}
+
+export interface GigApplicantPage {
+  items: GigApplicantItem[];
+  nextCursor: string | null;
+}
+
+type GigApplicantSort = "best_match" | "lowest_quote" | "highest_rating" | "newest";
+type ApplicantSortKey = (number | string)[];
+
+function encodePageCursor(value: Record<string, unknown>): string {
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+}
+
+function decodePageCursor(cursor: string | undefined, expectedSort: GigApplicantSort | "gigs"): Record<string, unknown> | null {
+  if (!cursor) return null;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    if (!parsed || typeof parsed !== "object" || !("sort" in parsed) || parsed.sort !== expectedSort) throw new Error("Invalid cursor");
+    return parsed as Record<string, unknown>;
+  } catch {
+    throw new DomainError("invalid_input", "This list cursor is invalid. Refresh and try again.");
+  }
+}
+
+function compareApplicantKeys(left: ApplicantSortKey, right: ApplicantSortKey, sort: GigApplicantSort): number {
+  const directions = sort === "lowest_quote"
+    ? [1, -1, 1]
+    : sort === "highest_rating"
+      ? [-1, -1, 1]
+      : sort === "newest"
+        ? [-1, 1]
+        : [-1, -1, -1, 1];
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (a === b) continue;
+    return (a < b ? -1 : 1) * directions[index]!;
+  }
+  return left.length - right.length;
+}
+
+function applicantKey(item: GigApplicantItem, score: number, sort: GigApplicantSort): ApplicantSortKey {
+  const submittedAt = Date.parse(item.submittedAt) || 0;
+  if (sort === "lowest_quote") return [item.quotePaise, submittedAt, item.applicationId];
+  if (sort === "highest_rating") return [item.artist.ratingAvg, submittedAt, item.applicationId];
+  if (sort === "newest") return [submittedAt, item.applicationId];
+  return [score, item.artist.ratingAvg, submittedAt, item.applicationId];
+}
+
+function isAfterApplicantCursor(key: ApplicantSortKey, cursor: ApplicantSortKey, sort: GigApplicantSort): boolean {
+  return compareApplicantKeys(key, cursor, sort) > 0;
+}
+
+export async function listMyGigs(
+  user: AuthenticatedUser,
+  input: { status?: GigStatus; cursor?: string } = {},
+): Promise<ClientGigPage> {
+  const clientId = new Types.ObjectId(user.id);
+  const cursor = decodePageCursor(input.cursor, "gigs");
+  const after = cursor && typeof cursor.createdAt === "string" && typeof cursor.id === "string"
+    && Types.ObjectId.isValid(cursor.id)
+    ? {
+      $or: [
+        { createdAt: trusted({ $lt: new Date(cursor.createdAt) }) },
+        { createdAt: new Date(cursor.createdAt), _id: trusted({ $lt: new Types.ObjectId(cursor.id) }) },
+      ],
+    }
+    : null;
+  if (cursor && !after) throw new DomainError("invalid_input", "This gig list cursor is invalid. Refresh and try again.");
+  const [result] = await GigModel.aggregate<{
+    counts: { _id: GigStatus; count: number }[];
+    items: (Record<string, unknown> & { _id: Types.ObjectId; applicationCount: number; newApplicationCount: number; shortlistedCount: number })[];
+  }>([
+    { $match: { clientId } },
+    {
+      $facet: {
+        counts: [{ $group: { _id: "$status", count: { $sum: 1 } } }],
+        items: [
+          ...(input.status ? [{ $match: { status: input.status } }] : []),
+          ...(after ? [{ $match: after }] : []),
+          { $sort: { createdAt: -1, _id: -1 } },
+          { $limit: 21 },
+          {
+            $lookup: {
+              from: ApplicationModel.collection.name,
+              let: { gigId: "$_id" },
+              pipeline: [
+                { $match: { $expr: { $eq: ["$gigId", "$$gigId"] }, status: { $ne: "withdrawn" } } },
+                {
+                  $group: {
+                    _id: null,
+                    applicationCount: { $sum: 1 },
+                    newApplicationCount: { $sum: { $cond: [{ $eq: ["$status", "submitted"] }, 1, 0] } },
+                    shortlistedCount: { $sum: { $cond: [{ $eq: ["$status", "shortlisted"] }, 1, 0] } },
+                  },
+                },
+              ],
+              as: "applicantCounts",
+            },
+          },
+          {
+            $addFields: {
+              applicationCount: { $ifNull: [{ $arrayElemAt: ["$applicantCounts.applicationCount", 0] }, 0] },
+              newApplicationCount: { $ifNull: [{ $arrayElemAt: ["$applicantCounts.newApplicationCount", 0] }, 0] },
+              shortlistedCount: { $ifNull: [{ $arrayElemAt: ["$applicantCounts.shortlistedCount", 0] }, 0] },
+            },
+          },
+          { $project: { applicantCounts: 0 } },
+        ],
+      },
+    },
+  ]).exec();
+  const counts: ClientGigCounts = { draft: 0, open: 0, paused: 0, filled: 0, closed: 0 };
+  for (const row of result?.counts ?? []) counts[row._id] = row.count;
+  const page = result?.items ?? [];
+  const hasMore = page.length > 20;
+  const selected = page.slice(0, 20);
+  const last = selected.at(-1);
+  return {
+    items: selected.map((row) => ({
+      gig: toManagedGig(row),
+      applicationCount: row.applicationCount,
+      newApplicationCount: row.newApplicationCount,
+      shortlistedCount: row.shortlistedCount,
+    })),
+    counts,
+    nextCursor: hasMore && last
+      ? encodePageCursor({ sort: "gigs", createdAt: last.createdAt instanceof Date ? last.createdAt.toISOString() : String(last.createdAt), id: String(last._id) })
+      : null,
+  };
+}
+
+export async function getMyGig(user: AuthenticatedUser, gigId: string): Promise<ClientGigDetail> {
+  if (!Types.ObjectId.isValid(gigId)) throw new DomainError("not_found", "Gig not found.");
+  const [row] = await GigModel.aggregate<Record<string, unknown> & {
+    _id: Types.ObjectId;
+    applicantSummary: { _id: string; count: number }[];
+  }>([
+    { $match: { _id: new Types.ObjectId(gigId), clientId: new Types.ObjectId(user.id) } },
+    {
+      $lookup: {
+        from: ApplicationModel.collection.name,
+        let: { gigId: "$_id" },
+        pipeline: [
+          { $match: { $expr: { $eq: ["$gigId", "$$gigId"] }, status: { $ne: "withdrawn" } } },
+          { $group: { _id: "$status", count: { $sum: 1 } } },
+        ],
+        as: "applicantSummary",
+      },
+    },
+  ]).exec();
+  if (!row) throw new DomainError("not_found", "Gig not found.");
+  const byStatus: Record<string, number> = {
+    submitted: 0, shortlisted: 0, in_negotiation: 0, accepted: 0, declined: 0, withdrawn: 0,
+  };
+  for (const item of row.applicantSummary) byStatus[item._id] = item.count;
+  return {
+    gig: toManagedGig(row),
+    applicantSummary: { total: Object.values(byStatus).reduce((sum, count) => sum + count, 0), byStatus },
+  };
+}
+
+export async function listGigApplicants(
+  user: AuthenticatedUser,
+  input: { gigId: string; status?: string; sort?: GigApplicantSort; cursor?: string },
+): Promise<GigApplicantPage> {
+  if (!Types.ObjectId.isValid(input.gigId)) throw new DomainError("not_found", "Gig not found.");
+  const gig = await GigModel.findOne({ _id: new Types.ObjectId(input.gigId), clientId: new Types.ObjectId(user.id) })
+    .select("_id category city title budgetMinPaise budgetMaxPaise")
+    .lean()
+    .exec();
+  if (!gig) throw new DomainError("not_found", "Gig not found.");
+  const sort = input.sort ?? "best_match";
+  const cursor = decodePageCursor(input.cursor, sort);
+  const cursorValues = cursor?.key;
+  if (cursor && (!Array.isArray(cursorValues) || cursorValues.some((value) => typeof value !== "number" && typeof value !== "string"))) {
+    throw new DomainError("invalid_input", "This applicant list cursor is invalid. Refresh and try again.");
+  }
+  const rows = await ApplicationModel.aggregate<{
+    _id: Types.ObjectId;
+    status: string;
+    quotePaise: number;
+    coverNote: string;
+    createdAt: Date;
+    artist: Record<string, unknown>;
+  }>([
+    { $match: { gigId: gig._id, ...(input.status ? { status: input.status } : {}) } },
+    {
+      $lookup: {
+        from: ArtistProfileModel.collection.name,
+        localField: "artistId",
+        foreignField: "_id",
+        pipeline: [{
+          $project: {
+            slug: 1, displayName: 1, city: 1, primaryCategory: 1, secondaryCategories: 1,
+            quickAnswers: 1, serviceCities: 1, cover: 1, avatar: 1, minServicePricePaise: 1,
+            ratingAvg: 1, ratingCount: 1, completedBookings: 1, publishedAt: 1, responseStats: 1,
+          },
+        }],
+        as: "artist",
+      },
+    },
+    { $unwind: "$artist" },
+    { $project: { status: 1, quotePaise: 1, coverNote: 1, createdAt: 1, artist: 1 } },
+  ]).exec();
+  const items = rows.map((row) => {
+    const artist = row.artist;
+    const profile = {
+      primaryCategory: String(artist.primaryCategory ?? ""),
+      secondaryCategories: Array.isArray(artist.secondaryCategories) ? artist.secondaryCategories.map(String) : [],
+      city: String(artist.city ?? ""),
+      serviceCities: Array.isArray(artist.serviceCities) ? artist.serviceCities.map(String) : [],
+      quickAnswers: artist.quickAnswers && typeof artist.quickAnswers === "object" ? artist.quickAnswers as Record<string, unknown> : {},
+    };
+    const match = scoreGigMatch({
+      category: gig.category,
+      city: gig.city,
+      eventType: gig.title,
+      budgetMinPaise: gig.budgetMinPaise,
+      budgetMaxPaise: gig.budgetMaxPaise,
+    }, profile);
+    const item: GigApplicantItem = {
+      applicationId: String(row._id),
+      status: row.status,
+      quotePaise: row.quotePaise,
+      coverNote: row.coverNote,
+      submittedAt: row.createdAt.toISOString(),
+      artist: toCard(artist, undefined),
+      matchReasons: match.reasons,
+    };
+    return { item, score: match.score };
+  });
+  items.sort((left, right) => compareApplicantKeys(
+    applicantKey(left.item, left.score, sort),
+    applicantKey(right.item, right.score, sort),
+    sort,
+  ));
+  const remaining = cursorValues
+    ? items.filter(({ item, score }) => isAfterApplicantCursor(applicantKey(item, score, sort), cursorValues as ApplicantSortKey, sort))
+    : items;
+  const page = remaining.slice(0, 21);
+  const hasMore = page.length > 20;
+  const selected = page.slice(0, 20);
+  const last = selected.at(-1);
+  return {
+    items: selected.map(({ item }) => item),
+    nextCursor: hasMore && last
+      ? encodePageCursor({ sort, key: applicantKey(last.item, last.score, sort) })
+      : null,
+  };
 }
 
 export async function saveClientGig(

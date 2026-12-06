@@ -12,7 +12,12 @@ import {
 } from "../../../../src/domain/applications";
 import { istDateOnly } from "../../../../src/domain/availability";
 import { computeBookingFees } from "../../../../src/domain/fees";
-import { assertApplicationTransition, assertCanApply } from "../../../../src/domain/gigs";
+import {
+  APPLICATION_DECLINE_REASONS,
+  assertApplicationTransition,
+  assertCanApply,
+  type ApplicationDeclineReason,
+} from "../../../../src/domain/gigs";
 import { formatPaise } from "../../../../src/domain/money";
 import { OFFER_EXPIRY_HOURS } from "../../../../src/domain/timers";
 import type { ApplicationPage } from "../../../../src/services/backend/types";
@@ -389,4 +394,90 @@ export async function listMyApplications(
       : null,
     counts,
   };
+}
+
+export async function setApplicationStatus(
+  user: AuthenticatedUser,
+  applicationId: string,
+  status: "shortlisted" | "declined",
+  reason?: ApplicationDeclineReason,
+): Promise<void> {
+  if (!Types.ObjectId.isValid(applicationId)) throw new DomainError("not_found", "Application not found.");
+  if (status === "declined" && !reason) {
+    throw new DomainError("invalid_input", "Choose a reason before declining this application.");
+  }
+  const application = await ApplicationModel.findById(applicationId).exec();
+  if (!application) throw new DomainError("not_found", "Application not found.");
+  const [gig, artist] = await Promise.all([
+    GigModel.findById(application.gigId).select("_id clientId title").lean().exec(),
+    ArtistProfileModel.findById(application.artistId).select("_id userId").lean().exec(),
+  ]);
+  if (!gig || !artist) throw new DomainError("not_found", "Application not found.");
+  assertOwns({ ownerUserId: gig.clientId }, user);
+  if (!["submitted", "shortlisted"].includes(application.status)) {
+    throw new DomainError("invalid_transition", "Only submitted or shortlisted applications can be changed here.");
+  }
+  if (application.status === status) return;
+  assertApplicationTransition(application.status as ApplicationStatus, status, "client");
+  application.status = status;
+  await application.save();
+
+  const messages: Record<ApplicationDeclineReason, string> = {
+    budget: "The client decided the budget wasn't the right fit this time.",
+    style: "The client decided this event wasn't the right style fit this time.",
+    availability: "The client chose an artist whose availability better matched the event.",
+    chose_someone_else: "The client has chosen another artist for this event.",
+    other: "The client decided not to move forward with this application.",
+  };
+  await notify({
+    userId: String(artist.userId),
+    type: status === "shortlisted" ? "application_shortlisted" : "application",
+    title: status === "shortlisted" ? "You've been shortlisted" : "Application update",
+    body: status === "shortlisted"
+      ? `The client shortlisted you for "${gig.title}".`
+      : messages[reason!],
+    link: "/artist/applications",
+    dedupeKey: `application:${String(application._id)}:${status}`,
+    email: false,
+  });
+}
+
+export async function openApplicationConversation(user: AuthenticatedUser, applicationId: string): Promise<string> {
+  if (!Types.ObjectId.isValid(applicationId)) throw new DomainError("not_found", "Application not found.");
+  const application = await ApplicationModel.findById(applicationId).select("_id gigId artistId status").lean().exec();
+  if (!application) throw new DomainError("not_found", "Application not found.");
+  const gig = await GigModel.findById(application.gigId).select("_id clientId").lean().exec();
+  if (!gig) throw new DomainError("not_found", "Application not found.");
+  assertOwns({ ownerUserId: gig.clientId }, user);
+  if (application.status === "declined" || application.status === "withdrawn") {
+    throw new DomainError("invalid_transition", "This application is closed.");
+  }
+  const booking = await BookingModel.findOne({ applicationId: application._id })
+    .select("_id artistId clientId")
+    .lean()
+    .exec();
+  if (!booking || String(booking.clientId) !== user.id) {
+    throw new DomainError("not_found", "The application conversation could not be found.");
+  }
+  const participants = [booking.artistId, booking.clientId];
+  const findConversation = () => ConversationModel.findOne({
+    participants: new Types.ObjectId(user.id),
+    "context.type": "booking",
+    "context.refId": booking._id,
+  }).select("_id").lean().exec();
+  const existing = await findConversation();
+  if (existing) return String(existing._id);
+  try {
+    const [conversation] = await ConversationModel.create([{
+      participants,
+      context: { type: "booking", refId: booking._id },
+    }]);
+    return String(conversation!._id);
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === 11000) {
+      const concurrent = await findConversation();
+      if (concurrent) return String(concurrent._id);
+    }
+    throw error;
+  }
 }

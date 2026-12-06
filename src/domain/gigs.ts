@@ -158,6 +158,16 @@ export const APPLICATION_STATUS_LABELS: Record<ApplicationStatus, string> = {
   withdrawn: "Withdrawn",
 };
 
+export const APPLICATION_DECLINE_REASON_KEYS = ["budget", "style", "availability", "chose_someone_else", "other"] as const;
+export type ApplicationDeclineReason = (typeof APPLICATION_DECLINE_REASON_KEYS)[number];
+export const APPLICATION_DECLINE_REASONS: Record<ApplicationDeclineReason, string> = {
+  budget: "Budget",
+  style: "Style",
+  availability: "Availability",
+  chose_someone_else: "Chose someone else",
+  other: "Other",
+};
+
 /** Who may move an application where. Clients act on applications to their gigs; artists withdraw their own. */
 const APPLICATION_TRANSITIONS: Record<ApplicationStatus, { to: ApplicationStatus; by: "client" | "artist" | "system" }[]> = {
   submitted: [

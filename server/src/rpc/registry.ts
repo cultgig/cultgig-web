@@ -5,8 +5,15 @@ import { z } from "zod";
 import { ONBOARDING_CATEGORIES } from "../../../src/domain/onboardingQuestions";
 import { createGigPatchSchema } from "../../../src/domain/gigPosting";
 import { INQUIRY_DECLINE_REASON_KEYS } from "../../../src/domain/inquiries";
+import { APPLICATION_DECLINE_REASON_KEYS } from "../../../src/domain/gigs";
 import { DomainError } from "../lib/errors";
-import { applyToGig, listMyApplications, withdrawApplication } from "../modules/applications/actions";
+import {
+  applyToGig,
+  listMyApplications,
+  openApplicationConversation as openClientApplicationConversation,
+  setApplicationStatus as updateApplicationStatus,
+  withdrawApplication,
+} from "../modules/applications/actions";
 import { createInquiry, listMyInquiries, respondToInquiry } from "../modules/inquiries/actions";
 import { markEventCompleted, markEventStarted, reportProblem, transitionBooking } from "../modules/bookings/actions";
 import { getBooking, listMyBookings } from "../modules/bookings/queries";
@@ -40,7 +47,10 @@ import {
 } from "../modules/availability/actions";
 import {
   getGig,
+  getMyGig,
   listOpenGigs,
+  listMyGigs,
+  listGigApplicants,
   listSavedGigs,
   deleteClientGig,
   publishGig,
@@ -590,6 +600,38 @@ const actions = [
     input: actionObject({ gigId: objectId }),
     async handler(context, input) {
       return getGig(requireUser(context), input.gigId);
+    },
+  }),
+  defineAction({
+    name: "listMyGigs",
+    roles: ["client"],
+    input: actionObject({
+      status: z.enum(["draft", "open", "paused", "filled", "closed"]).optional(),
+      cursor: z.string().max(200).optional(),
+    }),
+    async handler(context, input) {
+      return listMyGigs(requireUser(context), input);
+    },
+  }),
+  defineAction({
+    name: "getMyGig",
+    roles: ["client"],
+    input: actionObject({ gigId: objectId }),
+    async handler(context, input) {
+      return getMyGig(requireUser(context), input.gigId);
+    },
+  }),
+  defineAction({
+    name: "listGigApplicants",
+    roles: ["client"],
+    input: actionObject({
+      gigId: objectId,
+      status: applicationStatus.optional(),
+      sort: z.enum(["best_match", "lowest_quote", "highest_rating", "newest"]).optional(),
+      cursor: z.string().max(200).optional(),
+    }),
+    async handler(context, input) {
+      return listGigApplicants(requireUser(context), input);
     },
   }),
   defineAction({
@@ -1410,25 +1452,26 @@ const actions = [
   defineAction({
     name: "setApplicationStatus",
     roles: ["client"],
-    input: actionObject({ applicationId: objectId, status: z.enum(["shortlisted", "declined"]) }),
+    input: actionObject({
+      applicationId: objectId,
+      status: z.enum(["shortlisted", "declined"]),
+      reason: z.enum(APPLICATION_DECLINE_REASON_KEYS).optional(),
+    }).superRefine((input, context) => {
+      if (input.status === "declined" && !input.reason) {
+        context.addIssue({ code: "custom", path: ["reason"], message: "Choose a reason before declining." });
+      }
+    }),
     async handler(context, input) {
-      const user = requireUser(context);
-      const application = await ApplicationModel.findById(input.applicationId).lean().exec();
-      if (!application) notFound();
-      const gig = await GigModel.findById(application.gigId).lean().exec();
-      if (!gig) notFound();
-      assertOwns({ ownerUserId: gig.clientId }, user);
-      return unavailable();
+      return updateApplicationStatus(requireUser(context), input.applicationId, input.status, input.reason);
     },
     write: true,
   }),
   defineAction({
     name: "openApplicationConversation",
-    roles: ["artist", "client"],
+    roles: ["client"],
     input: actionObject({ applicationId: objectId }),
     async handler(context, input) {
-      await assertOwnsApplication(input.applicationId, requireUser(context));
-      return unavailable();
+      return openClientApplicationConversation(requireUser(context), input.applicationId);
     },
     write: true,
   }),

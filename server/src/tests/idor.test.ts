@@ -131,6 +131,8 @@ const ATTEMPTS: Record<string, Attempt[]> = {
   checkSlug: [attempt((v) => ({ slug: v.hidden.slug }), 200)],
   saveArtistProfile: [attempt((v) => ({ slug: v.hidden.slug }), 409)],
   getGig: [attempt((v) => ({ gigId: v.draftGig }))],
+  getMyGig: [attempt((v) => ({ gigId: v.openGig }), 404)],
+  listGigApplicants: [attempt((v) => ({ gigId: v.openGig }), 404)],
   saveOpenGig: [attempt((v) => ({ gigId: v.draftGig }))],
   unsaveGig: [attempt((v) => ({ gigId: v.openGig }), 200)],
   getArtistProfile: [attempt((v) => ({ profileId: String(v.pair.profile._id) }))],
@@ -197,7 +199,7 @@ const ATTEMPTS: Record<string, Attempt[]> = {
   setGigStatus: [attempt((v) => ({ gigId: v.openGig, status: "closed" }), 404)],
   applyToGig: [attempt((v) => ({ gigId: v.draftGig, coverNote: "I would love to play at this event of yours.", quotePaise: 100_000 }))],
   withdrawApplication: [attempt((v) => ({ applicationId: v.application }))],
-  setApplicationStatus: [attempt((v) => ({ applicationId: v.application, status: "declined" }), 403)],
+  setApplicationStatus: [attempt((v) => ({ applicationId: v.application, status: "declined", reason: "other" }), 403)],
   openApplicationConversation: [attempt((v) => ({ applicationId: v.application }), 403)],
   createInquiry: [attempt((v) => ({
     artistProfileId: String(v.hidden._id),

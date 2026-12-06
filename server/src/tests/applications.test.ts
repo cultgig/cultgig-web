@@ -119,6 +119,7 @@ describe("gig applications", () => {
       agreedPaise: 2_500_000,
       feeSnapshot: { artistCommissionPaise: 250_000, artistPayoutPaise: 2_250_000 },
     });
+
     expect(String(booking.applicationId)).toBe(response.body.data.id);
     expect(booking.eventStartsAt.toISOString()).toBe("2099-01-15T12:30:00.000Z");
     const offer = (await OfferModel.findOne().lean())!;
@@ -140,6 +141,26 @@ describe("gig applications", () => {
       });
       expect(snapshot.applications[0].conversationId).toBe(snapshot.conversations[0].id);
     }
+  });
+
+  it("moves an application into negotiation on the first client-authored message, not on thread open", async () => {
+    const { artist, client, input } = await scenario();
+    const applied = await rpc(artist.headers, "applyToGig", input);
+    expect(applied.status).toBe(200);
+    const applicationId = applied.body.data.id as string;
+    const conversationId = applied.body.data.conversationId as string;
+
+    const opened = await rpc(client.headers, "openApplicationConversation", { applicationId });
+    expect(opened.status).toBe(200);
+    expect(opened.body.data).toBe(conversationId);
+    expect((await ApplicationModel.findById(applicationId).lean().exec())?.status).toBe("submitted");
+
+    const message = await rpc(client.headers, "sendMessage", {
+      conversationId,
+      body: "Thanks for applying. Could you share a revised quote?",
+    });
+    expect(message.status, JSON.stringify(message.body)).toBe(200);
+    expect((await ApplicationModel.findById(applicationId).lean().exec())?.status).toBe("in_negotiation");
   });
 
   it("gives each gig its own conversation, even for the same client", async () => {

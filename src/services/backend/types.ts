@@ -2,6 +2,8 @@ import type { ChecklistItem, NextAction } from "../../domain/dashboard";
 import type { AdminApi } from "./adminTypes";
 import type { Page as ProfilePage, PortfolioCursor, PublicArtistProfileDto, PublicPortfolioItem, PublicReview, SavedArtistsPage } from "../../domain/publicProfile";
 import type { SearchArtistsInput, SearchArtistsResult, SearchFacets } from "../../domain/artistSearch";
+import type { ArtistCardDto } from "../../domain/artistSearch";
+import type { ApplicationDeclineReason } from "../../domain/gigs";
 import type { GigPostingPatch } from "../../domain/gigPosting";
 import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
@@ -420,6 +422,51 @@ export interface ApplicationPage {
   counts: Record<ApplicationStatus, number>;
 }
 
+export interface ClientGigCounts {
+  draft: number;
+  open: number;
+  paused: number;
+  filled: number;
+  closed: number;
+}
+
+export interface ClientGigListItem {
+  gig: EventGig;
+  applicationCount: number;
+  newApplicationCount: number;
+  shortlistedCount: number;
+}
+
+export interface ClientGigPage {
+  items: ClientGigListItem[];
+  counts: ClientGigCounts;
+  nextCursor: string | null;
+}
+
+export interface ClientGigDetail {
+  gig: EventGig;
+  applicantSummary: {
+    total: number;
+    byStatus: Record<ApplicationStatus, number>;
+  };
+}
+
+export type GigApplicantSort = "best_match" | "lowest_quote" | "highest_rating" | "newest";
+export interface GigApplicant {
+  applicationId: string;
+  status: ApplicationStatus;
+  quotePaise: number;
+  coverNote: string;
+  submittedAt: string;
+  artist: ArtistCardDto;
+  matchReasons: string[];
+}
+
+export interface GigApplicantPage {
+  items: GigApplicant[];
+  nextCursor: string | null;
+}
+
 export interface ArtistInquiry {
   id: string;
   conversationId: string;
@@ -690,6 +737,14 @@ export interface MarketplaceApi {
   saveGigDraft(patch: GigPostingPatch, gigId?: string): Promise<{ id: string }>;
   publishGig(gigId: string): Promise<{ id: string }>;
   setGigStatus(gigId: string, status: Extract<GigStatus, "paused" | "open" | "closed">): Promise<void>;
+  listMyGigs(filters?: { status?: GigStatus; cursor?: string }): Promise<ClientGigPage>;
+  getMyGig(gigId: string): Promise<ClientGigDetail>;
+  listGigApplicants(filters: {
+    gigId: string;
+    status?: ApplicationStatus;
+    sort?: GigApplicantSort;
+    cursor?: string;
+  }): Promise<GigApplicantPage>;
   listOpenGigs(filters?: OpenGigFilters): Promise<OpenGigPage>;
   getGig(gigId: string): Promise<ArtistGig>;
   saveOpenGig(gigId: string): Promise<{ saved: true }>;
@@ -700,7 +755,11 @@ export interface MarketplaceApi {
   applyToGig(input: ApplicationInput): Promise<GigApplication>;
   withdrawApplication(applicationId: string): Promise<void>;
   listMyApplications(filters?: { status?: ApplicationStatus; cursor?: string }): Promise<ApplicationPage>;
-  setApplicationStatus(applicationId: string, status: Extract<ApplicationStatus, "shortlisted" | "declined">): Promise<void>;
+  setApplicationStatus(
+    applicationId: string,
+    status: Extract<ApplicationStatus, "shortlisted" | "declined">,
+    reason?: ApplicationDeclineReason,
+  ): Promise<void>;
   openApplicationConversation(applicationId: string): Promise<string>;
 
   // Conversations & proposals

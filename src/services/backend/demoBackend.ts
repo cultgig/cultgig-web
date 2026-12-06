@@ -40,7 +40,6 @@ import {
   isOfferStage,
   type BookingActor,
 } from "../../domain/bookings";
-import { scoreGigMatch } from "../../domain/gigs";
 import { canPublish } from "../../domain/canPublish";
 import { addCalendarDays, calendarDayDistance, isDateBookable, istDateOnly } from "../../domain/availability";
 import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
@@ -52,7 +51,14 @@ import {
 } from "../../domain/clientOnboardingQuestions";
 import { ONBOARDING_CATEGORIES } from "../../domain/onboardingQuestions";
 import { SUPPORT_CATEGORIES } from "../../types/marketplace";
-import { assertApplicationTransition, assertCanApply, assertGigTransition, validateGigForPublish } from "../../domain/gigs";
+import {
+  assertApplicationTransition,
+  assertCanApply,
+  assertGigTransition,
+  scoreGigMatch,
+  validateGigForPublish,
+  type ApplicationDeclineReason,
+} from "../../domain/gigs";
 import { CLIENT_GIG_CONTACT_MESSAGE, createGigPatchSchema, gigPublishMissingFields } from "../../domain/gigPosting";
 import { INQUIRY_DECLINE_REASONS, INQUIRY_EXPIRY_DAYS, DAILY_INQUIRY_LIMIT, recordReplySample } from "../../domain/inquiries";
 import { findContactDetails, maskMessage, maskPreBookingMessage } from "../../domain/masking";
@@ -70,9 +76,9 @@ import {
 import type {
   ArtistProfile,
   CategorySlug,
+  EventGig,
   BookingLifecycleStatus,
   BookingRecord,
-  EventGig,
   GigApplication,
   ChatMessage,
   ConversationThread,
@@ -104,6 +110,10 @@ import type {
   ArtistInquiry,
   ChatConversationListItem,
   ChatMessagePage,
+  ClientGigDetail,
+  ClientGigPage,
+  GigApplicantPage,
+  GigApplicantSort,
   ManagedService,
   PublicArtistResult,
   PublicAvailability,
@@ -113,6 +123,7 @@ import type {
   UploadedMedia,
   InquiryResponseInput,
   InquiryResponseResult,
+  ClientGigCounts,
 } from "./types";
 
 export const DEMO_DB_KEY = "cultgig.demo.db";
@@ -2280,6 +2291,111 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
+    async listMyGigs(filters = {}): Promise<ClientGigPage> {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view your gigs.");
+      ensureRole(viewer, "client");
+      const owned = db.gigs
+        .filter((gig) => gig.clientId === viewer.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+      const counts: ClientGigCounts = { draft: 0, open: 0, paused: 0, filled: 0, closed: 0 };
+      for (const gig of owned) counts[gig.status] += 1;
+      const filtered = owned.filter((gig) => !filters.status || gig.status === filters.status);
+      const cursorId = filters.cursor ? decodeURIComponent(atob(filters.cursor)) : null;
+      const cursorIndex = cursorId ? filtered.findIndex((gig) => gig.id === cursorId) : -1;
+      const start = cursorId && cursorIndex >= 0 ? cursorIndex + 1 : 0;
+      const selected = filtered.slice(start, start + 21);
+      return {
+        items: selected.slice(0, 20).map((gig) => {
+          const applications = db.applications.filter((application) =>
+            application.gigId === gig.id && application.status !== "withdrawn",
+          );
+          return {
+            gig,
+            applicationCount: applications.length,
+            newApplicationCount: applications.filter((application) => application.status === "submitted").length,
+            shortlistedCount: applications.filter((application) => application.status === "shortlisted").length,
+          };
+        }),
+        counts,
+        nextCursor: selected.length > 20 ? btoa(encodeURIComponent(selected[19]!.id)) : null,
+      };
+    },
+
+    async getMyGig(gigId): Promise<ClientGigDetail> {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view this gig.");
+      ensureRole(viewer, "client");
+      const gig = db.gigs.find((item) => item.id === gigId && item.clientId === viewer.id);
+      if (!gig) throw new DomainError("not_found", "Gig not found.");
+      const byStatus: ClientGigDetail["applicantSummary"]["byStatus"] = {
+        submitted: 0, shortlisted: 0, in_negotiation: 0, accepted: 0, declined: 0, withdrawn: 0,
+      };
+      for (const application of db.applications.filter((item) => item.gigId === gig.id)) byStatus[application.status] += 1;
+      return {
+        gig,
+        applicantSummary: {
+          total: Object.values(byStatus).reduce((sum, count) => sum + count, 0) - byStatus.withdrawn,
+          byStatus,
+        },
+      };
+    },
+
+    async listGigApplicants(filters): Promise<GigApplicantPage> {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view applicants.");
+      ensureRole(viewer, "client");
+      const gig = db.gigs.find((item) => item.id === filters.gigId && item.clientId === viewer.id);
+      if (!gig) throw new DomainError("not_found", "Gig not found.");
+      const sort = filters.sort ?? "best_match";
+      const applicants = db.applications
+        .filter((application) => application.gigId === gig.id && (!filters.status || application.status === filters.status))
+        .flatMap((application) => {
+          const artist = db.artistProfiles.find((profile) => profile.id === application.artistProfileId);
+          if (!artist) return [];
+          const match = scoreGigMatch({
+            category: gig.category,
+            city: gig.city,
+            eventType: gig.title,
+            budgetMinPaise: gig.budgetMinInr == null ? null : gig.budgetMinInr * 100,
+            budgetMaxPaise: gig.budgetMaxInr == null ? null : gig.budgetMaxInr * 100,
+          }, {
+            primaryCategory: artist.primaryCategory,
+            secondaryCategories: artist.secondaryCategories,
+            city: artist.city,
+            serviceCities: artist.travelCities,
+            quickAnswers: {},
+          });
+          return [{
+            applicationId: application.id,
+            status: application.status,
+            quotePaise: application.quotedAmountPaise + application.travelCostPaise,
+            coverNote: application.message,
+            submittedAt: application.createdAt,
+            artist: artistToCard(artist, db.reviews),
+            matchReasons: match.reasons,
+            score: match.score,
+          }];
+        });
+      applicants.sort((a, b) => {
+        if (sort === "lowest_quote") return a.quotePaise - b.quotePaise || b.submittedAt.localeCompare(a.submittedAt) || a.applicationId.localeCompare(b.applicationId);
+        if (sort === "highest_rating") return b.artist.ratingAvg - a.artist.ratingAvg || b.submittedAt.localeCompare(a.submittedAt) || a.applicationId.localeCompare(b.applicationId);
+        if (sort === "newest") return b.submittedAt.localeCompare(a.submittedAt) || a.applicationId.localeCompare(b.applicationId);
+        return b.score - a.score || b.artist.ratingAvg - a.artist.ratingAvg || b.submittedAt.localeCompare(a.submittedAt) || a.applicationId.localeCompare(b.applicationId);
+      });
+      const cursorId = filters.cursor ? decodeURIComponent(atob(filters.cursor)) : null;
+      const cursorIndex = cursorId ? applicants.findIndex((applicant) => applicant.applicationId === cursorId) : -1;
+      const start = cursorId && cursorIndex >= 0 ? cursorIndex + 1 : 0;
+      const selected = applicants.slice(start, start + 21);
+      return {
+        items: selected.slice(0, 20).map(({ score: _score, ...applicant }) => applicant),
+        nextCursor: selected.length > 20 ? btoa(encodeURIComponent(selected[19]!.applicationId)) : null,
+      };
+    },
+
     async listOpenGigs(filters: OpenGigFilters = {}): Promise<OpenGigPage> {
       const db = load();
       const viewer = viewerFrom(db);
@@ -2461,20 +2577,32 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       };
     },
 
-    async setApplicationStatus(applicationId, status) {
+    async setApplicationStatus(applicationId, status, reason?: ApplicationDeclineReason) {
       mutate((db, viewer) => {
         const app = db.applications.find((a) => a.id === applicationId);
         const gig = app ? db.gigs.find((g) => g.id === app.gigId) : undefined;
         if (!app || !gig || gig.clientId !== viewer.id) throw new DomainError("not_found", "Application not found.");
+        if (status === "declined" && !reason) throw new DomainError("invalid_input", "Choose a reason before declining this application.");
+        if (!["submitted", "shortlisted"].includes(app.status)) {
+          throw new DomainError("invalid_transition", "Only submitted or shortlisted applications can be changed here.");
+        }
+        if (app.status === status) return;
         assertApplicationTransition(app.status, status, "client");
         app.status = status;
         app.updatedAt = now();
+        const declineNotice: Record<ApplicationDeclineReason, string> = {
+          budget: "The client decided the budget wasn't the right fit this time.",
+          style: "The client decided this event wasn't the right style fit this time.",
+          availability: "The client chose an artist whose availability better matched the event.",
+          chose_someone_else: "The client has chosen another artist for this event.",
+          other: "The client decided not to move forward with this application.",
+        };
         notify(
           db,
           app.artistUserId,
           status === "shortlisted" ? "shortlist" : "application",
-          status === "shortlisted" ? "You were shortlisted" : "Application not selected",
-          gig.title,
+          status === "shortlisted" ? "You've been shortlisted" : "Application update",
+          status === "shortlisted" ? `The client shortlisted you for "${gig.title}".` : declineNotice[reason!],
           "/artist/applications",
         );
         audit(db, viewer.id, `application.${status}`, "application", app.id);
@@ -2486,23 +2614,12 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         const app = db.applications.find((a) => a.id === applicationId);
         const gig = app ? db.gigs.find((g) => g.id === app.gigId) : undefined;
         if (!app || !gig) throw new DomainError("not_found", "Application not found.");
-        const isClient = gig.clientId === viewer.id;
-        const isArtist = app.artistUserId === viewer.id;
-        if (!isClient && !isArtist) throw new DomainError("not_found", "Application not found.");
-        if (app.conversationId) {
-          if (isClient && (app.status === "submitted" || app.status === "shortlisted")) {
-            assertApplicationTransition(app.status, "in_negotiation", "system");
-            app.status = "in_negotiation";
-            app.updatedAt = now();
-          }
-          return app.conversationId;
-        }
-        if (!isClient) throw new DomainError("forbidden", "The client starts the conversation once they've reviewed your application.");
+        ensureRole(viewer, "client");
+        if (gig.clientId !== viewer.id) throw new DomainError("not_found", "Application not found.");
         if (["declined", "withdrawn"].includes(app.status)) throw new DomainError("invalid_transition", "This application is closed.");
+        if (app.conversationId && db.conversations.some((thread) => thread.id === app.conversationId)) return app.conversationId;
         const thread = openApplicationThread(db, gig, app, `${viewer.displayName} opened a conversation. The application quote is recorded as Proposal v1.`);
-        assertApplicationTransition(app.status, "in_negotiation", "system");
-        app.status = "in_negotiation";
-        app.updatedAt = now();
+        app.conversationId = thread.id;
         notify(db, app.artistUserId, "message", `${viewer.displayName} wants to discuss your application`, gig.title, `/messages/${thread.id}`);
         return thread.id;
       });
@@ -2714,6 +2831,8 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         if (isBlocked(db, other, viewer.id)) throw new DomainError("forbidden", READ_ONLY_MESSAGE);
         const role = participantRole(thread, viewer.id)!;
         const ts = now();
+        const isFirstClientMessage = role === "client"
+          && !thread.messages.some((message) => message.senderRole === "client" && message.kind === "user");
         const masked = text ? maskMessage(text, { contactsUnlocked: thread.contactsUnlocked === true }) : null;
         const result: ChatMessage = {
           id: id("msg"),
@@ -2729,6 +2848,13 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           createdAt: ts,
         };
         thread.messages.push(result);
+        if (isFirstClientMessage && thread.applicationId) {
+          const application = db.applications.find((item) => item.id === thread.applicationId);
+          if (application && ["submitted", "shortlisted"].includes(application.status)) {
+            application.status = "in_negotiation";
+            application.updatedAt = ts;
+          }
+        }
         thread.updatedAt = ts;
         thread.lastReadAt = { ...thread.lastReadAt, [viewer.id]: ts };
         const preview = result.body;

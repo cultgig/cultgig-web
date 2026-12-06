@@ -372,4 +372,198 @@ describe("artist gig discovery", () => {
       expect((await GigModel.findById(gig._id).lean().exec())?.status).toBe("filled");
     });
   });
+
+  describe("client gig management and applicant review", () => {
+    it("returns owner-scoped gig counts from one list request", async () => {
+      const owner = await setupClient("management-count-owner");
+      const other = await setupClient("management-count-other");
+      const gig = await createGig(owner.user._id, { status: "open" });
+      const first = await setupArtist("management-count-artist-one");
+      const second = await setupArtist("management-count-artist-two");
+      const [firstProfile, secondProfile] = await Promise.all([
+        ArtistProfileModel.findOne({ userId: first.user._id }).exec(),
+        ArtistProfileModel.findOne({ userId: second.user._id }).exec(),
+      ]);
+      await ApplicationModel.create([
+        { gigId: gig._id, artistId: firstProfile!._id, status: "submitted", quotePaise: 700_000 },
+        { gigId: gig._id, artistId: secondProfile!._id, status: "shortlisted", quotePaise: 800_000 },
+      ]);
+
+      const list = await request(app).post("/api/rpc").set(owner.headers).send({ action: "listMyGigs", input: { status: "open" } });
+      expect(list.status, JSON.stringify(list.body)).toBe(200);
+      expect(list.body.data.counts.open).toBe(1);
+      expect(list.body.data.items[0]).toMatchObject({
+        applicationCount: 2,
+        newApplicationCount: 1,
+        shortlistedCount: 1,
+        gig: { id: String(gig._id), status: "open" },
+      });
+
+      const detail = await request(app).post("/api/rpc").set(owner.headers).send({
+        action: "getMyGig",
+        input: { gigId: String(gig._id) },
+      });
+      expect(detail.body.data.applicantSummary).toMatchObject({
+        total: 2,
+        byStatus: { submitted: 1, shortlisted: 1 },
+      });
+      const forbidden = await request(app).post("/api/rpc").set(other.headers).send({
+        action: "getMyGig",
+        input: { gigId: String(gig._id) },
+      });
+      expect(forbidden.body.error.code).toBe("not_found");
+    });
+
+    it("requires a decline reason, rejects accepted status and notifies the owner-scoped artist", async () => {
+      const owner = await setupClient("management-decline-owner");
+      const other = await setupClient("management-decline-other");
+      const artist = await setupArtist("management-decline-artist");
+      const profile = await ArtistProfileModel.findOne({ userId: artist.user._id }).exec();
+      const gig = await createGig(owner.user._id, { status: "open" });
+      const application = await ApplicationModel.create({
+        gigId: gig._id,
+        artistId: profile!._id,
+        status: "submitted",
+        coverNote: "Please keep this exact stored cover note.",
+        quotePaise: 700_000,
+      });
+      const input = { applicationId: String(application._id), status: "declined" };
+      const missingReason = await request(app).post("/api/rpc").set(owner.headers).send({ action: "setApplicationStatus", input });
+      expect(missingReason.body.error.code).toBe("invalid_input");
+      const accepted = await request(app).post("/api/rpc").set(owner.headers).send({
+        action: "setApplicationStatus",
+        input: { applicationId: String(application._id), status: "accepted" },
+      });
+      expect(accepted.body.error.code).toBe("invalid_input");
+      const notOwner = await request(app).post("/api/rpc").set(other.headers).send({
+        action: "setApplicationStatus",
+        input: { ...input, reason: "other" },
+      });
+      expect(notOwner.body.error.code).toBe("forbidden");
+      const hiddenApplicants = await request(app).post("/api/rpc").set(other.headers).send({
+        action: "listGigApplicants",
+        input: { gigId: String(gig._id) },
+      });
+      expect(hiddenApplicants.body.error.code).toBe("not_found");
+
+      const applicants = await request(app).post("/api/rpc").set(owner.headers).send({
+        action: "listGigApplicants",
+        input: { gigId: String(gig._id), sort: "newest" },
+      });
+      expect(applicants.body.data.items[0]).toMatchObject({
+        applicationId: String(application._id),
+        status: "submitted",
+        quotePaise: 700_000,
+        coverNote: "Please keep this exact stored cover note.",
+        artist: { slug: profile!.slug },
+        matchReasons: expect.any(Array),
+      });
+      const declined = await request(app).post("/api/rpc").set(owner.headers).send({
+        action: "setApplicationStatus",
+        input: { ...input, reason: "budget" },
+      });
+      expect(declined.status).toBe(200);
+      expect((await ApplicationModel.findById(application._id).lean().exec())?.status).toBe("declined");
+      expect(await NotificationModel.countDocuments({ userId: artist.user._id, type: "application" })).toBe(1);
+    });
+
+    it("returns booking conversations idempotently without changing application status on open", async () => {
+      const client = await setupClient("management-conversation-client");
+      const artist = await setupArtist("management-conversation-artist");
+      const profile = await ArtistProfileModel.findOne({ userId: artist.user._id }).exec();
+      const gig = await createGig(client.user._id, { status: "open" });
+      const application = await ApplicationModel.create({
+        gigId: gig._id,
+        artistId: profile!._id,
+        coverNote: "I would love to perform live music for your wedding guests.",
+        quotePaise: 700_000,
+        status: "submitted",
+      });
+      const booking = await BookingModel.create({
+        artistId: artist.user._id,
+        clientId: client.user._id,
+        gigId: gig._id,
+        applicationId: application._id,
+        status: "proposal_received",
+        eventDate: gig.eventDate,
+        eventTime: gig.startTime,
+        city: gig.city,
+        agreedPaise: 700_000,
+        feeSnapshot: computeBookingFees(700_000),
+      });
+      await ConversationModel.create({
+        participants: [artist.user._id, client.user._id],
+        context: { type: "booking", refId: booking._id },
+      });
+
+      const open = () => request(app).post("/api/rpc").set(client.headers).send({
+        action: "openApplicationConversation",
+        input: { applicationId: String(application._id) },
+      });
+      const first = await open();
+      const second = await open();
+      expect(first.body.data).toBe(second.body.data);
+      expect((await ApplicationModel.findById(application._id).lean().exec())?.status).toBe("submitted");
+    });
+
+    it("keeps applicant pagination stable when newer rows arrive", async () => {
+      const owner = await setupClient("management-pagination-owner");
+      const gig = await createGig(owner.user._id, { status: "open" });
+      const profiles = [];
+      for (let index = 0; index < 21; index += 1) {
+        const user = await seedUser({ clerkUserId: `management-pagination-artist-${index}`, roles: ["artist"] });
+        const profile = await ArtistProfileModel.create({
+          userId: user._id,
+          slug: `management-pagination-artist-${index}`,
+          displayName: `Applicant ${index}`,
+          primaryCategory: "music-and-bands",
+          city: "Mumbai",
+          status: "published",
+        });
+        profiles.push(profile);
+        await ApplicationModel.create({
+          gigId: gig._id,
+          artistId: profile._id,
+          status: "submitted",
+          quotePaise: 500_000 + index,
+          coverNote: `Stored note ${index}`,
+          createdAt: new Date(Date.now() - 60_000 + index),
+          updatedAt: new Date(Date.now() - 60_000 + index),
+        });
+      }
+
+      const first = await request(app).post("/api/rpc").set(owner.headers).send({
+        action: "listGigApplicants",
+        input: { gigId: String(gig._id), sort: "newest" },
+      });
+      expect(first.body.data.items).toHaveLength(20);
+      expect(first.body.data.items[0].coverNote).toMatch(/^Stored note /);
+
+      const newerUser = await seedUser({ clerkUserId: "management-pagination-new-artist", roles: ["artist"] });
+      const newerProfile = await ArtistProfileModel.create({
+        userId: newerUser._id,
+        slug: "management-pagination-new-artist",
+        displayName: "Newest Applicant",
+        primaryCategory: "music-and-bands",
+        city: "Mumbai",
+        status: "published",
+      });
+      await ApplicationModel.create({
+        gigId: gig._id,
+        artistId: newerProfile._id,
+        status: "submitted",
+        quotePaise: 600_000,
+        coverNote: "This later applicant should not shift the next page.",
+      });
+
+      const second = await request(app).post("/api/rpc").set(owner.headers).send({
+        action: "listGigApplicants",
+        input: { gigId: String(gig._id), sort: "newest", cursor: first.body.data.nextCursor },
+      });
+      expect(second.body.data.items).toHaveLength(1);
+      expect(first.body.data.items.map((row: { applicationId: string }) => row.applicationId))
+        .not.toContain(second.body.data.items[0].applicationId);
+      expect(profiles).toHaveLength(21);
+    });
+  });
 });

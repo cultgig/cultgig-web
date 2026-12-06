@@ -1,4 +1,5 @@
 import { DomainError } from "../../domain/errors";
+import type { ApplicationDeclineReason } from "../../domain/gigs";
 import { MAINTENANCE_MESSAGE, UPLOADS_PAUSED_MESSAGE } from "../../domain/freeLimits";
 import { serviceStatus } from "../../lib/serviceStatus";
 import { currentLegalConsent } from "../../domain/legalVersions";
@@ -26,10 +27,14 @@ import type {
   BookingPage,
   ChatConversationListItem,
   ChatMessagePage,
+  ClientGigDetail,
+  ClientGigPage,
   ClientOnboardingInput,
   ClientOnboardingProgress,
   MarketplaceApi,
   MarketplaceSnapshot,
+  GigApplicantPage,
+  GigApplicantSort,
   OnboardingCompletion,
   OnboardingProgress,
   OpenGigFilters,
@@ -42,7 +47,7 @@ import type {
   SlugAvailability,
   UploadedMedia,
 } from "./types";
-import type { ChatMessage, MarketplaceRole, OnboardingState, UserSettings } from "../../types/marketplace";
+import type { ApplicationStatus, ChatMessage, MarketplaceRole, OnboardingState, UserSettings } from "../../types/marketplace";
 import { createApiAdmin } from "./adminApi";
 import { createRpcClient, postApi } from "./serverClient";
 
@@ -394,6 +399,10 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     setGigStatus: async (gigId, status) => {
       await rpc("setGigStatus", { gigId, status });
     },
+    listMyGigs: async (filters = {}) => rpc<ClientGigPage>("listMyGigs", filters),
+    getMyGig: async (gigId) => rpc<ClientGigDetail>("getMyGig", { gigId }),
+    listGigApplicants: async (filters: { gigId: string; status?: ApplicationStatus; sort?: GigApplicantSort; cursor?: string }) =>
+      rpc<GigApplicantPage>("listGigApplicants", filters),
     listOpenGigs: async (filters: OpenGigFilters = {}) => rpc<OpenGigPage>("listOpenGigs", filters),
     getGig: async (gigId) => rpc<ArtistGig>("getGig", { gigId }),
     saveOpenGig: async (gigId) => rpc("saveOpenGig", { gigId }),
@@ -404,8 +413,8 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     withdrawApplication: async (applicationId) => {
       await rpc("withdrawApplication", { applicationId });
     },
-    setApplicationStatus: async (applicationId, status) => {
-      await rpc("setApplicationStatus", { applicationId, status });
+    setApplicationStatus: async (applicationId, status, reason?: ApplicationDeclineReason) => {
+      await rpc("setApplicationStatus", { applicationId, status, ...(reason ? { reason } : {}) });
     },
     openApplicationConversation: async (applicationId) => rpc("openApplicationConversation", { applicationId }),
     listConversations: async () => rpc<ChatConversationListItem[]>("listConversations", {}),
