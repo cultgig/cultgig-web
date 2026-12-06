@@ -28,15 +28,15 @@ describe("mass-assignment protection", () => {
     expect(own.id).not.toBe("gig-terrace-acoustic");
   });
 
-  it("only applies allow-listed settings", async () => {
+  it("refuses settings that try to change roles, status or anyone else's account", async () => {
     const b = backend();
     await b.auth.signInAsDemoUser!("demo-client-zoe");
-    await b.market.updateSettings({ userId: "demo-artist-rhea", blockedUserIds: ["x"], deactivationRequestedAt: "2020-01-01", profileVisibility: "hidden" } as never);
-    const s = (await b.market.snapshot()).settings!;
-    expect(s.userId).toBe("demo-client-zoe");
-    expect(s.blockedUserIds).toEqual([]);
-    expect(s.deactivationRequestedAt).toBeNull();
-    expect(s.profileVisibility).toBe("hidden");
+    for (const patch of [{ roles: ["artist"] }, { status: "active" }, { strikes: 0 }, { userId: "demo-artist-rhea" }, { payout: { upi: "x@upi" } }, { notifications: { roles: true } }]) {
+      await expect(b.market.updateSettings(patch as never)).rejects.toMatchObject({ code: "invalid_input" });
+    }
+    const saved = await b.market.updateSettings({ marketingEmails: true });
+    expect(saved).toMatchObject({ userId: "demo-client-zoe", marketingEmails: true });
+    expect((await b.market.snapshot()).viewer?.roles).toEqual(["client"]);
   });
 });
 

@@ -9,6 +9,7 @@ import { canPublish } from "../../../src/domain/canPublish";
 import { istDateOnly } from "../../../src/domain/availability";
 import { ApplicationModel, ArtistProfileModel, BlockedDateModel, BookingModel, ConversationModel, GigModel, InquiryModel, MessageModel, NotificationModel, OfferModel, PortfolioItemModel, ReviewModel, ServiceModel } from "../models/Marketplace";
 import { UserModel } from "../models/User";
+import { settingsFrom } from "./account/settings";
 import {
   getPublicEventSpecialtyChips,
   getPublicSpecialtyChips,
@@ -812,7 +813,7 @@ export async function buildSnapshot(
   const viewerProfile = profileDocs.find((profile) => idOf(profile.userId) === idOf(viewer._id));
   const snapshot: MarketplaceSnapshot = {
     viewer: mapViewer(viewer),
-    settings: null,
+    settings: viewerDocument ? settingsFrom(viewer) : null,
     notificationPrefs: viewerDocument
       ? { eventReminderEmail: asDoc(viewer.notificationPrefs).eventReminderEmail !== false }
       : null,

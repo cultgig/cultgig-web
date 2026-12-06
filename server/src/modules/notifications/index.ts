@@ -31,6 +31,7 @@ export const EMAIL_NOTIFICATION_TYPES = [
   "event_reminder",
   "payout_paid",
   "dispute_opened",
+  "support_ticket",
 ] as const;
 
 export type NotificationType =

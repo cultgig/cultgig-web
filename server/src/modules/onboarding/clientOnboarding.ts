@@ -70,6 +70,18 @@ type Rec = Record<string, unknown>;
 const asRec = (value: unknown): Rec => (value && typeof value === "object" ? (value as Rec) : {});
 const str = (value: unknown) => (typeof value === "string" ? value : "");
 
+/** A bundled city, or "Other" with a plain-text name and a state. Throws a user-safe error otherwise. */
+export function resolveClientCity(value: { city: string; cityOther?: string; state?: string }): { city: string; state: string } {
+  if (value.city !== CITY_OTHER) {
+    const state = stateForCity(value.city);
+    if (!state) invalidInput("Choose your city.");
+    return { city: value.city, state: state! };
+  }
+  if (!validOtherCity(value.cityOther)) invalidInput(`Enter your city using ${OTHER_CITY_MIN} to ${OTHER_CITY_MAX} letters.`);
+  if (!value.state) invalidInput("Choose your state.");
+  return { city: value.cityOther!.trim(), state: value.state! };
+}
+
 function realDate(value: string): boolean {
   const date = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
@@ -174,14 +186,7 @@ async function applyStep(user: AuthenticatedUser, step: number, data: unknown) {
       const value = parse(aboutStep, data);
       const needsOrganisation = CLIENT_TYPES_WITH_ORGANISATION.includes(value.clientType);
       if (needsOrganisation && !value.organisationName?.trim()) invalidInput("Add your organisation's name.");
-      let city: string = value.city;
-      let state = stateForCity(value.city);
-      if (value.city === CITY_OTHER) {
-        if (!validOtherCity(value.cityOther)) invalidInput(`Enter your city using ${OTHER_CITY_MIN} to ${OTHER_CITY_MAX} letters.`);
-        if (!value.state) invalidInput("Choose your state.");
-        city = value.cityOther.trim();
-        state = value.state;
-      }
+      const { city, state } = resolveClientCity(value);
       set["clientProfile.displayName"] = value.displayName;
       set["clientProfile.clientType"] = value.clientType;
       set["clientProfile.organisationName"] = needsOrganisation ? value.organisationName!.trim() : "";

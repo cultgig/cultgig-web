@@ -6,7 +6,7 @@ import { UserModel } from "../models/User";
 import { trusted } from "../lib/db";
 
 export type MarketplaceRole = "artist" | "client";
-export type UserStatus = "active" | "suspended" | "deleted";
+export type UserStatus = "active" | "suspended" | "deleted" | "deactivated";
 
 export interface AuthenticatedUser {
   id: string;

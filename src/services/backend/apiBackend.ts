@@ -42,7 +42,7 @@ import type {
   SlugAvailability,
   UploadedMedia,
 } from "./types";
-import type { ChatMessage, MarketplaceRole, OnboardingState } from "../../types/marketplace";
+import type { ChatMessage, MarketplaceRole, OnboardingState, UserSettings } from "../../types/marketplace";
 import { createApiAdmin } from "./adminApi";
 import { createRpcClient, postApi } from "./serverClient";
 
@@ -277,14 +277,12 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc("addRole", { role });
     },
     updateSettings: async (patch) => {
-      await rpc("updateSettings", { patch });
+      return rpc<UserSettings>("updateSettings", { patch });
     },
     updateNotificationPrefs: async (patch) => {
       await rpc("updateNotificationPrefs", { patch });
     },
-    requestDeactivation: async () => {
-      await rpc("requestDeactivation", {});
-    },
+    requestDeactivation: async () => rpc<{ deactivated: true }>("requestDeactivation", {}),
     saveArtistOnboarding: async (input: ArtistOnboardingInput, complete: boolean) => {
       await rpc("saveArtistOnboarding", { input, complete });
     },

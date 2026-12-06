@@ -57,6 +57,7 @@ const ClientGigs = lazy(() => import("@/pages/client/ClientGigsPage"));
 const ClientGigEditor = lazy(() => import("@/pages/client/ClientGigEditorPage"));
 const ClientGigDetail = lazy(() => import("@/pages/client/ClientGigDetailPage"));
 const ClientApplications = lazy(() => import("@/pages/client/ClientApplicationsPage"));
+const ClientSettingsProfile = lazy(() => import("@/pages/client/ClientSettingsProfilePage"));
 const ClientPayments = lazy(() => import("@/pages/client/ClientPaymentsPage"));
 
 const Messages = lazy(() => import("@/pages/shared/MessagesPage"));
@@ -187,8 +188,8 @@ const routes: RouteDef[] = [
   { path: "/client/bookings/:bookingId", render: (p) => <Navigate to={`/bookings/${p.bookingId}`} /> },
   { path: "/client/artists/saved", render: () => <Navigate to="/client/saved" /> },
   { path: "/client/messages", render: () => <Navigate to="/messages" /> },
-  { path: "/client/settings/profile", render: () => <Navigate to="/settings" /> },
-  { path: "/client/settings/billing", render: () => <Navigate to="/client/payments" /> },
+  { path: "/client/settings/profile", layout: "workspace", render: () => client(<ClientSettingsProfile />) },
+  { path: "/client/settings/billing", layout: "workspace", render: () => client(<ClientPayments />) },
 ];
 
 export function resolveRoute(pathname: string): ResolvedRoute {

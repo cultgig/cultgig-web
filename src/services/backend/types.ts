@@ -29,7 +29,9 @@ import type {
   ReportTargetType,
   Review,
   ServicePackage,
+  SettingsPatch,
   SupportTicket,
+  SupportTicketInput,
   UserAccount,
   UserSettings,
 } from "../../types/marketplace";
@@ -629,8 +631,8 @@ export interface MarketplaceApi {
   getArtistDashboard(): Promise<ArtistDashboard>;
   setActiveRole(role: MarketplaceRole): Promise<void>;
   addRole(role: MarketplaceRole): Promise<void>;
-  updateSettings(patch: Partial<Omit<UserSettings, "userId">>): Promise<void>;
-  requestDeactivation(): Promise<void>;
+  updateSettings(patch: SettingsPatch): Promise<UserSettings>;
+  requestDeactivation(): Promise<{ deactivated: true }>;
 
   // Onboarding
   saveArtistOnboarding(input: ArtistOnboardingInput, complete: boolean): Promise<void>;
@@ -749,7 +751,7 @@ export interface MarketplaceApi {
   reportReview(reviewId: string, reason: string): Promise<void>;
   report(params: { targetType: ReportTargetType; targetId: string; reason: string; details: string }): Promise<void>;
   blockUser(userId: string): Promise<void>;
-  createSupportTicket(ticket: Omit<SupportTicket, "id" | "status" | "createdAt" | "userId">): Promise<SupportTicket>;
+  createSupportTicket(ticket: SupportTicketInput): Promise<SupportTicket>;
 
   /** Demo mode only. */
   resetDemoData?(): Promise<void>;

@@ -77,7 +77,10 @@ const userSchema = new Schema(
       default: () => ({}),
     },
     strikes: { type: Number, min: 0, default: 0, validate: Number.isInteger },
-    status: { type: String, enum: ["active", "suspended", "deleted"], default: "active" },
+    status: { type: String, enum: ["active", "suspended", "deleted", "deactivated"], default: "active" },
+    /** Opt-in only. Never defaults to true and is never set by anything but the person's own settings. */
+    marketingEmails: { type: Boolean, default: false },
+    deactivatedAt: { type: Date, default: null },
     notificationPrefs: {
       type: new Schema({
         emailCritical: { type: Boolean, default: true },

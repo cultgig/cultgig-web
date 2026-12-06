@@ -45,7 +45,7 @@ const ACCESS = {
   ],
   admin: [
     "adminDecideDispute", "adminDecideReview", "adminGetChatFlag", "adminGetDispute", "adminGetQuota",
-    "adminListChatFlags", "adminListDisputes", "adminListHeldArtists", "adminListReports",
+    "adminListChatFlags", "adminListDisputes", "adminListHeldArtists", "adminListReports", "adminListSupportTickets", "adminSetSupportTicketStatus",
     "adminResolveChatFlag", "adminResolveReport", "adminReviewTattooProfile", "adminSetArtistHold",
     "getEmailQuota", "listPayoutQueue", "listPayoutSetupRequests", "markPayoutPaid", "retryPayout",
     "revealPayoutMethod", "setLinkedAccount",
