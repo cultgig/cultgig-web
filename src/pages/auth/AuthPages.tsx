@@ -6,7 +6,7 @@ import { Wordmark } from "@/components/layout/SiteHeader";
 import { ErrorState, PageSkeleton } from "@/components/shared/states";
 import { Skeleton } from "@/components/ui/skeleton";
 import { clerkEnabled } from "@/config/env";
-import { FEATURED_DEMO_ACCOUNTS } from "@/data/demoSeed";
+import { FEATURED_DEMO_ACCOUNTS } from "@/data/demoAccounts";
 import { toUserMessage } from "@/domain/errors";
 import { markSignupStarted } from "@/lib/funnel";
 import { embeddedAppearance } from "@/features/auth/clerkTheme";
@@ -23,7 +23,7 @@ const AFTER_AUTH_PATH = "/auth/callback";
 /** `title` is omitted when Clerk renders its own heading inside the card. */
 function AuthLayout({ title, description, children, footer }: { title?: string; description?: ReactNode; children?: ReactNode; footer?: ReactNode }) {
   return (
-    <main id="main-content" className="flex min-h-[calc(100vh-64px)] items-start justify-center bg-surface-low px-4 py-10 sm:items-center">
+    <main id="main-content" className="flex min-h-[calc(100dvh-var(--header-height))] items-start justify-center bg-surface-low px-4 py-10 sm:items-center">
       <div className="w-full max-w-md space-y-6">
         <div className="space-y-4 rounded-2xl border border-line bg-surface p-6 shadow-sm sm:p-8">
           <div className="space-y-1.5">

@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { Bell, CalendarCheck, ChatCircleText, Checks, CurrencyInr, FileText, HandCoins, Star, UserCheck, type Icon } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shared/primitives";
-import { EmptyState } from "@/components/shared/states";
+import { EmptyState, ErrorState, ListSkeleton } from "@/components/shared/states";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { usePollQuery } from "@/services/queries/usePollQuery";
 import { useRouter } from "@/lib/router";
@@ -28,7 +28,7 @@ const kindIcon: Record<NotificationKind, Icon> = {
 
 export default function NotificationsPage() {
   usePageMeta("Notifications");
-  const { notifications, run, refresh, viewer, unreadNotificationCount } = useMarketplace();
+  const { notifications, run, refresh, viewer, unreadNotificationCount, loading, loadError } = useMarketplace();
   const { navigate } = useRouter();
   const [filter, setFilter] = useState<"all" | "unread">("all");
   const poll = useCallback(async () => {
@@ -63,7 +63,11 @@ export default function NotificationsPage() {
           </Button>
         ))}
       </div>
-      {visibleNotifications.length ? (
+      {loading && !notifications.length ? (
+        <ListSkeleton count={5} />
+      ) : loadError && !notifications.length ? (
+        <ErrorState title="We couldn't load your notifications" description={loadError} onRetry={() => void refresh()} />
+      ) : visibleNotifications.length ? (
         <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-surface">
           {visibleNotifications.map((n) => {
             const IconCmp = kindIcon[n.kind] ?? Bell;

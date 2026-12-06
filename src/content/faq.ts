@@ -1,3 +1,7 @@
+import { canPayOnline } from "@/config/env";
+import { FEES } from "@/domain/fees";
+import { formatPaise } from "@/domain/money";
+
 export interface FAQItemData {
   category: "General" | "For Artists" | "For Businesses" | "Payments & safety";
   question: string;
@@ -14,7 +18,7 @@ export const detailedFaqList: FAQItemData[] = [
   { category: "For Artists", question: "How do I get discovered?", answer: "Complete your profile: services with clear pricing or quotation-based pricing, at least three portfolio items, your languages, travel cities and availability. Complete profiles appear in search and category pages." },
   { category: "For Artists", question: "Do I have to show a price?", answer: "No. You can show a starting price, a range, fixed packages, or mark a service as quotation-based. Many event services are best priced after you see the brief." },
   { category: "For Artists", question: "How do I apply to gigs?", answer: "Open Discover gigs in your artist workspace, filter by category, city and date, and apply with your quote, scope, availability confirmation and selected portfolio work. You can apply to each gig once." },
-  { category: "Payments & safety", question: "Can I pay through Cultgig?", answer: "Not yet. Online checkout will open only after a marketplace payment provider (such as Razorpay Route or Cashfree Easy Split) approves Cultgig. Until then, bookings show that online payment isn't available, and Cultgig never marks a booking as paid without a verified payment." },
+  { category: "Payments & safety", question: "Can I pay through Cultgig?", answer: canPayOnline ? `Yes. Once you accept an offer, pay on the checkout page. You pay the agreed amount plus a Cultgig service fee of ${Math.round(FEES.clientFeeRate * 100)}% (minimum ${formatPaise(FEES.clientFeeMinPaise)}). A booking shows as paid only after the payment is confirmed.` : "Not yet. Online checkout opens once our payment provider approves Cultgig. Until then a booking can't be paid here, and Cultgig never marks a booking as paid until the payment is confirmed. Please don't send money outside Cultgig, because you would lose refund and dispute protection." },
   { category: "Payments & safety", question: "Are reviews verified?", answer: "Only the client on a completed booking can review that artist, once per booking. Anyone can report a review for moderation." },
   { category: "Payments & safety", question: "How do I report a problem?", answer: "Use Report on a profile, gig or review, raise a dispute from a booking, block a user from a conversation, or contact support. A grievance officer is listed on the grievance redressal page." },
 ];

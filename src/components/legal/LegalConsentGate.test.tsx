@@ -56,4 +56,19 @@ describe("LegalConsentGate", () => {
     render(<RouterProvider><LegalConsentGate /></RouterProvider>);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("requires a completed client to accept a bumped client-agreement version", () => {
+    state.viewer = {
+      authProvider: "clerk",
+      roles: ["client"],
+      onboarding: { client: "complete" },
+      legalConsents: {
+        ...currentLegalConsent(true),
+        clientAgreementVersion: "previous",
+      },
+    };
+    render(<RouterProvider><LegalConsentGate /></RouterProvider>);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Client Agreement" })).toHaveAttribute("href", "/client-agreement");
+  });
 });

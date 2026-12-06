@@ -446,7 +446,7 @@ function ThreadView({ thread, openOfferOnMount = false }: { thread: Conversation
           <div>
             <span>{role === "client" ? "Phone numbers and emails stay hidden until you confirm a booking. This keeps your payment protected." : "Contact details stay hidden until the booking is confirmed."}{" "}</span>
             <Popover>
-              <PopoverTrigger className="text-brand underline underline-offset-2">Why?</PopoverTrigger>
+              <PopoverTrigger className="relative text-brand underline underline-offset-2 after:absolute after:-inset-x-2 after:-inset-y-3">Why?</PopoverTrigger>
               <PopoverContent className="type-body-sm">
                 Keeping contact details in Cultgig protects both sides and helps us support your booking. You can still share event details and attachments here.
               </PopoverContent>

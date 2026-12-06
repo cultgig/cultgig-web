@@ -7,7 +7,11 @@ import { aboutContent } from "@/content/about";
 import { detailedFaqList } from "@/content/faq";
 import { pageImages } from "@/content/images";
 import { editorialGuides } from "@/data/guides";
+import { canPayOnline } from "@/config/env";
+import { FEES } from "@/domain/fees";
+import { formatPaise } from "@/domain/money";
 import { FIRST_BOOKING_GUIDE } from "@/domain/safety";
+import { faqJsonLd } from "@/domain/seo";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
 
@@ -232,8 +236,10 @@ export function AboutPage() {
 export function PricingPage() {
   usePageMeta(
     "Pricing",
-    "View Cultgig launch pricing status. No subscription or platform fee is charged through this preview."
+    "What Cultgig charges: nothing to join, a service fee for clients and a commission for artists, shown before you accept an offer."
   );
+  const clientFee = `${Math.round(FEES.clientFeeRate * 100)}% service fee (minimum ${formatPaise(FEES.clientFeeMinPaise)}) on top of the agreed price`;
+  const artistFee = `${Math.round(FEES.artistCommissionRate * 100)}% commission, taken from the agreed price`;
 
   const plans = [
     {
@@ -242,7 +248,7 @@ export function PricingPage() {
       items: [
         "Create a structured craft profile with portfolio work and starting packages",
         "Browse event briefs and submit versioned proposals",
-        "Any future platform or payment processing fees will be disclosed before proposal acceptance",
+        "Cultgig keeps a " + artistFee + ". You see your payout before you send a quote",
       ],
       action: { label: "Create artist profile", to: "/sign-up?role=artist", primary: true },
     },
@@ -252,7 +258,7 @@ export function PricingPage() {
       items: [
         "Post structured event briefs and save shortlisted artists",
         "Negotiate scope, timing, travel and deliverables in versioned offers",
-        "Online booking checkout activates only after payment-provider approval",
+        "You pay a " + clientFee + ". The total is shown before you pay",
       ],
       action: { label: "Post a gig brief", to: "/client/gigs/new", primary: false },
     },
@@ -261,13 +267,13 @@ export function PricingPage() {
   return (
     <main id="main-content" className="page-container space-y-8 py-12 lg:py-16">
       <TextIntro title="Transparent pricing">
-        <p>Launch pricing is being finalised. No subscription is being charged through this page at present.</p>
+        <p>Joining is free. Cultgig earns only when a booking is made: a small fee from the client and a commission from the artist. There is no subscription.</p>
       </TextIntro>
 
-      <NoticeBanner tone="warning" title="Pre-launch pricing notice">
-        Cultgig does not display fake crossed-out discounts, preselected paid plans, or hidden fees.
-        Final commission and optional subscription terms will be published here with full tax and
-        payment-processing disclosures prior to commercial launch.
+      <NoticeBanner tone={canPayOnline ? "info" : "warning"} title={canPayOnline ? "Fees are shown before you commit" : "Nothing is charged yet"}>
+        {canPayOnline
+          ? "Every fee appears on the offer and again at checkout. There are no crossed-out discounts or hidden charges."
+          : "Online payment is switched off right now, so no fee is charged today. These are the fees that will apply once it opens. Tax treatment is still being confirmed."}
       </NoticeBanner>
 
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -278,8 +284,8 @@ export function PricingPage() {
               <p className="type-body-sm text-ink-secondary">{plan.audience}</p>
             </div>
             <p className="type-h3 text-ink">
-              No charge during preview
-              <span className="mt-1 block type-body-sm text-ink-secondary">Commercial terms are being finalised</span>
+              Free to join
+              <span className="mt-1 block type-body-sm text-ink-secondary">Fees apply only to a booking</span>
             </p>
             <CheckList items={plan.items} />
             <div className="mt-auto pt-1">
@@ -341,7 +347,7 @@ export function GuideDetailPage({ slug }: { slug: string }) {
   return (
     <main id="main-content" className="page-container py-12 lg:py-16">
       <article className="mx-auto max-w-3xl space-y-8">
-        <Link to="/guides" className="inline-flex items-center gap-1.5 type-label text-ink-secondary transition-colors hover:text-brand">
+        <Link to="/guides" className="inline-flex items-center gap-1.5 touch:min-h-11 type-label text-ink-secondary transition-colors hover:text-brand">
           <ArrowLeft size={16} aria-hidden="true" />
           All guides
         </Link>
@@ -376,7 +382,7 @@ export function FaqPage() {
   usePageMeta(
     "Frequently asked questions",
     "Straight answers about Cultgig profiles, briefs, proposals, payments, and launch readiness.",
-    "faq"
+    { jsonLd: faqJsonLd(detailedFaqList) },
   );
   const [openIndex, setOpenIndex] = useState<number | null>(0);
 

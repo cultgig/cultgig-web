@@ -14,7 +14,11 @@ import { detailedFaqList } from "@/content/faq";
 import { heroImage, pageImages } from "@/content/images";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, useRouter } from "@/lib/router";
-import { useArtistSearch } from "@/features/discovery/useArtistSearch";
+import { heroImageLoading } from "@/lib/viewport";
+import { useFeaturedArtists } from "@/features/discovery/useFeaturedArtists";
+import { appConfig } from "@/config/env";
+import { siteConfig } from "@/config/site";
+import { organizationJsonLd } from "@/domain/seo";
 
 const steps = [
   { icon: MagnifyingGlass, title: "Discover or post", body: "Search portfolios by craft, city and budget, or post a gig and let artists come to you." },
@@ -23,13 +27,22 @@ const steps = [
   { icon: CheckCircle, title: "Manage the booking", body: "Track every booking from confirmation to completion, then leave a verified review." },
 ];
 
-const FEATURED_QUERY = { sort: "best", limit: 4 } as const;
+const HOME_DESCRIPTION = "Discover independent musicians, mehendi artists, photographers, decorators, dancers and creative professionals across India.";
 
 export function HomePage() {
-  usePageMeta("Find the talent behind unforgettable moments", "Discover independent musicians, mehendi artists, photographers, decorators, dancers and creative professionals across India.");
+  usePageMeta("Find the talent behind unforgettable moments", HOME_DESCRIPTION, {
+    path: "/",
+    jsonLd: organizationJsonLd({
+      siteUrl: appConfig.siteUrl,
+      name: siteConfig.name,
+      description: HOME_DESCRIPTION,
+      sameAs: [siteConfig.socialLinks.instagram, siteConfig.socialLinks.linkedin, siteConfig.socialLinks.youtube],
+      supportEmail: siteConfig.supportEmail || undefined,
+    }),
+  });
   const { navigate } = useRouter();
-  // Four top-ranked artists, from the server. The page never holds a directory.
-  const featuredSearch = useArtistSearch(FEATURED_QUERY);
+  // Four top-ranked artists, from the server and cached for ten minutes. The page never holds a directory.
+  const featuredSearch = useFeaturedArtists();
   const [query, setQuery] = useState("");
   const [city, setCity] = useState("all");
 
@@ -92,7 +105,7 @@ export function HomePage() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="mr-1 type-caption text-ink-secondary">Popular</span>
               {showcase.slice(0, 4).map((c) => (
-                <Link key={c.slug} to={`/categories/${c.slug}`} className="rounded-full border border-line bg-surface px-3 py-1.5 type-label-sm text-ink transition-colors hover:border-line-strong hover:bg-surface-container">
+                <Link key={c.slug} to={`/categories/${c.slug}`} className="touch:inline-flex touch:min-h-11 touch:items-center rounded-full border border-line bg-surface px-3 py-1.5 type-label-sm text-ink transition-colors hover:border-line-strong hover:bg-surface-container">
                   {c.shortLabel}
                 </Link>
               ))}
@@ -109,7 +122,7 @@ export function HomePage() {
             </p>
           </div>
           <figure className="relative hidden lg:block">
-            <SafeImage src={heroImage.src} alt={heroImage.alt} width={1080} height={1296} loading="eager" {...{ fetchpriority: "high" }} className="aspect-[5/6] w-full rounded-2xl object-cover" />
+            <SafeImage src={heroImage.src} alt={heroImage.alt} width={1080} height={1296} {...heroImageLoading()} className="aspect-[5/6] w-full rounded-2xl object-cover" />
             <OfferVersionCard />
           </figure>
         </div>
@@ -124,7 +137,7 @@ export function HomePage() {
             </h2>
             <p className="type-body text-ink-secondary">15 creative disciplines, from stage to studio.</p>
           </div>
-          <Link to="/categories" className="hidden type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand sm:inline">
+          <Link to="/categories" className="hidden items-center touch:min-h-11 type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand sm:inline">
             All categories
           </Link>
         </div>
@@ -138,7 +151,7 @@ export function HomePage() {
             </li>
           ))}
         </ul>
-        <Link to="/categories" className="mt-5 inline-block type-label text-brand underline decoration-brand/30 underline-offset-4 sm:hidden">
+        <Link to="/categories" className="mt-5 inline-flex items-center touch:min-h-11 type-label text-brand underline decoration-brand/30 underline-offset-4 sm:hidden">
           All categories
         </Link>
       </section>
@@ -174,7 +187,7 @@ export function HomePage() {
             </h2>
             <p className="type-body text-ink-secondary">Complete profiles with services, portfolios and availability.</p>
           </div>
-          <Link to="/explore" className="hidden type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand sm:inline">
+          <Link to="/explore" className="hidden items-center touch:min-h-11 type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand sm:inline">
             Explore all artists
           </Link>
         </div>
@@ -292,7 +305,7 @@ export function HomePage() {
           <div className="space-y-4">
             <h2 className="type-h1 text-ink-strong">Questions, answered</h2>
             <p className="type-body text-ink-secondary">
-              Straight answers about hiring, negotiation and payments. Read the <Link to="/safety" className="text-brand underline-offset-4 hover:underline">trust & safety</Link> page for how we handle reports and disputes.
+              Straight answers about hiring, negotiation and payments. Read the <Link to="/safety" className="text-brand underline underline-offset-4 hover:text-brand-hover">trust & safety</Link> page for how we handle reports and disputes.
             </p>
             <Button asChild variant="outline">
               <Link to="/faq">

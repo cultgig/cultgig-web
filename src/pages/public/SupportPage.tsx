@@ -8,6 +8,7 @@ import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { Field, PageHeader, SectionCard } from "@/components/shared/primitives";
 import { isDemoMode } from "@/config/env";
 import { siteConfig } from "@/config/site";
+import { useOnline } from "@/hooks/useOnline";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, useRouter } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
@@ -40,6 +41,7 @@ export function SupportPage() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [created, setCreated] = useState<SupportTicket | null>(null);
   const [busy, setBusy] = useState(false);
+  const online = useOnline();
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -102,7 +104,8 @@ export function SupportPage() {
               <Field id="sp-msg" label="Message" required error={errors.message} hint={`${form.message.trim().length} of ${MESSAGE_MAX} characters. Phone numbers and links are hidden before a booking is confirmed.`}>
                 <Textarea id="sp-msg" rows={6} maxLength={MESSAGE_MAX} value={form.message} onChange={(e) => setForm({ ...form, message: e.target.value })} />
               </Field>
-              <Button type="submit" className="sm:w-fit" loading={busy}>Send request</Button>
+              <Button type="submit" className="sm:w-fit" loading={busy} disabled={!online}>Send request</Button>
+              {!online && <p role="status" className="type-body-sm text-ink-secondary">You're offline. Your message stays here. Reconnect to send it.</p>}
               <p className="type-caption text-ink-secondary">You can send up to 5 requests a day.</p>
             </form>
           )}
@@ -114,8 +117,8 @@ export function SupportPage() {
           <SectionCard title="Other ways to reach us">
             <ul className="space-y-2 type-body-sm text-ink-secondary">
               <li className="flex gap-2"><Envelope size={18} className="shrink-0" aria-hidden /> {siteConfig.supportEmail || "Support email will be published before launch."}</li>
-              <li className="flex gap-2"><Scales size={18} className="shrink-0" aria-hidden /> <Link to="/legal/grievance" className="text-brand">Grievance redressal</Link></li>
-              <li className="flex gap-2"><Lifebuoy size={18} className="shrink-0" aria-hidden /> <Link to="/faq" className="text-brand">Frequently asked questions</Link></li>
+              <li className="flex gap-2"><Scales size={18} className="shrink-0" aria-hidden /> <Link to="/legal/grievance" className="text-brand underline underline-offset-4 touch:inline-flex touch:min-h-11 touch:items-center">Grievance redressal</Link></li>
+              <li className="flex gap-2"><Lifebuoy size={18} className="shrink-0" aria-hidden /> <Link to="/faq" className="text-brand underline underline-offset-4 touch:inline-flex touch:min-h-11 touch:items-center">Frequently asked questions</Link></li>
             </ul>
           </SectionCard>
           {supportTickets.length > 0 && (

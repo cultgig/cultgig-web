@@ -10,6 +10,7 @@ import { HTTP_STATUS_BY_DOMAIN_CODE } from "../lib/http";
 import { logger } from "../lib/logger";
 import { assertNotSuspended, clerkUserDeleter, getAuthenticatedUserId, requireUser } from "../middleware/auth";
 import { requestIdOf } from "../middleware/errorHandler";
+import { clearPublicAvailabilityCache } from "../modules/availability/actions";
 import { invalidateDashboard } from "../modules/dashboard/cache";
 import { confirmMediaUpload } from "../modules/media/actions";
 import { paymentGatewayForRequest } from "../modules/payments/gateway";
@@ -139,6 +140,7 @@ rpcRouter.post("/", async (request, response) => {
         },
       }, parsedInput.data).finally(() => {
         if (writer) invalidateDashboard(writer.id);
+        if (action.write) clearPublicAvailabilityCache();
       });
       if (conditional.etag) response.set("ETag", conditional.etag);
       if (data === NOT_MODIFIED) {

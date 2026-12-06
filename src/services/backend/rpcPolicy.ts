@@ -47,6 +47,7 @@ export const IDEMPOTENT_RPC_ACTIONS = [
   "adminListSupportTickets",
   "getMyAvailability",
   "getPublicAvailability",
+  "getPublicAvailabilityMany",
   "listMyInquiries",
   "listConversations",
   "getMessages",

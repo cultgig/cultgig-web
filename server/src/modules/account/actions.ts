@@ -67,7 +67,7 @@ export async function exportMyData(user: AuthenticatedUser, now = new Date()): P
   };
 
   const account = await UserModel.findById(userId)
-    .select("name email city contactPhone avatarUrl roles activeRole consents notificationPrefs onboarding strikes createdAt -_id")
+    .select("name email city contactPhone avatarUrl roles activeRole consents notificationPrefs onboarding clientProfile strikes createdAt -_id")
     .lean()
     .exec();
   if (!account) throw new DomainError("not_found", "Account not found.");
@@ -105,6 +105,14 @@ export async function exportMyData(user: AuthenticatedUser, now = new Date()): P
     read("blocks", BlockModel, { blockerId: userId }, "blockedId createdAt"),
     read("disputes", DisputeModel, { "statements.userId": userId }, "bookingId openedBy reason statements status decision createdAt"),
   ]);
+  const applicationsReceived = gigs.length
+    ? await read(
+      "applicationsReceived",
+      ApplicationModel,
+      { gigId: trusted({ $in: gigs.map((gig) => gig._id) }) },
+      "gigId status quotePaise createdAt",
+    )
+    : [];
 
   const bookedAsClient = new Set(bookings.filter((row) => String(row.clientId) === user.id).map((row) => String(row._id)));
   const asClientIds = bookings.filter((row) => bookedAsClient.has(String(row._id))).map((row) => row._id);
@@ -127,6 +135,7 @@ export async function exportMyData(user: AuthenticatedUser, now = new Date()): P
     blockedDates,
     savedGigs,
     applications,
+    applicationsReceived,
     gigs,
     inquiriesSent,
     inquiriesReceived,

@@ -68,6 +68,10 @@ async function portfolioPage(artistId: unknown, cursor?: { order: number; id: st
     .limit(PROFILE_PORTFOLIO_PAGE + 1)
     .lean()
     .exec();
+  return shapePortfolio(rows);
+}
+
+function shapePortfolio(rows: any[]) {
   const page = rows.slice(0, PROFILE_PORTFOLIO_PAGE);
   const last = page.at(-1);
   const items: PublicPortfolioItem[] = page.map((item: any) => ({
@@ -93,6 +97,10 @@ async function reviewPage(artistUserId: unknown, cursor?: { createdAt: string; i
     .limit(PROFILE_REVIEW_PAGE + 1)
     .lean()
     .exec();
+  return shapeReviews(rows);
+}
+
+function shapeReviews(rows: any[]) {
   const page = rows.slice(0, PROFILE_REVIEW_PAGE);
   const last = page.at(-1) as any;
   const items: PublicReview[] = page.map((review: any) => ({
@@ -121,21 +129,41 @@ async function loadProfile(input: PublicProfileInput) {
   return profile;
 }
 
-async function buildProfile(profile: Awaited<ReturnType<typeof loadProfile>>, now: Date): Promise<PublicArtistProfileDto> {
+/**
+ * The profile, its owner and every section of the first page, in one command. A profile view is the
+ * most common client read, and eight separate lookups would cost eight database operations.
+ */
+async function loadFirstPage(input: PublicProfileInput, now: Date) {
   const start = istDateOnly(now);
   const end = addCalendarDays(start, PROFILE_AVAILABILITY_DAYS - 1);
-  const [services, portfolio, reviews, blockedDates, availability, bookings] = await Promise.all([
-    ServiceModel.find({ artistId: profile._id, isActive: true }).select("title basePricePaise unit inclusions").sort({ basePricePaise: 1, _id: 1 }).limit(50).lean().exec(),
-    portfolioPage(profile._id),
-    reviewPage(profile.userId),
-    BlockedDateModel.find({ artistId: profile._id, date: trusted({ $gte: start, $lte: end }) }).select("date").lean().exec(),
-    AvailabilityRuleModel.findOne({ artistId: profile._id }).select("weekly leadTimeDays maxBookingsPerDay").lean().exec(),
-    BookingModel.find({
-      artistId: profile.userId,
-      status: trusted({ $in: ["awaiting_payment", "confirmed", "in_progress", "completion_pending"] }),
-      eventDate: trusted({ $gte: start, $lte: end }),
-    }).select("eventDate").lean().exec(),
-  ]);
+  const filter = input.slug
+    ? { slug: input.slug }
+    : Types.ObjectId.isValid(input.profileId ?? "")
+      ? { _id: new Types.ObjectId(input.profileId) }
+      : { slug: String(input.profileId).toLowerCase() };
+  const [row] = await ArtistProfileModel.aggregate<Record<string, any>>([
+    { $match: filter },
+    { $limit: 1 },
+    { $lookup: { from: UserModel.collection.name, localField: "userId", foreignField: "_id", pipeline: [{ $match: { status: "active" } }, { $project: { _id: 1 } }], as: "ownerRow" } },
+    { $lookup: { from: ServiceModel.collection.name, localField: "_id", foreignField: "artistId", pipeline: [{ $match: { isActive: true } }, { $project: { title: 1, basePricePaise: 1, unit: 1, inclusions: 1 } }, { $sort: { basePricePaise: 1, _id: 1 } }, { $limit: 50 }], as: "serviceRows" } },
+    { $lookup: { from: PortfolioItemModel.collection.name, localField: "_id", foreignField: "artistId", pipeline: [{ $match: { status: "active" } }, { $project: { kind: 1, publicId: 1, url: 1, posterUrl: 1, durationSec: 1, title: 1, caption: 1, order: 1 } }, { $sort: { order: 1, _id: 1 } }, { $limit: PROFILE_PORTFOLIO_PAGE + 1 }], as: "portfolioRows" } },
+    { $lookup: { from: ReviewModel.collection.name, localField: "userId", foreignField: "artistId", pipeline: [{ $match: { status: { $in: [...SHOWN_REVIEW_STATUSES] } } }, { $project: { rating: 1, text: 1, artistReply: 1, createdAt: 1 } }, { $sort: { createdAt: -1, _id: -1 } }, { $limit: PROFILE_REVIEW_PAGE + 1 }], as: "reviewRows" } },
+    { $lookup: { from: BlockedDateModel.collection.name, localField: "_id", foreignField: "artistId", pipeline: [{ $match: { date: { $gte: start, $lte: end } } }, { $project: { date: 1 } }], as: "blockedRows" } },
+    { $lookup: { from: AvailabilityRuleModel.collection.name, localField: "_id", foreignField: "artistId", pipeline: [{ $project: { weekly: 1, leadTimeDays: 1, maxBookingsPerDay: 1 } }, { $limit: 1 }], as: "ruleRow" } },
+    { $lookup: { from: BookingModel.collection.name, localField: "userId", foreignField: "artistId", pipeline: [{ $match: { status: { $in: ["awaiting_payment", "confirmed", "in_progress", "completion_pending"] }, eventDate: { $gte: start, $lte: end } } }, { $project: { eventDate: 1 } }], as: "bookingRows" } },
+  ]).exec();
+  if (!row || row.status !== "published" || !row.ownerRow?.length) return notAvailable();
+  return { profile: row, start };
+}
+
+async function buildProfile(page: Awaited<ReturnType<typeof loadFirstPage>>, now: Date): Promise<PublicArtistProfileDto> {
+  const { profile, start } = page;
+  const services = profile.serviceRows as any[];
+  const portfolio = shapePortfolio(profile.portfolioRows);
+  const reviews = shapeReviews(profile.reviewRows);
+  const blockedDates = profile.blockedRows as any[];
+  const availability = profile.ruleRow?.[0] ?? null;
+  const bookings = profile.bookingRows as any[];
   const open = new Set(computeAvailableDates({ blockedDates, availability, bookings, start, now }));
   const availabilityMap: Record<string, boolean> = {};
   for (let offset = 0; offset < PROFILE_AVAILABILITY_DAYS; offset += 1) {
@@ -209,8 +237,9 @@ export async function getPublicArtistProfile(
   if (hit && now.getTime() - hit.at < PROFILE_CACHE_TTL_MS && now.getTime() >= hit.at) {
     return respond(hit, conditional);
   }
-  const profile = await loadProfile(input);
-  const body = await buildProfile(profile, now);
+  const page = await loadFirstPage(input, now);
+  const profile = page.profile;
+  const body = await buildProfile(page, now);
   const etag = `"${createHash("sha1").update(JSON.stringify(body)).digest("hex").slice(0, 20)}"`;
   const entry: CacheEntry = { at: now.getTime(), etag, body };
   if (cache.size >= PROFILE_CACHE_MAX) cache.delete(cache.keys().next().value as string);

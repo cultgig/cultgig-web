@@ -15,6 +15,8 @@ import { DomainError, toUserMessage } from "@/domain/errors";
 import { formatPaise } from "@/domain/money";
 import type { PublicArtistProfileDto } from "@/domain/publicProfile";
 import { ArtistReply } from "@/features/reviews/ArtistReply";
+import { appConfig } from "@/config/env";
+import { artistJsonLd, artistMetaDescription, artistPageTitle, artistShareImage } from "@/domain/seo";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
 import { queryKeys } from "@/services/queries/keys";
@@ -79,7 +81,16 @@ export function ClientArtistProfile({ slug }: { slug: string }) {
   const { data, isPending, error, refetch } = useArtistProfile(slug);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [loadingReviews, setLoadingReviews] = useState(false);
-  usePageMeta(data ? `${data.displayName}, ${categoryLabel(data.primaryCategory)}` : "Artist profile", data?.tagline);
+  usePageMeta(
+    data ? artistPageTitle(data) : "Artist profile",
+    data ? artistMetaDescription(data) : undefined,
+    data ? {
+      path: `/artists/${data.slug}`,
+      type: "profile",
+      image: artistShareImage(data.coverPublicId, appConfig.cloudinaryCloudName),
+      jsonLd: artistJsonLd({ siteUrl: appConfig.siteUrl, profile: data, image: artistShareImage(data.coverPublicId, appConfig.cloudinaryCloudName) }),
+    } : { noindex: !isPending },
+  );
 
   if (isPending) return <PageSkeleton rows={1} />;
   if (error instanceof DomainError && error.code === "not_found") {

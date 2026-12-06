@@ -103,7 +103,7 @@ function BookingListEntry({ item, role }: { item: BookingListItem; role: Marketp
       {action && (
         <Link
           to={action.to}
-          className="inline-flex min-h-10 items-center rounded-lg border border-line px-3 type-label text-brand hover:bg-surface-low"
+          className="inline-flex min-h-11 items-center rounded-lg border border-line px-3 type-label text-brand hover:bg-surface-low"
         >
           {action.label}
         </Link>
@@ -279,7 +279,7 @@ function BookingCalendar({ role }: { role: MarketplaceRole }) {
 }
 
 export function BookingsListPage({ role }: { role: MarketplaceRole }) {
-  usePageMeta("Bookings");
+  usePageMeta(role === "client" ? "Your bookings" : "Bookings");
   const [view, setView] = useState<"list" | "calendar">("list");
 
   return (

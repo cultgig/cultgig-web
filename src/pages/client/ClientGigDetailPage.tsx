@@ -92,7 +92,7 @@ function ApplicantCard({
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <Link to={`/artists/${artist.slug}`} className="type-h4 text-ink hover:text-brand">{artist.displayName}</Link>
+                <Link to={`/artists/${artist.slug}`} className="type-h4 text-ink hover:text-brand touch:inline-flex touch:min-h-11 touch:items-center">{artist.displayName}</Link>
                 <ApplicationStatusBadge status={applicant.status} />
               </div>
               <p className="type-caption text-ink-secondary">{categoryLabel(artist.primaryCategory)} · {artist.city} · {artist.responseLabel}</p>
@@ -383,7 +383,7 @@ export default function ClientGigDetailPage({ gigId }: { gigId: string }) {
                   key={tab.value}
                   role="tab"
                   aria-selected={filter === tab.value}
-                  className={`border-b-2 px-3 py-2 type-label ${filter === tab.value ? "border-brand text-brand" : "border-transparent text-ink-secondary hover:text-ink"}`}
+                  className={`border-b-2 px-3 py-2 touch:min-h-11 touch:min-w-11 type-label ${filter === tab.value ? "border-brand text-brand" : "border-transparent text-ink-secondary hover:text-ink"}`}
                   onClick={() => setFilter(tab.value)}
                 >
                   {tab.label}{tab.value !== "all" && <span className="ml-1">{detail.applicantSummary.byStatus[tab.value] ?? 0}</span>}

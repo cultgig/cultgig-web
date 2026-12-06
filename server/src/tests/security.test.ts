@@ -404,16 +404,16 @@ describe("error responses", () => {
     const headers = await signedIn("broken", ["artist"]);
     const pair = await seedPair();
     await seedBooking(pair, "confirmed", new Date(Date.now() + HOUR));
-    const original = BookingModel.findById;
+    const original = BookingModel.aggregate;
     const failing = () => { throw new Error(`Cast to ObjectId failed for ${String(pair.profile._id)} at /src/secret.ts`); };
-    BookingModel.findById = failing as unknown as typeof BookingModel.findById;
+    BookingModel.aggregate = failing as unknown as typeof BookingModel.aggregate;
     try {
       const response = await rpc(headers, "getBooking", { id: String(pair.profile._id) });
       expect(response.status).toBe(500);
       expect(response.body.error).toEqual({ code: "internal_error", message: "Something went wrong. Please try again." });
       assertClean({ ...response.body, requestId: undefined });
     } finally {
-      BookingModel.findById = original;
+      BookingModel.aggregate = original;
     }
     expect(await ArtistProfileModel.countDocuments()).toBe(1);
   });

@@ -1,99 +1,101 @@
 import { useEffect } from "react";
-import { pageDescriptions, siteConfig } from "../config/site";
-import { detailedFaqList } from "../content/faq";
+import { appConfig } from "@/config/env";
+import { pageDescriptions } from "@/config/site";
+import { absoluteUrl, canonicalPath, type JsonLd } from "@/domain/seo";
 
 const defaultDescription =
   "Cultgig is building a trusted space where artists and businesses can discover each other and build meaningful professional connections.";
 
+export interface PageMeta {
+  title: string;
+  description: string;
+  /** Path for the canonical URL and og:url. Defaults to the current path, without query or hash. */
+  path?: string;
+  /** Absolute address of the share image. Defaults to the site-wide image. */
+  image?: string;
+  type?: "website" | "profile" | "article";
+  /** Structured data for this page. Pass nothing, and no JSON-LD is written. */
+  jsonLd?: JsonLd | JsonLd[] | null;
+  /** Keep this page out of search results. */
+  noindex?: boolean;
+}
+
+export type PageMetaOptions = Partial<Omit<PageMeta, "title" | "description">>;
+
+const SCHEMA_ATTR = "data-cultgig-schema";
+
+function setMeta(doc: Document, key: string, content: string, property = false) {
+  const attr = property ? "property" : "name";
+  let el = doc.head.querySelector<HTMLMetaElement>(`meta[${attr}="${key}"]`);
+  if (!el) {
+    el = doc.createElement("meta");
+    el.setAttribute(attr, key);
+    doc.head.append(el);
+  }
+  el.content = content;
+}
+
+/**
+ * Writes the title, description, canonical address, Open Graph and Twitter tags, and the page's
+ * JSON-LD, into the document head. Returns a function that removes what belongs to this page
+ * alone (the structured data and any noindex), so one route's schema never lingers on the next.
+ */
+export function applyPageMeta(doc: Document, meta: PageMeta, pathname: string, siteUrl = appConfig.siteUrl): () => void {
+  const fullTitle = `${meta.title} | Cultgig`;
+  const canonical = absoluteUrl(siteUrl, canonicalPath(meta.path ?? pathname));
+  const image = meta.image ?? `${siteUrl.replace(/\/+$/, "")}/og-image.jpg`;
+
+  doc.title = fullTitle;
+  setMeta(doc, "description", meta.description);
+  setMeta(doc, "og:site_name", "Cultgig", true);
+  setMeta(doc, "og:title", fullTitle, true);
+  setMeta(doc, "og:description", meta.description, true);
+  setMeta(doc, "og:type", meta.type ?? "website", true);
+  setMeta(doc, "og:url", canonical, true);
+  setMeta(doc, "og:image", image, true);
+  setMeta(doc, "twitter:card", "summary_large_image");
+  setMeta(doc, "twitter:title", fullTitle);
+  setMeta(doc, "twitter:description", meta.description);
+  setMeta(doc, "twitter:image", image);
+
+  let link = doc.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (!link) {
+    link = doc.createElement("link");
+    link.rel = "canonical";
+    doc.head.append(link);
+  }
+  link.href = canonical;
+
+  doc.head.querySelectorAll(`script[${SCHEMA_ATTR}]`).forEach((node) => node.remove());
+  const blocks = meta.jsonLd ? (Array.isArray(meta.jsonLd) ? meta.jsonLd : [meta.jsonLd]) : [];
+  for (const block of blocks) {
+    const script = doc.createElement("script");
+    script.type = "application/ld+json";
+    script.setAttribute(SCHEMA_ATTR, "true");
+    // "<" is escaped so no text in the data can close the script element.
+    script.textContent = JSON.stringify(block).replace(/</g, "\\u003c");
+    doc.head.append(script);
+  }
+
+  doc.head.querySelectorAll('meta[name="robots"]').forEach((node) => node.remove());
+  if (meta.noindex) setMeta(doc, "robots", "noindex,follow");
+
+  return () => {
+    doc.head.querySelectorAll(`script[${SCHEMA_ATTR}]`).forEach((node) => node.remove());
+    doc.head.querySelectorAll('meta[name="robots"]').forEach((node) => node.remove());
+  };
+}
+
 export function usePageMeta(
   title: string,
-  description = pageDescriptions[title] ?? defaultDescription,
-  pageType: "website" | "faq" = "website"
+  description: string | undefined = pageDescriptions[title] ?? defaultDescription,
+  options: PageMetaOptions = {},
 ) {
+  // Objects are new on every render; the serialised form says whether anything really changed.
+  const jsonLdKey = options.jsonLd ? JSON.stringify(options.jsonLd) : "";
+  const { path, image, type, noindex } = options;
   useEffect(() => {
-    document.title = `${title} | Cultgig`;
-
-    const set = (key: string, content: string, property = false) => {
-      let el = document.head.querySelector(
-        `meta[${property ? "property" : "name"}="${key}"]`
-      ) as HTMLMetaElement | null;
-      if (!el) {
-        el = document.createElement("meta");
-        el.setAttribute(property ? "property" : "name", key);
-        document.head.append(el);
-      }
-      el.content = content;
-    };
-
-    set("description", description);
-    set("og:title", `${title} | Cultgig`, true);
-    set("og:description", description, true);
-    set("og:type", "website", true);
-    set("og:image", `${window.location.origin}/og-image.jpg`, true);
-    set("twitter:card", "summary_large_image");
-    set("twitter:title", `${title} | Cultgig`);
-    set("twitter:description", description);
-    set("twitter:image", `${window.location.origin}/og-image.jpg`);
-    set("og:url", window.location.href, true);
-
-    // Canonical link
-    let canonical = document.head.querySelector<HTMLLinkElement>(
-      'link[rel="canonical"]'
-    );
-    if (!canonical) {
-      canonical = document.createElement("link");
-      canonical.rel = "canonical";
-      document.head.append(canonical);
-    }
-    canonical.href = `${window.location.origin}${window.location.pathname}`;
-
-    // Structured JSON-LD Schema
-    let structuredData = document.head.querySelector<HTMLScriptElement>(
-      'script[data-cultgig-schema="true"]'
-    );
-    if (!structuredData) {
-      structuredData = document.createElement("script");
-      structuredData.type = "application/ld+json";
-      structuredData.dataset.cultgigSchema = "true";
-      document.head.append(structuredData);
-    }
-
-    const orgSchema = {
-      "@context": "https://schema.org",
-      "@type": "Organization",
-      name: siteConfig.name,
-      url: window.location.origin,
-      logo: `${window.location.origin}/og-image.jpg`,
-      description,
-      sameAs: [
-        siteConfig.socialLinks.instagram,
-        siteConfig.socialLinks.linkedin,
-        siteConfig.socialLinks.youtube,
-      ].filter(Boolean),
-    };
-
-    if (pageType === "faq" || title.includes("FAQ")) {
-      const faqSchema = {
-        "@context": "https://schema.org",
-        "@type": "FAQPage",
-        mainEntity: detailedFaqList.map((item) => ({
-          "@type": "Question",
-          name: item.question,
-          acceptedAnswer: {
-            "@type": "Answer",
-            text: item.answer,
-          },
-        })),
-      };
-      structuredData.textContent = JSON.stringify([orgSchema, faqSchema]);
-    } else {
-      const websiteSchema = {
-        "@context": "https://schema.org",
-        "@type": "WebSite",
-        name: siteConfig.name,
-        url: window.location.origin,
-      };
-      structuredData.textContent = JSON.stringify([orgSchema, websiteSchema]);
-    }
-  }, [title, description, pageType]);
+    const jsonLd = jsonLdKey ? (JSON.parse(jsonLdKey) as JsonLd | JsonLd[]) : null;
+    return applyPageMeta(document, { title, description: description.trim() || defaultDescription, path, image, type, noindex, jsonLd }, window.location.pathname);
+  }, [title, description, path, image, type, noindex, jsonLdKey]);
 }

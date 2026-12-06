@@ -1,32 +1,33 @@
 import { useState } from "react";
-import { useQueries } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { fromPriceLabel } from "@/components/marketplace/ArtistCard";
 import { categoryLabel } from "@/data/categories";
 import type { ArtistCardDto } from "@/domain/artistSearch";
 import { useMarketplace } from "@/state/MarketplaceContext";
-import { todayDateOnly } from "@/utils/format";
+import { formatDate, todayDateOnly } from "@/utils/format";
 
 /** Side by side, read-only, from the card data already on screen. Only the date check asks the server. */
 export function ComparisonPanel({ artists }: { artists: ArtistCardDto[] }) {
   const { backend } = useMarketplace();
   const [date, setDate] = useState("");
-  const checks = useQueries({
-    queries: artists.map((artist) => ({
-      queryKey: ["marketplace", "compare-availability", artist.slug, date],
-      queryFn: () => backend.market.getPublicAvailability(artist.slug, date, date),
-      enabled: Boolean(date),
-      staleTime: 60_000,
-    })),
+  // One request for every artist being compared, not one each.
+  const slugs = artists.map((artist) => artist.slug);
+  const check = useQuery({
+    queryKey: ["marketplace", "compare-availability", slugs, date],
+    queryFn: () => backend.market.getPublicAvailabilityMany(slugs, date, date),
+    enabled: Boolean(date) && slugs.length > 0,
+    staleTime: 60_000,
   });
 
   const availabilityCell = (index: number): string => {
     if (!date) return "Choose a date";
-    const check = checks[index];
     if (check.isPending) return "Checking…";
     if (check.isError) return "Couldn't check";
-    return check.data?.dates.find((day) => day.date === date)?.available ? "Available" : "Not available";
+    const dates = check.data?.[artists[index]!.slug];
+    if (!dates) return "Couldn't check";
+    return dates.dates.find((day) => day.date === date)?.available ? "Available" : "Not available";
   };
 
   const rows: { label: string; cell: (artist: ArtistCardDto, index: number) => string }[] = [
@@ -34,7 +35,7 @@ export function ComparisonPanel({ artists }: { artists: ArtistCardDto[] }) {
     { label: "Rating", cell: (a) => (a.ratingCount > 0 ? `${a.ratingAvg.toFixed(1)} (${a.ratingCount} ${a.ratingCount === 1 ? "review" : "reviews"})` : "No reviews yet") },
     { label: "Response time", cell: (a) => a.responseLabel },
     { label: "Category", cell: (a) => [categoryLabel(a.primaryCategory), ...a.specialtyChips].join(", ") },
-    { label: date ? `Availability on ${date}` : "Availability on a date", cell: (_a, i) => availabilityCell(i) },
+    { label: date ? `Availability on ${formatDate(date)}` : "Availability on a date", cell: (_a, i) => availabilityCell(i) },
   ];
 
   return (
@@ -44,8 +45,24 @@ export function ComparisonPanel({ artists }: { artists: ArtistCardDto[] }) {
         <Label htmlFor="compare-date">Check a date</Label>
         <Input id="compare-date" type="date" min={todayDateOnly()} value={date} onChange={(event) => setDate(event.target.value)} />
       </div>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[32rem] border-collapse text-left type-body-sm">
+      {/* Phones get one card per artist; the table is for wider screens. */}
+      <ul className="space-y-3 md:hidden">
+        {artists.map((artist, index) => (
+          <li key={artist.id} className="rounded-xl border border-line p-4">
+            <p className="type-h4 text-ink">{artist.displayName}</p>
+            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 type-body-sm">
+              {rows.map((row) => (
+                <div key={row.label} className="col-span-2 grid grid-cols-subgrid">
+                  <dt className="text-ink-secondary">{row.label}</dt>
+                  <dd className="text-ink">{row.cell(artist, index)}</dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden overflow-x-auto md:block">
+        <table className="w-full border-collapse text-left type-body-sm">
           <caption className="sr-only">Comparison of the selected saved artists</caption>
           <thead>
             <tr>

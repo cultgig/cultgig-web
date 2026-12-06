@@ -1,3 +1,5 @@
+import { focusFirstInvalidSoon } from "@/lib/focus";
+import { formatDate, formatTime24 } from "@/utils/format";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
@@ -16,12 +18,15 @@ import { findContactDetails } from "@/domain/masking";
 import { createGigPatchSchema, createGigPublishSchema, type GigPostingPatch } from "@/domain/gigPosting";
 import { indianCities as bundledCities } from "@/domain/locations";
 import { gigDraftPrefill, prefillCategory, useClientPrefill } from "@/features/onboarding/clientPrefill";
+import { useOnline } from "@/hooks/useOnline";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { useRouter } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import type { CategorySlug, EventGig } from "@/types/marketplace";
 
 const STEPS = ["What", "When and where", "Budget", "Review"];
+const VENUE_LABELS: Record<string, string> = { indoor: "Indoor", outdoor: "Outdoor", both: "Indoor and outdoor", online: "Online" };
+const STEP_TITLES = ["What do you need?", "When and where is it?", "What is your budget?", "Review your gig"];
 const PATCH_SCHEMA = createGigPatchSchema();
 
 function initialValues(gig?: EventGig, category?: string | null): GigPostingPatch {
@@ -74,7 +79,11 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
   const baseValues = useMemo(() => initialValues(existing, query.get("category")), [existing, query]);
   const [persistedGigId, setPersistedGigId] = useState(gigId ?? restored?.gigId);
   const [step, setStep] = useState(0);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
+  const shownStep = useRef(0);
+  const [focusRequest, setFocusRequest] = useState(0);
   const [savedLabel, setSavedLabel] = useState("");
+  const online = useOnline();
   const [saving, setSaving] = useState(false);
   const [facetRange, setFacetRange] = useState<{ minPaise: number; maxPaise: number; p25Paise?: number } | null>(null);
   const [facetError, setFacetError] = useState("");
@@ -191,6 +200,16 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
     return () => window.clearInterval(interval);
   }, [saveDraft]);
 
+  // After a failed Next, focus goes to the first field with a problem, once its error has rendered.
+  useEffect(() => (focusRequest ? focusFirstInvalidSoon() : undefined), [focusRequest]);
+
+  // Moving between steps puts focus on the new step's heading, so keyboard and screen reader users start at the top of it.
+  useEffect(() => {
+    if (shownStep.current === step) return;
+    shownStep.current = step;
+    stepHeading.current?.focus();
+  }, [step]);
+
   useEffect(() => {
     if (lastStep.current === step) return;
     lastStep.current = step;
@@ -208,26 +227,28 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
     [],
   ];
 
-  const stepProblems = (index: number): string[] => {
+  /** What is missing on a step, each tied to the field to fix, so the message appears beside it. */
+  const stepProblems = (index: number): Array<[keyof GigPostingPatch, string]> => {
     const current = form.getValues();
     if (index === 0) {
       return [
-        ...(String(current.title ?? "").trim().length < 10 ? ["Use a title of at least 10 characters."] : []),
-        ...(String(current.description ?? "").trim().length < 40 ? ["Describe the event in at least 40 characters."] : []),
-        ...(!current.category ? ["Choose a category."] : []),
+        ...(String(current.title ?? "").trim().length < 10 ? [["title", "Use a title of at least 10 characters."] as [keyof GigPostingPatch, string]] : []),
+        ...(!current.category ? [["category", "Choose a category."] as [keyof GigPostingPatch, string]] : []),
+        ...(String(current.description ?? "").trim().length < 40 ? [["description", "Describe the event in at least 40 characters."] as [keyof GigPostingPatch, string]] : []),
       ];
     }
     if (index === 1) {
       return [
-        ...(!current.city ? ["Choose a city."] : []),
-        ...(!current.eventDate ? ["Choose the event date."] : []),
-        ...(!current.durationHours ? ["Add the event duration."] : []),
+        ...(!current.city ? [["city", "Choose a city."] as [keyof GigPostingPatch, string]] : []),
+        ...(!current.eventDate ? [["eventDate", "Choose the event date."] as [keyof GigPostingPatch, string]] : []),
+        ...(!current.durationHours ? [["durationHours", "Add the event duration."] as [keyof GigPostingPatch, string]] : []),
       ];
     }
     if (index === 2) {
       return [
-        ...(current.budgetMinPaise === undefined || current.budgetMaxPaise === undefined ? ["Add both ends of your budget range."] : []),
-        ...(current.budgetMinPaise !== undefined && current.budgetMaxPaise !== undefined && current.budgetMinPaise > current.budgetMaxPaise ? ["The minimum budget can't be above the maximum."] : []),
+        ...(current.budgetMinPaise === undefined ? [["budgetMinPaise", "Add the lowest amount you would pay."] as [keyof GigPostingPatch, string]] : []),
+        ...(current.budgetMaxPaise === undefined ? [["budgetMaxPaise", "Add the highest amount you would pay."] as [keyof GigPostingPatch, string]] : []),
+        ...(current.budgetMinPaise !== undefined && current.budgetMaxPaise !== undefined && current.budgetMinPaise > current.budgetMaxPaise ? [["budgetMaxPaise", "The maximum can't be below the minimum."] as [keyof GigPostingPatch, string]] : []),
       ];
     }
     return [];
@@ -235,15 +256,19 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
 
   const next = async () => {
     const fields = stepFields[step] ?? [];
+    // On a problem, focus goes to the first field that needs fixing.
     const valid = await form.trigger(fields);
     if (!valid) {
+      setFocusRequest((value) => value + 1);
       const error = Object.values(form.formState.errors)[0]?.message;
       if (typeof error === "string") setSavedLabel(error);
       return;
     }
     const problems = stepProblems(step);
     if (problems.length) {
-      setSavedLabel(problems[0]!);
+      for (const [field, message] of problems) form.setError(field, { type: "manual", message });
+      setFocusRequest((value) => value + 1);
+      setSavedLabel(problems.length === 1 ? problems[0]![1] : `${problems.length} things need a look. ${problems[0]![1]}`);
       return;
     }
     setSavedLabel("");
@@ -346,6 +371,7 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
       <PageHeader title={gigId ? `Edit: ${existing?.title}` : "Post a gig"} description="Write a clear brief to help artists decide if your event is right for them." />
       <StepProgress steps={STEPS} current={step} />
       <div className="space-y-5 rounded-2xl border border-line bg-surface p-5 shadow-xs sm:p-7">
+        <h2 ref={stepHeading} tabIndex={-1} className="type-h2 text-ink focus:outline-none">{STEP_TITLES[step]}</h2>
         {step === 0 && (
           <div className="grid gap-4">
             <Field id="gig-title" label="Gig title" required error={titleError} hint="10–80 characters.">
@@ -366,7 +392,7 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
                   const selected = values?.secondaryCategories ?? [];
                   const checked = selected.includes(item.slug);
                   return (
-                    <label key={item.slug} className="flex items-center gap-2 type-body-sm text-ink">
+                    <label key={item.slug} className="flex items-center gap-2 touch:min-h-11 type-body-sm text-ink">
                       <Checkbox
                         checked={checked}
                         disabled={isLive || (!checked && selected.length >= 2)}
@@ -450,35 +476,35 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
               <p className="type-label text-ink-secondary">
                 {previewCategories.map(categoryLabel).join(" · ") || "Category"}
               </p>
-              <h2 className="type-h3 text-ink">{values?.title || "Your gig title"}</h2>
+              <h3 className="type-h3 text-ink">{values?.title || "Your gig title"}</h3>
               <p className="whitespace-pre-line type-body text-ink-secondary">{values?.description || "Your event description will appear here."}</p>
               <p className="type-body-sm text-ink-secondary">
-                {[values?.city, values?.eventDate, values?.startTime, durationText].filter(Boolean).join(" · ")}
+                {[values?.city, values?.eventDate ? formatDate(values.eventDate) : "", values?.startTime ? formatTime24(values.startTime) : "", durationText].filter(Boolean).join(" · ")}
               </p>
               <p className="type-body-sm text-ink-secondary">{rupees(values?.budgetMinPaise)}–{rupees(values?.budgetMaxPaise)} · {values?.headcount ?? 1} artist{(values?.headcount ?? 1) === 1 ? "" : "s"}</p>
             </article>
-            <dl className="divide-y divide-line rounded-xl border border-line px-4">
-              {[
+            <ul className="divide-y divide-line rounded-xl border border-line px-4">
+              {([
                 ["What", [values?.title, ...previewCategories.map(categoryLabel), values?.description].filter(Boolean).join(" · "), 0],
-                ["When and where", [values?.eventDate, values?.startTime, values?.city, values?.venueType, durationText].filter(Boolean).join(" · "), 1],
+                ["When and where", [values?.eventDate ? formatDate(values.eventDate) : "", values?.startTime ? formatTime24(values.startTime) : "", values?.city, values?.venueType ? VENUE_LABELS[values.venueType] : "", durationText].filter(Boolean).join(" · "), 1],
                 ["Budget", `${rupees(values?.budgetMinPaise)}–${rupees(values?.budgetMaxPaise)}`, 2],
-              ].map(([label, detail, editStep]) => (
-                <div key={String(label)} className="flex items-start justify-between gap-4 py-3">
-                  <div><dt className="type-label text-ink">{label}</dt><dd className="mt-1 type-body-sm text-ink-secondary">{detail}</dd></div>
-                  <Button variant="ghost" size="sm" onClick={() => setStep(Number(editStep))}>Edit</Button>
-                </div>
+              ] as const).map(([label, detail, editStep]) => (
+                <li key={label} className="flex items-start justify-between gap-4 py-3">
+                  <dl className="min-w-0"><dt className="type-label text-ink">{label}</dt><dd className="mt-1 break-words type-body-sm text-ink-secondary">{detail}</dd></dl>
+                  <Button variant="ghost" size="sm" onClick={() => setStep(editStep)}>Edit<span className="sr-only"> {label.toLowerCase()}</span></Button>
+                </li>
               ))}
-            </dl>
+            </ul>
           </div>
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="ghost" onClick={() => setStep((current) => Math.max(0, current - 1))} disabled={step === 0 || saving}><ArrowLeft aria-hidden /> Back</Button>
-        {!isLive && <Button variant="outline" className="ml-auto" disabled={saving} onClick={() => void saveDraft()}><FloppyDisk aria-hidden /> Save draft</Button>}
+        {!isLive && <Button variant="outline" className="ml-auto" disabled={saving || !online} onClick={() => void saveDraft()}><FloppyDisk aria-hidden /> Save draft</Button>}
         {step < STEPS.length - 1
           ? <Button className={isLive ? "ml-auto" : undefined} onClick={() => void next()}>Next <ArrowRight aria-hidden /></Button>
-          : <Button className={isLive ? "ml-auto" : undefined} disabled={saving} onClick={() => void publish()}>{isLive ? "Save changes" : "Publish gig"}</Button>}
-        <span className="w-full text-right type-caption text-ink-secondary" aria-live="polite">{saving ? "Saving draft…" : savedLabel}</span>
+          : <Button className={isLive ? "ml-auto" : undefined} disabled={saving || !online} onClick={() => void publish()}>{isLive ? "Save changes" : "Publish gig"}</Button>}
+        <span className="w-full text-right type-caption text-ink-secondary" aria-live="polite">{!online ? "You're offline. Your answers stay on this page. Reconnect to save or publish." : saving ? "Saving draft…" : savedLabel}</span>
       </div>
     </div>
   );

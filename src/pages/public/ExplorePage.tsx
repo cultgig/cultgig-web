@@ -102,7 +102,7 @@ function Chip({ children, onRemove }: { children: ReactNode; onRemove: () => voi
   return (
     <span className="inline-flex items-center gap-1 rounded-full bg-brand-subtle py-1 pl-3 pr-1.5 type-label-sm text-brand">
       {children}
-      <button type="button" onClick={onRemove} className="rounded-full p-0.5 hover:bg-surface" aria-label={`Remove filter ${String(children)}`}>
+      <button type="button" onClick={onRemove} className="relative rounded-full p-0.5 hover:bg-surface after:absolute after:-inset-3.5" aria-label={`Remove filter ${String(children)}`}>
         <X size={12} weight="bold" aria-hidden />
       </button>
     </span>

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Briefcase, CalendarBlank, Clock, Eye, PencilSimple, Plus, UsersThree } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { GigStatusBadge } from "@/components/shared/StatusBadge";
 import { PageHeader } from "@/components/shared/primitives";
@@ -153,7 +153,7 @@ export default function ClientGigsPage() {
             </TabsTrigger>
           ))}
         </TabsList>
-      </Tabs>
+        <TabsContent value={tab} className="mt-6 space-y-6">
       {loading ? <ListSkeleton count={4} /> : error ? (
         <ErrorState description={error} onRetry={() => void load(tab)} />
       ) : page.items.length ? (
@@ -164,7 +164,7 @@ export default function ClientGigsPage() {
           {page.nextCursor && (
             <div className="flex justify-center">
               <Button variant="outline" disabled={loadingMore} onClick={() => void load(tab, page.nextCursor!, true)}>
-                {loadingMore ? "Loading…" : "Load more"}
+                {loadingMore ? "Loading…" : "Load more gigs"}
               </Button>
             </div>
           )}
@@ -180,6 +180,8 @@ export default function ClientGigsPage() {
           secondaryAction={{ label: "Browse artists", to: "/explore" }}
         />
       )}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

@@ -43,6 +43,8 @@ const OPEN_APPLICATIONS = ["submitted", "shortlisted", "in_negotiation"];
 const OFFER_STAGE_STATUSES = ["inquiry", "proposal_received", "negotiating", "offer_accepted", "awaiting_payment"]
   .filter((status) => status === "awaiting_payment" || isOfferStage(status as BookingLifecycleStatus));
 const SCAN_LIMIT = 50;
+/** A client's own bookings, gigs and reviews are read once, up to this many each. */
+const CLIENT_SCAN_LIMIT = 300;
 
 interface BookingRow {
   _id: Types.ObjectId;
@@ -355,247 +357,162 @@ async function buildClientDashboard(user: AuthenticatedUser, now = new Date()): 
   const today = istDateOnly(now);
   const tomorrow = addCalendarDays(today, 1);
   const expiringBefore = new Date(now.valueOf() + 3 * 86_400_000);
-  const [
-    userRow,
-    offers,
-    paymentWait,
-    eventSoon,
-    toComplete,
-    upcoming,
-    reviewsToWrite,
-    gigSummaryRows,
-    bookingCountRows,
-    applicationCountRows,
-    paymentSummaryRows,
-    unreadRows,
-    recentApplicants,
-    recentOffers,
-    recentReviews,
-    savedArtistCount,
-    hasInquiry,
-  ] = await Promise.all([
-    UserModel.findById(userId)
-      .select("name clientProfile.city clientProfile.quickAnswers clientProfile.completedAt onboarding.client.completedAt")
-      .lean<ClientUserRow | null>()
-      .exec(),
-    BookingModel.aggregate<ClientOfferRow>([
-      { $match: { clientId: userId, status: trusted({ $in: OFFER_STAGE_STATUSES }) } },
-      {
-        $lookup: {
-          from: OfferModel.collection.collectionName,
-          let: { bookingId: "$_id" },
-          pipeline: [
-            {
-              $match: {
-                status: "pending",
-                fromRole: "artist",
-                expiresAt: trusted({ $gt: now }),
-                $expr: { $eq: ["$bookingId", "$$bookingId"] },
-              },
-            },
-            { $sort: { expiresAt: 1 } },
-            { $limit: 1 },
-            { $project: { amountPaise: 1, expiresAt: 1 } },
-          ],
-          as: "offerRows",
-        },
+  // One command reads everything the page needs about this client: their account, bookings (with each
+  // booking's offers, payments, artist and inquiry), gigs (with applicant counts and the latest
+  // applicants), reviews and the three small counts. The first version ran seventeen queries, three
+  // of which scanned whole collections (every payment, every offer, every application).
+  const joinProfileName = (foreignField: "userId" | "_id") => ({ $lookup: { from: ArtistProfileModel.collection.name, localField: "artistId", foreignField, pipeline: [{ $project: { displayName: 1 } }, { $limit: 1 }], as: "profileRow" } });
+  const [row] = await UserModel.aggregate<Record<string, any>>([
+    { $match: { _id: userId } },
+    { $limit: 1 },
+    { $project: { name: 1, "clientProfile.city": 1, "clientProfile.quickAnswers": 1, "clientProfile.completedAt": 1, "onboarding.client.completedAt": 1 } },
+    {
+      $lookup: {
+        from: BookingModel.collection.name, localField: "_id", foreignField: "clientId", as: "bookingRows",
+        pipeline: [
+          { $sort: { createdAt: -1, _id: -1 } },
+          { $limit: CLIENT_SCAN_LIMIT },
+          { $project: Object.fromEntries([...`${DATE_TIME_FIELDS} completedAt`.split(" ")].map((field) => [field, 1])) },
+          { $lookup: { from: OfferModel.collection.name, localField: "_id", foreignField: "bookingId", pipeline: [{ $match: { fromRole: "artist" } }, { $sort: { createdAt: -1, _id: -1 } }, { $limit: 10 }, { $project: { amountPaise: 1, expiresAt: 1, status: 1, createdAt: 1 } }], as: "offerRows" } },
+          { $lookup: { from: PaymentModel.collection.name, localField: "_id", foreignField: "bookingId", pipeline: [{ $match: { status: { $in: ["paid", "refund_pending", "refunded"] }, capturedAt: { $ne: null } } }, { $project: { status: 1, capturedAt: 1, capturedPaise: 1, refundedPaise: 1 } }], as: "paymentRows" } },
+          joinProfileName("userId"),
+          { $lookup: { from: InquiryModel.collection.name, localField: "inquiryId", foreignField: "_id", pipeline: [{ $project: { eventTitle: 1 } }], as: "inquiryRow" } },
+        ],
       },
-      { $unwind: "$offerRows" },
-      { $sort: { "offerRows.expiresAt": 1, _id: 1 } },
-      { $limit: 3 },
-      { $project: { ...Object.fromEntries(DATE_TIME_FIELDS.split(" ").map((field) => [field, 1])), offer: "$offerRows" } },
-    ]).exec(),
-    BookingModel.find({
-      clientId: userId,
-      status: "awaiting_payment",
-      awaitingPaymentUntil: trusted({ $gt: now }),
-    }).select(DATE_TIME_FIELDS).sort({ awaitingPaymentUntil: 1, _id: 1 }).limit(3).lean<ClientBookingRow[]>().exec(),
-    BookingModel.find({
-      clientId: userId,
-      status: trusted({ $in: ["confirmed", "in_progress"] }),
-      eventDate: trusted({ $in: [today, tomorrow] }),
-    }).select(DATE_TIME_FIELDS).sort({ eventStartsAt: 1, _id: 1 }).limit(3).lean<ClientBookingRow[]>().exec(),
-    BookingModel.find({
-      clientId: userId,
-      status: "completion_pending",
-    }).select(DATE_TIME_FIELDS).sort({ completionDueAt: 1, _id: 1 }).limit(3).lean<ClientBookingRow[]>().exec(),
-    BookingModel.find({
-      clientId: userId,
-      status: "confirmed",
-      eventStartsAt: trusted({ $gt: now }),
-    }).select(DATE_TIME_FIELDS).sort({ eventStartsAt: 1, _id: 1 }).limit(3).lean<ClientBookingRow[]>().exec(),
-    BookingModel.aggregate<ClientBookingRow>([
-      { $match: { clientId: userId, status: "completed" } },
-      {
-        $lookup: {
-          from: ReviewModel.collection.collectionName,
-          localField: "_id",
-          foreignField: "bookingId",
-          as: "reviewRows",
-        },
+    },
+    {
+      $lookup: {
+        from: GigModel.collection.name, localField: "_id", foreignField: "clientId", as: "gigRows",
+        pipeline: [
+          { $sort: { updatedAt: -1, _id: -1 } },
+          { $limit: CLIENT_SCAN_LIMIT },
+          { $project: { title: 1, eventDate: 1, expiresAt: 1, updatedAt: 1, status: 1 } },
+          { $lookup: { from: ApplicationModel.collection.name, localField: "_id", foreignField: "gigId", pipeline: [{ $match: { status: "submitted" } }, { $count: "count" }], as: "submittedRow" } },
+          { $lookup: { from: ApplicationModel.collection.name, localField: "_id", foreignField: "gigId", pipeline: [{ $sort: { createdAt: -1, _id: -1 } }, { $limit: 5 }, { $project: { artistId: 1, createdAt: 1 } }, joinProfileName("_id")], as: "recentRows" } },
+        ],
       },
-      { $match: { "reviewRows.0": { $exists: false } } },
-      { $sort: { completedAt: -1, _id: -1 } },
-      { $limit: 3 },
-      { $project: Object.fromEntries(DATE_TIME_FIELDS.split(" ").map((field) => [field, 1])) },
-    ]).exec(),
-    GigModel.aggregate<{
-      stats: { total: number; open: number }[];
-      drafts: ClientGigRow[];
-      expiring: ClientGigRow[];
-    }>([
-      { $match: { clientId: userId } },
-      {
-        $facet: {
-          stats: [
-            {
-              $group: {
-                _id: null,
-                total: { $sum: 1 },
-                open: { $sum: { $cond: [{ $and: [{ $eq: ["$status", "open"] }, { $gt: ["$expiresAt", now] }] }, 1, 0] } },
-              },
-            },
-          ],
-          drafts: [
-            { $match: { status: "draft" } },
-            { $sort: { updatedAt: -1, _id: -1 } },
-            { $limit: 3 },
-            { $project: { title: 1, eventDate: 1, expiresAt: 1, updatedAt: 1 } },
-          ],
-          expiring: [
-            { $match: { status: "open", expiresAt: { $gt: now, $lte: expiringBefore } } },
-            { $sort: { expiresAt: 1, _id: 1 } },
-            { $limit: 3 },
-            { $project: { title: 1, eventDate: 1, expiresAt: 1, updatedAt: 1 } },
-          ],
-        },
+    },
+    {
+      $lookup: {
+        from: ReviewModel.collection.name, localField: "_id", foreignField: "clientId", as: "reviewRows",
+        pipeline: [
+          { $sort: { createdAt: -1, _id: -1 } },
+          { $limit: CLIENT_SCAN_LIMIT },
+          { $project: { bookingId: 1, artistId: 1, rating: 1, createdAt: 1, status: 1 } },
+          joinProfileName("userId"),
+        ],
       },
-    ]).exec(),
-    BookingModel.aggregate<{
-      liveNegotiations: number;
-      activeBookings: number;
-      hasAcceptedOffer: number;
-    }>([
-      { $match: { clientId: userId } },
-      {
-        $group: {
-          _id: null,
-          liveNegotiations: { $sum: { $cond: [{ $in: ["$status", CLIENT_NEGOTIATION_STATUSES] }, 1, 0] } },
-          activeBookings: { $sum: { $cond: [{ $in: ["$status", CLIENT_ACTIVE_BOOKING_STATUSES] }, 1, 0] } },
-          hasAcceptedOffer: { $max: { $cond: [{ $in: ["$status", CLIENT_ACCEPTED_BOOKING_STATUSES] }, 1, 0] } },
-        },
-      },
-      { $project: { _id: 0, liveNegotiations: 1, activeBookings: 1, hasAcceptedOffer: 1 } },
-    ]).exec(),
-    ApplicationModel.aggregate<{ count: number }>([
-      { $lookup: { from: GigModel.collection.collectionName, localField: "gigId", foreignField: "_id", as: "gig" } },
-      { $unwind: "$gig" },
-      { $match: { status: "submitted", "gig.clientId": userId } },
-      { $count: "count" },
-    ]).exec(),
-    PaymentModel.aggregate<{
-      spend: { thisMonthPaise: number; lifetimePaise: number; heldUpcomingPaise: number }[];
-      recent: ClientPaymentActivityRow[];
-    }>([
-      { $match: { status: trusted({ $in: ["paid", "refund_pending", "refunded"] }), capturedAt: trusted({ $ne: null }) } },
-      { $lookup: { from: BookingModel.collection.collectionName, localField: "bookingId", foreignField: "_id", as: "booking" } },
-      { $unwind: "$booking" },
-      { $match: { "booking.clientId": userId } },
-      {
-        $facet: {
-          spend: [
-            {
-              $group: {
-                _id: null,
-                lifetimePaise: {
-                  $sum: { $max: [0, { $subtract: ["$capturedPaise", { $ifNull: ["$refundedPaise", 0] }] }] },
-                },
-                thisMonthPaise: {
-                  $sum: {
-                    $cond: [
-                      { $gte: ["$capturedAt", istMonthStart(now)] },
-                      { $max: [0, { $subtract: ["$capturedPaise", { $ifNull: ["$refundedPaise", 0] }] }] },
-                      0,
-                    ],
-                  },
-                },
-                heldUpcomingPaise: {
-                  $sum: {
-                    $cond: [
-                      { $and: [{ $eq: ["$booking.status", "confirmed"] }, { $gt: ["$booking.eventStartsAt", now] }] },
-                      { $max: [0, { $subtract: ["$capturedPaise", { $ifNull: ["$refundedPaise", 0] }] }] },
-                      0,
-                    ],
-                  },
-                },
-              },
-            },
-            { $project: { _id: 0, thisMonthPaise: 1, lifetimePaise: 1, heldUpcomingPaise: 1 } },
-          ],
-          recent: [
-            { $match: { status: "paid" } },
-            { $sort: { capturedAt: -1, _id: -1 } },
-            { $limit: 5 },
-            {
-              $project: {
-                _id: 1,
-                bookingId: "$booking._id",
-                artistId: "$booking.artistId",
-                gigId: "$booking.gigId",
-                inquiryId: "$booking.inquiryId",
-                createdAt: "$capturedAt",
-              },
-            },
-          ],
-        },
-      },
-    ]).exec(),
-    ConversationModel.aggregate<{ _id: null; count: number }>([
-      { $match: { participants: userId } },
-      { $group: { _id: null, count: { $sum: { $ifNull: [`$unread.${user.id}`, 0] } } } },
-    ]).exec(),
-    ApplicationModel.aggregate<ClientApplicantActivityRow>([
-      { $lookup: { from: GigModel.collection.collectionName, localField: "gigId", foreignField: "_id", as: "gig" } },
-      { $unwind: "$gig" },
-      { $match: { "gig.clientId": userId } },
-      { $sort: { createdAt: -1, _id: -1 } },
-      { $limit: 5 },
-      { $project: { gigId: 1, artistId: 1, createdAt: 1, gigTitle: { $arrayElemAt: ["$gig.title", 0] } } },
-    ]).exec(),
-    OfferModel.aggregate<ClientOfferActivityRow>([
-      { $match: { fromRole: "artist" } },
-      { $lookup: { from: BookingModel.collection.collectionName, localField: "bookingId", foreignField: "_id", as: "booking" } },
-      { $unwind: "$booking" },
-      { $match: { "booking.clientId": userId } },
-      { $sort: { createdAt: -1, _id: -1 } },
-      { $limit: 5 },
-      {
-        $project: {
-          bookingId: "$booking._id",
-          artistId: "$booking.artistId",
-          gigId: "$booking.gigId",
-          inquiryId: "$booking.inquiryId",
-          amountPaise: 1,
-          createdAt: 1,
-        },
-      },
-    ]).exec(),
-    ReviewModel.find({ clientId: userId, status: trusted({ $in: SHOWN_REVIEW_STATUSES }) })
-      .select("artistId rating createdAt")
-      .sort({ createdAt: -1, _id: -1 })
-      .limit(5)
-      .lean<ClientReviewActivityRow[]>()
-      .exec(),
-    SavedArtistModel.countDocuments({ clientId: userId }).exec(),
-    InquiryModel.exists({ clientId: userId }),
-  ]);
+    },
+    { $lookup: { from: ConversationModel.collection.name, localField: "_id", foreignField: "participants", pipeline: [{ $group: { _id: null, count: { $sum: { $ifNull: [`$unread.${user.id}`, 0] } } } }], as: "unreadRows" } },
+    { $lookup: { from: SavedArtistModel.collection.name, localField: "_id", foreignField: "clientId", pipeline: [{ $count: "count" }], as: "savedRow" } },
+    { $lookup: { from: InquiryModel.collection.name, localField: "_id", foreignField: "clientId", pipeline: [{ $limit: 1 }, { $project: { _id: 1 } }], as: "inquiryAny" } },
+  ]).exec();
 
-  const gigSummary = gigSummaryRows[0];
-  const bookingCounts = bookingCountRows[0];
+  const userRow = (row ?? null) as ClientUserRow | null;
+  type Joined<T> = T & { offerRows?: any[]; paymentRows?: any[]; profileRow?: { displayName: string }[]; inquiryRow?: { eventTitle: string }[] };
+  const bookingsAll: Joined<ClientBookingRow & { completedAt?: Date | null }>[] = row?.bookingRows ?? [];
+  const gigsAll: (ClientGigRow & { status: string; submittedRow?: { count: number }[]; recentRows?: any[] })[] = row?.gigRows ?? [];
+  const reviewsAll: (ClientReviewActivityRow & { bookingId: Types.ObjectId; status: string; profileRow?: { displayName: string }[] })[] = row?.reviewRows ?? [];
+  const unreadRows: { count: number }[] = row?.unreadRows ?? [];
+  const savedArtistCount: number = row?.savedRow?.[0]?.count ?? 0;
+  const hasInquiry = Boolean(row?.inquiryAny?.length);
+
+  const offersAll = bookingsAll
+    .flatMap((booking) => (booking.offerRows ?? []).map((offer) => ({ ...offer, bookingId: booking._id })))
+    .sort((left, right) => right.createdAt.valueOf() - left.createdAt.valueOf()) as { _id: Types.ObjectId; bookingId: Types.ObjectId; amountPaise: number; expiresAt: Date; status: string; createdAt: Date }[];
+  const paymentsAll = bookingsAll
+    .flatMap((booking) => (booking.paymentRows ?? []).map((payment) => ({ ...payment, bookingId: booking._id })))
+    .sort((left, right) => right.capturedAt.valueOf() - left.capturedAt.valueOf()) as { _id: Types.ObjectId; bookingId: Types.ObjectId; status: string; capturedAt: Date; capturedPaise?: number; refundedPaise?: number }[];
+  const applicationRows = [{
+    count: [{ count: gigsAll.reduce((total, gig) => total + (gig.submittedRow?.[0]?.count ?? 0), 0) }],
+    recent: gigsAll
+      .flatMap((gig) => (gig.recentRows ?? []).map((application) => ({ ...application, gigId: gig._id })))
+      .sort((left, right) => right.createdAt.valueOf() - left.createdAt.valueOf())
+      .slice(0, 5) as { _id: Types.ObjectId; gigId: Types.ObjectId; artistId: Types.ObjectId; createdAt: Date; profileRow?: { displayName: string }[] }[],
+  }];
+
+  const bookingsById = new Map(bookingsAll.map((booking) => [String(booking._id), booking]));
+  const byEventTime = (left: ClientBookingRow, right: ClientBookingRow) =>
+    left.eventStartsAt.valueOf() - right.eventStartsAt.valueOf() || String(left._id).localeCompare(String(right._id));
+  const shownReviews = reviewsAll.filter((review) => (SHOWN_REVIEW_STATUSES as readonly string[]).includes(review.status));
+  const reviewedBookings = new Set(reviewsAll.map((review) => String(review.bookingId)));
+
+  const offers: ClientOfferRow[] = bookingsAll
+    .filter((booking) => (OFFER_STAGE_STATUSES as string[]).includes(booking.status))
+    .flatMap((booking) => {
+      const soonest = offersAll
+        .filter((offer) => String(offer.bookingId) === String(booking._id) && offer.status === "pending" && offer.expiresAt > now)
+        .sort((left, right) => left.expiresAt.valueOf() - right.expiresAt.valueOf())[0];
+      return soonest ? [{ ...booking, offer: { amountPaise: soonest.amountPaise, expiresAt: soonest.expiresAt } }] : [];
+    })
+    .sort((left, right) => left.offer.expiresAt.valueOf() - right.offer.expiresAt.valueOf() || String(left._id).localeCompare(String(right._id)))
+    .slice(0, 3);
+  const paymentWait = bookingsAll
+    .filter((booking) => booking.status === "awaiting_payment" && booking.awaitingPaymentUntil && booking.awaitingPaymentUntil > now)
+    .sort((left, right) => left.awaitingPaymentUntil!.valueOf() - right.awaitingPaymentUntil!.valueOf())
+    .slice(0, 3);
+  const eventSoon = bookingsAll
+    .filter((booking) => ["confirmed", "in_progress"].includes(booking.status) && ([today, tomorrow] as string[]).includes(booking.eventDate))
+    .sort(byEventTime)
+    .slice(0, 3);
+  const toComplete = bookingsAll
+    .filter((booking) => booking.status === "completion_pending")
+    .sort((left, right) => (left.completionDueAt?.valueOf() ?? Infinity) - (right.completionDueAt?.valueOf() ?? Infinity))
+    .slice(0, 3);
+  const upcoming = bookingsAll
+    .filter((booking) => booking.status === "confirmed" && booking.eventStartsAt > now)
+    .sort(byEventTime)
+    .slice(0, 3);
+  const reviewsToWrite = bookingsAll
+    .filter((booking) => booking.status === "completed" && !reviewedBookings.has(String(booking._id)))
+    .sort((left, right) => (right.completedAt?.valueOf() ?? 0) - (left.completedAt?.valueOf() ?? 0))
+    .slice(0, 3);
+
+  const openGigs = gigsAll.filter((gig) => gig.status === "open" && gig.expiresAt && gig.expiresAt > now);
+  const gigSummary = {
+    stats: [{ total: gigsAll.length, open: openGigs.length }],
+    drafts: gigsAll.filter((gig) => gig.status === "draft").slice(0, 3),
+    expiring: openGigs
+      .filter((gig) => gig.expiresAt! <= expiringBefore)
+      .sort((left, right) => left.expiresAt!.valueOf() - right.expiresAt!.valueOf())
+      .slice(0, 3),
+  };
+  const bookingCountRows = [{
+    liveNegotiations: bookingsAll.filter((booking) => CLIENT_NEGOTIATION_STATUSES.includes(booking.status)).length,
+    activeBookings: bookingsAll.filter((booking) => CLIENT_ACTIVE_BOOKING_STATUSES.includes(booking.status)).length,
+    hasAcceptedOffer: bookingsAll.some((booking) => CLIENT_ACCEPTED_BOOKING_STATUSES.includes(booking.status)) ? 1 : 0,
+  }];
+  const applicationSummary = applicationRows[0];
+  const applicationCountRows = [{ count: applicationSummary?.count[0]?.count ?? 0 }];
+  const gigTitleById = new Map(gigsAll.map((gig) => [String(gig._id), gig.title]));
+  const recentApplicants = (applicationSummary?.recent ?? []).map((row) => ({ ...row, gigTitle: gigTitleById.get(String(row.gigId)) ?? "Your gig" }));
+  const monthStart = istMonthStart(now);
+  const kept = (payment: { capturedPaise?: number; refundedPaise?: number }) => Math.max(0, (payment.capturedPaise ?? 0) - (payment.refundedPaise ?? 0));
+  const spendRow = paymentsAll.reduce((total, payment) => {
+    const booking = bookingsById.get(String(payment.bookingId));
+    total.lifetimePaise += kept(payment);
+    if (payment.capturedAt >= monthStart) total.thisMonthPaise += kept(payment);
+    if (booking?.status === "confirmed" && booking.eventStartsAt > now) total.heldUpcomingPaise += kept(payment);
+    return total;
+  }, { thisMonthPaise: 0, lifetimePaise: 0, heldUpcomingPaise: 0 });
+  const paymentSummaryRows = [{
+    spend: [spendRow],
+    recent: paymentsAll.filter((payment) => payment.status === "paid").slice(0, 5).flatMap((payment): ClientPaymentActivityRow[] => {
+      const booking = bookingsById.get(String(payment.bookingId));
+      return booking ? [{ _id: payment._id, bookingId: booking._id, artistId: booking.artistId, gigId: booking.gigId, inquiryId: booking.inquiryId, createdAt: payment.capturedAt }] : [];
+    }),
+  }];
+  const recentOffers: ClientOfferActivityRow[] = offersAll.slice(0, 5).flatMap((offer) => {
+    const booking = bookingsById.get(String(offer.bookingId));
+    return booking ? [{ _id: offer._id, bookingId: booking._id, artistId: booking.artistId, gigId: booking.gigId, inquiryId: booking.inquiryId, amountPaise: offer.amountPaise, createdAt: offer.createdAt }] : [];
+  });
+  const recentReviews = shownReviews.slice(0, 5);
+
   const paymentSummary = paymentSummaryRows[0];
-  const stats = gigSummary?.stats[0];
-  const draftGigs = gigSummary?.drafts ?? [];
-  const expiringGigs = gigSummary?.expiring ?? [];
+  const stats = gigSummary.stats[0];
+  const bookingCounts = bookingCountRows[0];
+  const draftGigs = gigSummary.drafts;
+  const expiringGigs = gigSummary.expiring;
   const activityPayments = paymentSummary?.recent ?? [];
 
   const bookingRows = [...offers, ...paymentWait, ...eventSoon, ...toComplete, ...upcoming, ...reviewsToWrite];
@@ -623,24 +540,18 @@ async function buildClientDashboard(user: AuthenticatedUser, now = new Date()): 
   const uniqueGigIds = [...new Set(gigIds.map(String))].map((id) => new Types.ObjectId(id));
   const uniqueInquiryIds = [...new Set(inquiryIds.map(String))].map((id) => new Types.ObjectId(id));
 
-  const [profiles, gigs, inquiries] = await Promise.all([
-    ArtistProfileModel.find({
-      $or: [
-        { userId: trusted({ $in: uniqueArtistUserIds }) },
-        { _id: trusted({ $in: uniqueApplicantProfileIds }) },
-      ],
-    }).select("_id userId displayName").lean<{ _id: Types.ObjectId; userId: Types.ObjectId; displayName: string }[]>().exec(),
-    uniqueGigIds.length
-      ? GigModel.find({ _id: trusted({ $in: uniqueGigIds }) }).select("_id title").lean<{ _id: Types.ObjectId; title: string }[]>().exec()
-      : Promise.resolve([]),
-    uniqueInquiryIds.length
-      ? InquiryModel.find({ _id: trusted({ $in: uniqueInquiryIds }) }).select("_id eventTitle").lean<{ _id: Types.ObjectId; eventTitle: string }[]>().exec()
-      : Promise.resolve([]),
+  // Names and titles came back with the rows above. A booking's gig is one of the client's own.
+  const artistNamesByUserId = new Map<string, string>([
+    ...bookingsAll.flatMap((booking) => booking.profileRow?.[0] ? [[String(booking.artistId), booking.profileRow[0].displayName] as [string, string]] : []),
+    ...reviewsAll.flatMap((review) => review.profileRow?.[0] ? [[String(review.artistId), review.profileRow[0].displayName] as [string, string]] : []),
   ]);
-  const artistNamesByUserId = new Map(profiles.map((profile) => [String(profile.userId), profile.displayName]));
-  const artistNamesByProfileId = new Map(profiles.map((profile) => [String(profile._id), profile.displayName]));
-  const gigTitles = new Map(gigs.map((gig) => [String(gig._id), gig.title]));
-  const inquiryTitles = new Map(inquiries.map((inquiry) => [String(inquiry._id), inquiry.eventTitle]));
+  const artistNamesByProfileId = new Map<string, string>(
+    recentApplicants.flatMap((application) => application.profileRow?.[0] ? [[String(application.artistId), application.profileRow[0].displayName] as [string, string]] : []),
+  );
+  const gigTitles = gigTitleById;
+  const inquiryTitles = new Map<string, string>(
+    bookingsAll.flatMap((booking) => booking.inquiryId && booking.inquiryRow?.[0] ? [[String(booking.inquiryId), booking.inquiryRow[0].eventTitle] as [string, string]] : []),
+  );
   const artistName = (artistId: Types.ObjectId) => artistNamesByUserId.get(String(artistId)) ?? "Artist";
   const titleOf = (row: Pick<ClientBookingRow, "gigId" | "inquiryId">) =>
     (row.gigId ? gigTitles.get(String(row.gigId)) : undefined)

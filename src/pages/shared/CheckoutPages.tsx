@@ -10,6 +10,7 @@ import { canPayOnline } from "@/config/env";
 import { CANCELLATION_SUMMARY } from "@/domain/cancellation";
 import { formatPaise } from "@/domain/money";
 import { useRazorpayCheckout } from "@/features/payments/useRazorpayCheckout";
+import { useOnline } from "@/hooks/useOnline";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, navigateTo } from "@/lib/router";
 import type { BookingDetails } from "@/services/backend/types";
@@ -29,6 +30,7 @@ function Row({ label, children, strong }: { label: string; children: React.React
 }
 
 function Checkout({ booking, onSettled }: { booking: BookingDetails; onSettled: () => void }) {
+  const online = useOnline();
   const { backend, viewer } = useMarketplace();
   const checkout = useRazorpayCheckout({
     bookingId: booking.id,
@@ -134,16 +136,23 @@ function Checkout({ booking, onSettled }: { booking: BookingDetails; onSettled: 
         {payable && showGuide && <FirstBookingGuide onDismiss={dismissGuide} />}
 
         {payable && (
-          <Button
-            className="w-full"
-            size="lg"
-            disabled={!canPayOnline || inProgress || showGuide}
-            aria-busy={inProgress}
-            onClick={() => void checkout.pay()}
-          >
-            <LockSimple aria-hidden />
-            {phase === "starting" ? "Preparing secure checkout…" : phase === "confirming" ? "Confirming your payment…" : checkout.canRetry ? `Try again · ${formatPaise(netPaise)}` : `Pay ${formatPaise(netPaise)}`}
-          </Button>
+          <>
+            <p className="type-caption text-ink-secondary">
+              By paying you accept the <Link to="/terms" className="underline underline-offset-2">Terms</Link> and the{" "}
+              <Link to="/refund-policy" className="underline underline-offset-2">cancellation policy</Link>.
+            </p>
+            <Button
+              className="w-full"
+              size="lg"
+              disabled={!canPayOnline || !online || inProgress || showGuide}
+              aria-busy={inProgress}
+              onClick={() => void checkout.pay()}
+            >
+              <LockSimple aria-hidden />
+              {phase === "starting" ? "Preparing secure checkout…" : phase === "confirming" ? "Confirming your payment…" : checkout.canRetry ? `Try again · ${formatPaise(netPaise)}` : `Pay ${formatPaise(netPaise)}`}
+            </Button>
+            {!online && <p role="status" className="type-body-sm text-ink-secondary">You're offline. Reconnect to pay. Nothing has been charged.</p>}
+          </>
         )}
 
         {checkout.canRetry && booking.paymentDueAt && !windowClosed && (
@@ -232,9 +241,12 @@ export function PaymentStatusPage({ status }: { status: string }) {
   const IconCmp = content.icon ?? WarningCircle;
   return (
     <main id="main-content" className="mx-auto flex max-w-lg flex-col items-center gap-4 px-4 py-16 text-center">
-      <IconCmp size={48} weight="fill" className={content.tone} aria-hidden />
-      <h1 className="type-h1 text-ink-strong">{content.title}</h1>
-      <p className="type-body text-ink-secondary">{content.body}</p>
+      {/* A payment result is announced when it appears; a failure interrupts, the rest wait their turn. */}
+      <div role={status === "failed" ? "alert" : "status"} className="flex flex-col items-center gap-4">
+        <IconCmp size={48} weight="fill" className={content.tone} aria-hidden />
+        <h1 className="type-h1 text-ink-strong">{content.title}</h1>
+        <p className="type-body text-ink-secondary">{content.body}</p>
+      </div>
       <Button asChild>
         <Link to="/client/bookings">Go to my bookings</Link>
       </Button>

@@ -53,6 +53,7 @@ export interface UserAccount {
     termsVersion: string;
     privacyVersion: string;
     artistAgreementVersion: string;
+    clientAgreementVersion: string;
     adultConfirmed: boolean;
   };
   authProvider: "demo" | "clerk";

@@ -1,4 +1,5 @@
 /** Rules for reporting and blocking. Shared by the API, the demo backend and the report dialog. */
+import { CANCELLATION_SUMMARY } from "./cancellation";
 
 export const REPORT_TARGET_TYPES = ["profile", "gig", "message", "review", "user", "booking"] as const;
 export const DAILY_REPORT_LIMIT = 10;
@@ -53,5 +54,5 @@ export const FIRST_BOOKING_GUIDE = [
   { title: "What Cultgig holds", body: "Your payment goes to Cultgig, not to the artist. We hold it until the event is done." },
   { title: "When the artist is paid", body: "After the event, once you confirm it went ahead or 48 hours pass without a problem report. The artist is paid from what we hold." },
   { title: "If the artist doesn't show", body: "Report a problem from the booking right away. You get a full refund of everything you paid, including the service fee." },
-  { title: "If you cancel", body: "7 or more days before the event: the agreed amount back in full. 2 to 7 days: half. Under 2 days: none. The service fee isn't refunded when you cancel." },
+  { title: "If you cancel", body: CANCELLATION_SUMMARY },
 ] as const;

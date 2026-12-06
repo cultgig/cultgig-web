@@ -57,6 +57,7 @@ export function OptionCards({
                 value={option.value}
                 checked={checked}
                 disabled={disabled}
+                aria-invalid={error ? true : undefined}
                 className="sr-only"
                 onChange={() => {
                   if (!multiple) onChange(option.value);

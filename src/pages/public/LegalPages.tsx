@@ -1,6 +1,7 @@
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { siteConfig } from "@/config/site";
 import { FEES } from "@/domain/fees";
+import { CANCELLATION_REFUND_BANDS } from "@/domain/cancellation";
 import { LEGAL_DRAFT_BANNER_VISIBLE } from "@/domain/legalVersions";
 import { usePageMeta } from "@/hooks/usePageMeta";
 
@@ -16,6 +17,9 @@ type LegalSection = {
 
 const retentionRows = [
   ["Account and profile", "While your account is active. After a valid deletion request, we remove or de-identify personal details except records we must retain."],
+  ["Client onboarding and preferences", "Client name, city, organisation details, categories, budget preferences and event preferences are kept while the account is active, then removed or de-identified following a valid deletion request unless retention is required."],
+  ["Client gigs, applications and inquiries", "Closed gigs and related application or inquiry records are retained only as needed for marketplace safety, disputes and legal/accounting obligations; non-required client-identifying details are removed or de-identified after deletion."],
+  ["Reviews written by clients", "A review and its rating may be retained with the booking record for integrity and dispute handling. Client-identifying account details are removed or de-identified after deletion; another person's reply is not exported as the client's data."],
   ["Bookings, payments, refunds and payouts", "Kept as transaction/accounting records for the period required by applicable law; direct identifiers are removed or de-identified where feasible. Exact periods need legal confirmation."],
   ["Messages", "Kept while accounts are active. After account deletion, messages are deleted or de-identified within 90 days, subject to an active dispute or legal hold."],
   ["Media and portfolio", "Kept while linked to an active profile or portfolio item. Removed items and account-deletion media are queued for removal from Cloudinary."],
@@ -41,13 +45,13 @@ const legalDocs: Record<
       {
         heading: "2. Cultgig's role",
         body: [
-          "Cultgig provides technology for clients and independent artists to discover each other, exchange briefs and manage offers and bookings. Unless stated otherwise in a signed agreement, Cultgig is not the employer of an artist and does not itself perform the booked creative service.",
+          "Cultgig is a marketplace that provides technology for clients and independent artists to discover each other, exchange briefs and manage offers and bookings. Cultgig is not the performer, the client's agent or the artist's employer, and does not itself perform the booked creative service. The client and artist are responsible for agreeing the scope and carrying it out.",
         ],
       },
       {
         heading: "3. Offers, bookings and payments",
         body: [
-          "The latest offer accepted by both parties records the agreed scope, price, date and other booking terms. Platform fees and any cancellation terms must be shown before acceptance. Payment availability and timing depend on the checkout and payout options enabled for the booking.",
+          "The latest offer accepted by both parties records the agreed scope, price, date and other booking terms. Clients pay through the enabled checkout before a confirmed booking. Funds are held for the booking and, after completion is confirmed (or auto-completed under the product rules), a 24-hour hold applies before payout; a dispute freezes payout during staff review. Artists receive the agreed artist amount less the stated commission, and clients see the service fee before payment. Cancellation outcomes are described in the Refund Policy.",
         ],
       },
       {
@@ -72,7 +76,7 @@ const legalDocs: Record<
         heading: "1. Information we collect",
         body: [
           "We collect your name and email address from Clerk when you sign in; profile details and preferences; portfolio items and media; messages and inquiries; booking, offer, cancellation, dispute and payment records; and account/support activity.",
-          "If you choose to add a contact phone, we store it as optional contact information. Artists may also provide a payout method. Payout method data is stored or processed only as needed to arrange payouts; sensitive payout details are not shown in public profiles. We do not request access to your email inbox.",
+          "For clients, we collect your name and email from Clerk; city; onboarding answers and preferences; gigs you post; applications, inquiries and messages associated with your activity; booking, offer and payment records; and an optional contact phone if you choose to add one. For artists, we also collect profile, portfolio, availability and payout setup information. Sensitive payout details are not shown in public profiles. We do not request access to your email inbox.",
         ],
       },
       {
@@ -84,7 +88,7 @@ const legalDocs: Record<
       {
         heading: "3. Service providers that process information",
         body: [
-          "Clerk provides authentication; MongoDB Atlas stores marketplace records; Cloudinary stores and delivers media; Razorpay processes checkout and payment-related events; Resend sends selected transactional email; and PostHog provides analytics only after you opt in. These providers process information under their own service terms and privacy documentation. Data locations, transfer terms and processor contracts need legal confirmation before launch.",
+          "Clerk provides authentication; MongoDB Atlas stores marketplace records; Cloudinary stores and delivers media; Razorpay processes checkout and payment-related events; Resend sends selected transactional email; PostHog provides analytics only after you opt in; and Vercel hosts and delivers the application. These providers process information under their own service terms and privacy documentation. Data locations, transfer terms and processor contracts need legal confirmation before launch.",
         ],
       },
       {
@@ -120,12 +124,10 @@ const legalDocs: Record<
           "The following table reflects the current product rules and is draft placeholder copy. The final treatment of platform fees, late-cancellation balances, gateway charges and exceptional circumstances must be confirmed by counsel and clearly disclosed before a booking is accepted.",
         ],
         table: {
-          headers: ["Who cancels and when", "Client refund", "Artist payout / account action"],
+          headers: ["Who cancels and when", "Agreed amount refunded", "Service fee refunded", "Artist payout / account action"],
           rows: [
-            ["Client, 7 days or more before event", "Agreed amount (platform fee is not included)", "No payout"],
-            ["Client, 2 to 7 days before event", "Half of the agreed amount", "No payout"],
-            ["Client, under 2 days before event", "No refund under the current product rule", "No payout"],
-            ["Artist, any time", "Everything paid, including the platform fee", "No payout; 1 strike"],
+            ...CANCELLATION_REFUND_BANDS.map((band) => [`Client, ${band.when}`, band.agreedAmount, band.serviceFee, "No payout"]),
+            ["Artist, any time", "Full agreed amount", "Full service fee", "No payout; 1 strike"],
           ],
         },
       },
@@ -170,10 +172,23 @@ const legalDocs: Record<
     ],
   },
   "client-agreement": {
-    title: "Client / Host Agreement",
-    summary: "Draft terms for clients creating briefs and booking independent artists.",
+    title: "Client Agreement",
+    summary: "Draft terms for clients and hosts using Cultgig to find and book independent artists.",
     sections: [
-      { heading: "1. Accurate briefs and safe venues", body: ["Clients must be at least 18, provide accurate event details, disclose relevant venue and technical requirements, and provide safe working conditions consistent with the accepted offer."] },
+      { heading: "1. The marketplace and your responsibilities", body: ["Cultgig is a marketplace and is not the performer. Artists are independent professionals; you choose who to contact and book. You and the artist agree the scope, schedule, venue requirements and deliverables in the offer. You must be at least 18 and provide accurate event details and safe working conditions."] },
+      { heading: "2. What the service fee pays for", body: [`Cultgig adds a client service fee of ${Math.round(FEES.clientFeeRate * 100)}% of the agreed artist amount, subject to a minimum of ${Math.round(FEES.clientFeeMinPaise / 100)} rupees. It supports marketplace features such as discovery, messaging, booking administration, payment processing coordination and support. It is not an artist charge or a guarantee of the artist's work. The exact amount is shown before checkout.`] },
+      { heading: "3. Payment timing and payout hold", body: ["You pay through the enabled checkout after accepting an offer, within the booking's 48-hour payment window. Payment is held in an escrow-style arrangement for the booking rather than paid directly to the artist at checkout; this describes the product flow and does not represent that Cultgig is a regulated escrow provider. Following completion confirmation, payout is subject to a 24-hour hold; if you do not confirm, the booking auto-completes 72 hours after the event under the current product rules. A dispute freezes payout while staff review it. Provider and bank processing times can add delay. The legal structure of this holding arrangement must be confirmed by counsel before launch."] },
+      { heading: "4. Cancellation and refunds", body: ["The current product refund bands are shown below and remain draft placeholders pending legal review. The service fee is not returned for a client cancellation; if the artist cancels, the current product rule refunds the full amount paid, including the service fee."] },
+      { heading: "5. Disputes and review timelines", body: ["Report a problem from the booking page and include relevant details or evidence. Opening a dispute freezes the artist's payout while staff review the booking, offer, messages and evidence. Staff will communicate updates and an outcome through the platform. The current product does not set a fixed dispute-resolution deadline; a response and resolution target is a placeholder for legal and operational review before launch."] },
+      { heading: "6. Contact details and conduct", body: ["Phone numbers and email addresses remain hidden in Cultgig messages until the booking is confirmed. This protects the platform payment and booking record. Do not pressure another user to move an inquiry, booking or payment off-platform. Treat artists respectfully, provide a safe venue, and do not request unlawful, deceptive or unsafe work."] },
+      { heading: "7. Cancellation table", body: [], table: {
+        headers: ["Client cancellation timing", "Agreed amount refunded", "Service fee refunded"],
+        rows: [
+          ...CANCELLATION_REFUND_BANDS.map((band) => [band.when, band.agreedAmount, band.serviceFee]),
+          ["Artist cancels at any time", "Full agreed amount", "Full service fee"],
+        ],
+      } },
+      { heading: "8. Draft status", body: ["This Client Agreement is placeholder text, not legal advice, and must be reviewed and approved by an Indian lawyer before launch. The pending legal review banner applies to this page and every linked policy."] },
     ],
   },
   grievance: {
@@ -241,7 +256,7 @@ export function LegalDocumentPage({ kind }: { kind: LegalKind }) {
         <header className="space-y-4 border-b border-line pb-8">
           <h1 className="type-title text-ink-strong">{doc.title}</h1>
           <p className="type-body-lg text-ink-secondary">{doc.summary}</p>
-          <p className="type-caption text-ink-secondary">Cultgig Legal · Draft updated 5 December 2026</p>
+          <p className="type-caption text-ink-secondary">Cultgig Legal · Draft updated 6 December 2026</p>
         </header>
         <div className="space-y-8">
           {doc.sections.map((section) => (

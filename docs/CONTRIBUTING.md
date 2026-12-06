@@ -37,11 +37,15 @@ Browser tests need `npx playwright install chromium` once.
 | `npm run test:coverage` | Web tests; `src/domain` must stay at 90% or more | Yes |
 | `npm run test:coverage --prefix server` | Server tests; coverage must not fall below the set floor | Yes |
 | `npm run test:smoke` | Main journeys in a browser, demo mode, no outside services | Yes |
-| `npm run test:e2e` | Smoke, plus accessibility, layout, behaviour and screenshot tests | No |
+| `npm run test:e2e` | Smoke, plus accessibility, layout, behaviour and screenshot tests | Yes, in `browser-suite.yml` (pull requests that touch `src`, `e2e` or config) |
 | `npm run build:report` | Initial JavaScript stays under 250 KB gzip | No |
 
 Run `npm run test:e2e` and `npm run build:report` yourself when you change screens. The screenshot
 baselines were made on Linux, and the screenshot tests are skipped on other systems.
+
+If the screenshots fail in CI but pass for you, the fonts differ. Run **Browser suite** from the Actions
+tab with `update_snapshots` ticked, download the `screenshot-baselines` artifact, look at every image
+that changed, and commit them. The workflow never commits anything itself.
 
 ## CI
 

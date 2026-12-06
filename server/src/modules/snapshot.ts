@@ -1,7 +1,7 @@
 import { trusted } from "../lib/db";
 import { savedArtistIds } from "./saved/actions";
 import { SHOWN_REVIEW_STATUSES } from "../../../src/domain/reviews";
-import { Types } from "mongoose";
+import { Types, type PipelineStage } from "mongoose";
 import type { CategorySlug, ConversationThread, MarketplaceRole, PortfolioKind, ProposalStatus } from "../../../src/types/marketplace";
 import type { MarketplaceSnapshot } from "../../../src/services/backend/types";
 import { DomainError } from "../lib/errors";
@@ -10,6 +10,7 @@ import { canPublish } from "../../../src/domain/canPublish";
 import { istDateOnly } from "../../../src/domain/availability";
 import { ApplicationModel, ArtistProfileModel, BlockedDateModel, BookingModel, ConversationModel, GigModel, InquiryModel, MessageModel, NotificationModel, OfferModel, PortfolioItemModel, ReviewModel, ServiceModel } from "../models/Marketplace";
 import { UserModel } from "../models/User";
+import { cachedDashboard, clearDashboardCache } from "./dashboard/cache";
 import { settingsFrom } from "./account/settings";
 import {
   getPublicEventSpecialtyChips,
@@ -76,6 +77,7 @@ function mapViewer(user: Doc): MarketplaceSnapshot["viewer"] {
       termsVersion: stringOf(consents.termsVersion),
       privacyVersion: stringOf(consents.privacyVersion),
       artistAgreementVersion: stringOf(consents.artistAgreementVersion),
+      clientAgreementVersion: stringOf(consents.clientAgreementVersion),
       adultConfirmed: Boolean(dateOf(consents.adultConfirmedAt)),
     },
     authProvider: "clerk",
@@ -344,13 +346,53 @@ async function latestTimestamp(query: Promise<unknown>): Promise<number> {
   return dateOf(document.updatedAt)?.valueOf() ?? 0;
 }
 
+/**
+ * A client's version token in one command: the newest change across everything their snapshot
+ * reads. Twelve separate "newest row" lookups cost twelve operations on every refresh.
+ */
+async function clientSnapshotVersion(viewerId: Types.ObjectId, viewerUpdatedAt: unknown): Promise<string> {
+  const newest = (collection: string, match: Record<string, unknown>, field = "updatedAt"): PipelineStage => ({
+    $unionWith: { coll: collection, pipeline: [{ $match: match }, { $sort: { [field]: -1, _id: -1 } }, { $limit: 1 }, { $project: { _id: 0, t: `$${field}` } }] },
+  });
+  const [row] = await ConversationModel.aggregate<{ latest: Date | null }>([
+    { $match: { participants: viewerId } },
+    { $sort: { updatedAt: -1, _id: -1 } },
+    { $limit: 1 },
+    { $project: { _id: 0, t: "$updatedAt" } },
+    newest(GigModel.collection.name, { $or: [{ status: "open", expiresAt: { $gt: new Date() } }, { clientId: viewerId }] }),
+    newest(ReviewModel.collection.name, viewerReviewFilter(viewerId)),
+    newest(BookingModel.collection.name, { $or: [{ clientId: viewerId }, { artistId: viewerId }] }),
+    newest(NotificationModel.collection.name, { userId: viewerId }),
+    {
+      // Applications to the client's own gigs, found through those gigs rather than by scanning them all.
+      $unionWith: {
+        coll: GigModel.collection.name,
+        pipeline: [
+          { $match: { clientId: viewerId } },
+          { $lookup: { from: ApplicationModel.collection.name, localField: "_id", foreignField: "gigId", pipeline: [{ $sort: { updatedAt: -1, _id: -1 } }, { $limit: 1 }, { $project: { updatedAt: 1 } }], as: "latest" } },
+          { $unwind: "$latest" },
+          { $project: { _id: 0, t: "$latest.updatedAt" } },
+        ],
+      },
+    },
+    { $group: { _id: null, latest: { $max: "$t" } } },
+  ]).exec();
+  const latest = Math.max(dateOf(viewerUpdatedAt)?.valueOf() ?? 0, dateOf(row?.latest)?.valueOf() ?? 0);
+  return latest > 0 ? new Date(latest).toISOString() : "";
+}
+
 async function latestSnapshotVersion(
   clerkUserId: string | null,
   role: "artist" | "client" | "public",
+  known?: { _id: unknown; updatedAt?: unknown } | null,
 ): Promise<string> {
-  const viewer = clerkUserId
+  const viewer = known ?? (clerkUserId
     ? await UserModel.findOne({ clerkUserId, status: "active" }).select("_id updatedAt").lean().exec()
-    : null;
+    : null);
+  if (role === "client" && viewer) {
+    const id = objectId(idOf(asDoc(viewer)._id));
+    if (id) return clientSnapshotVersion(id, asDoc(viewer).updatedAt);
+  }
   const viewerId = viewer ? objectId(idOf(asDoc(viewer)._id)) : null;
   // Only the viewer's own profile is in the snapshot. Other artists come from searchArtists.
   const ownProfiles = viewerId && role === "artist"
@@ -881,6 +923,17 @@ export async function buildSnapshot(
   return snapshot;
 }
 
+/**
+ * A signed-in snapshot is kept for a few seconds per person and per question ("everything" or
+ * "anything newer than this version?"). The same person's own writes, and anything that notifies
+ * them, empty it (see dashboard/cache.ts), so changes still show up straight away.
+ */
+const SNAPSHOT_CACHE_MS = 15_000;
+
+export function resetSnapshotCacheForTests(): void {
+  clearDashboardCache();
+}
+
 export async function getSnapshot(
   clerkUserId: string | null,
   options: SnapshotOptions & { sinceVersion?: string } = {},
@@ -889,9 +942,11 @@ export async function getSnapshot(
   if (!clerkUserId && selectedRole && selectedRole !== "public") {
     throw new DomainError("forbidden", "Sign in and enable this role to request its snapshot.");
   }
+  let known: { _id: unknown; updatedAt?: unknown } | null = null;
   if (clerkUserId) {
     const user = await UserModel.findOne({ clerkUserId, status: "active" })
-      .select("roles activeRole").lean().exec();
+      .select("roles activeRole updatedAt").lean().exec();
+    known = user;
     const roles = arrayOf(user?.roles).filter((role): role is "artist" | "client" => role === "artist" || role === "client");
     if (selectedRole && selectedRole !== "public" && !roles.includes(selectedRole)) {
       throw new DomainError("forbidden", "You can only request a snapshot for a role on your account.");
@@ -901,14 +956,22 @@ export async function getSnapshot(
       : roles[0];
   }
   selectedRole ??= "public";
-  const snapshotVersion = await latestSnapshotVersion(clerkUserId, selectedRole);
+  const role = selectedRole;
 
-  if (!options.cursor && options.sinceVersion
-    && Date.parse(options.sinceVersion) === Date.parse(snapshotVersion)) {
-    return { unchanged: true, snapshotVersion };
-  }
+  const load = async (): Promise<Record<string, unknown>> => {
+    const snapshotVersion = await latestSnapshotVersion(clerkUserId, role, known);
+    if (!options.cursor && options.sinceVersion
+      && Date.parse(options.sinceVersion) === Date.parse(snapshotVersion)) {
+      return { unchanged: true, snapshotVersion };
+    }
+    return withCursors(await buildSnapshot(clerkUserId, { ...options, role }), snapshotVersion);
+  };
+  const userId = known ? idOf(asDoc(known)._id) : null;
+  if (!userId || options.cursor) return load();
+  return cachedDashboard(userId, load, Date.now(), `snapshot:${role}:${options.sinceVersion ?? "full"}`, SNAPSHOT_CACHE_MS);
+}
 
-  const snapshot = await buildSnapshot(clerkUserId, { ...options, role: selectedRole });
+function withCursors(snapshot: MarketplaceSnapshot, snapshotVersion: string): Record<string, unknown> {
   const nextCursor = {
     gigs: snapshot.gigs.length === 50 ? {
       createdAt: snapshot.gigs[49]?.createdAt ?? "",

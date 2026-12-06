@@ -355,6 +355,10 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     getPublicAvailability: async (slug, from, to) => (
       rpc<PublicAvailability>("getPublicAvailability", { slug, from, to })
     ),
+    getPublicAvailabilityMany: async (slugs, from, to) => {
+      const { results } = await rpc<{ results: { slug: string; dates: PublicAvailability["dates"] }[] }>("getPublicAvailabilityMany", { slugs, from, to });
+      return Object.fromEntries(results.map((result) => [result.slug, { dates: result.dates }]));
+    },
     toggleSavedArtist: async (artistProfileId, saved) => (
       await rpc<{ saved: boolean }>("toggleSavedArtist", { artistProfileId, ...(saved === undefined ? {} : { saved }) })
     ).saved,

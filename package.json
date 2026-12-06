@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/generate-sitemap.mjs",
     "build:report": "tsc --noEmit && vite build --mode report && node scripts/bundle-size.mjs",
     "test:e2e": "playwright test",
     "test:smoke": "playwright test smoke",
