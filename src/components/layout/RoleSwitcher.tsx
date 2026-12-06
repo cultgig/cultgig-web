@@ -72,7 +72,7 @@ export function RoleSwitcher({ variant = "menu", className, onDone }: { variant?
         disabled={busy}
         onClick={() => { onDone?.(); void join(other); }}
       >
-        <UserPlus aria-hidden /> Also join as {other === "artist" ? "an artist" : "a client"}
+        <UserPlus aria-hidden /> <span className={variant === "menu" ? "sr-only xl:not-sr-only" : undefined}>Also join as {other === "artist" ? "an artist" : "a client"}</span>
       </Button>
     );
   }

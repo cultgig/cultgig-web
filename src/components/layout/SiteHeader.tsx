@@ -80,7 +80,7 @@ export function SiteHeader() {
                 to={item.path}
                 aria-current={pathname === item.path ? "page" : undefined}
                 className={cn(
-                  "rounded-md px-3 py-2 type-body font-medium text-ink-secondary hover:bg-surface-low hover:text-ink",
+                  "whitespace-nowrap rounded-md px-3 py-2 type-body font-medium text-ink-secondary hover:bg-surface-low hover:text-ink",
                   pathname === item.path && "text-brand",
                 )}
               >
@@ -96,8 +96,8 @@ export function SiteHeader() {
               <RoleSwitcher className="hidden md:inline-flex" />
               <Button asChild variant="ghost" className="hidden md:inline-flex">
                 <Link to={workspaceHome(viewer)}>
-                  {/* Icon only between 768 and 1279px, where the full row no longer fits. */}
-                  <SquaresFour aria-hidden /> <span className="sr-only xl:not-sr-only">{viewer.activeRole === "artist" ? "Artist workspace" : "Client workspace"}</span>
+                  {/* Icon only below 1536px, where the full row no longer fits. */}
+                  <SquaresFour aria-hidden /> <span className="sr-only 2xl:not-sr-only">{viewer.activeRole === "artist" ? "Artist workspace" : "Client workspace"}</span>
                 </Link>
               </Button>
               <Button asChild variant="ghost" size="icon" className="relative">

@@ -248,7 +248,6 @@ export function PricingPage() {
       items: [
         "Create a structured craft profile with portfolio work and starting packages",
         "Browse event briefs and submit versioned proposals",
-        "Free to join, to list your work and to apply",
         "Cultgig keeps a " + artistFee + ". You see your payout before you send a quote",
       ],
       action: { label: "Create artist profile", to: "/sign-up?role=artist", primary: true },
@@ -259,7 +258,6 @@ export function PricingPage() {
       items: [
         "Post structured event briefs and save shortlisted artists",
         "Negotiate scope, timing, travel and deliverables in versioned offers",
-        "Free to join, to post a gig and to message artists",
         "You pay a " + clientFee + ". The total is shown before you pay",
       ],
       action: { label: "Post a gig brief", to: "/client/gigs/new", primary: false },

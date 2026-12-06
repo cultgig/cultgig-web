@@ -182,3 +182,158 @@ npm run build:report
 
 Last run: typecheck and lint passed, 298 unit tests, 238 browser tests; server lint, 386 tests and
 build passed; `npm audit --omit=dev` found no vulnerabilities.
+
+---
+
+# Quality pass: client and public screens
+
+Date: 6 December 2026. Same method as the artist pass above: demo mode, fixed clock, Chromium.
+
+## Summary
+
+- 81 screens now pass axe (no serious or critical findings), the five-width overflow check, the
+  44px touch-target check and the "bars don't cover the page end" check. **592 browser tests pass**,
+  593 unit tests pass, typecheck and lint pass.
+- Initial JavaScript is **237.5 KB gzip** without the PostHog upload and **241.6 KB** with the
+  production `.env` (limit 250 KB; it was 230.9 KB before this pass and 249.5 KB midway, see 5).
+- Lighthouse mobile on a category page and an artist profile, served over HTTP/2 with Brotli on this
+  machine: Performance 93–96, Accessibility 100, Best Practices 100, SEO 100.
+- **Not done: Lighthouse on a Vercel preview deployment.** Creating a deployment publishes the
+  build, so I did not do it. The numbers above are the local stand-in used in the artist pass and
+  are not a production measurement.
+
+## What was checked
+
+The 33 artist-pass screens plus 48 added in `e2e/support.ts`: client sign-up, role chooser, client
+onboarding, dashboard, explore (with filters), public profile, saved artists with compare, the gig
+form, my gigs, gig detail, applications inbox, offer thread, messages, bookings, booking detail,
+checkout, three payment states, receipt, reviews, notifications, settings tabs, support (signed
+out and in), category pages, home (signed out and in), the legal pages, 404. `e2e/client-flows.spec.ts`
+adds 12 behaviour tests: focus order through the four gig steps and onboarding, focus after a failed
+Next, the live regions, and focus returning after dialogs.
+
+## 1. Token audit
+
+| Before | After |
+| --- | --- |
+| `min-h-[calc(100vh-64px)]` on four auth and onboarding pages (header height typed in by hand, and `vh` jumps with the phone address bar) | `min-h-[calc(100dvh-var(--header-height))]` |
+| No hex, `rgb()`, palette colours, arbitrary font sizes or off-scale shadows in client or public code | Unchanged. `npm run lint` enforces it |
+
+**Not mapped** (same list as the artist pass, plus): `aspect-[4/3]`, `aspect-[16/9]`, `aspect-[16/10]`;
+`grid-cols-[…340px]`; `max-h-[70vh]`; `p-[1px]`; `clerkTheme.ts` pixel values.
+
+**Reuse.** Billing and Compare use the shared `SectionCard`, `ErrorState`, `ListSkeleton` and
+`Skeleton`. I did not do a card-by-card comparison of client screens against the artist side, so
+some near-duplicate cards (for example applicant cards and the artist's application cards) may remain.
+
+## 2. States
+
+| Screen | Before | After |
+| --- | --- | --- |
+| Billing (payments) | No loading or error state; blank while loading | Skeleton, error with retry, cards on phones |
+| Notifications | Same | Skeleton, error with retry |
+| Compare | Table only, off-screen on phones | Cards under 768px, table above; date shown as "12 Mar 2027, Fri" |
+| Gig form, checkout, support | Could be submitted offline and failed afterwards | Disabled when offline, with a line saying what to do |
+| Categories index | Counts said "Artists joining soon" even when the counts failed to load | Blank if unknown, "No artists listed yet" if zero |
+| Route crash | One boundary per workspace, reset on navigation | Unchanged (resets by path) |
+
+Disabled states were checked on the buttons above only, not on every control.
+
+## 3. Responsive
+
+All 81 screens: no sideways scroll at 360, 390, 768, 1024 and 1440; touch targets at 360.
+
+Fixed: the header overflowed at 1024 (workspace label and "Also join as…" now show text from 1280 and
+1536, icon only below); nav links wrapped onto two lines at 1440; the switch, checkbox, filter-chip
+remove button and the "Why?" link on messages were under 44px (the tap area is enlarged without
+changing the layout); links on home, categories, support, dashboard and gig detail were under 44px.
+
+Not verified: a real phone keyboard on the gig form and checkout (the page uses
+`interactive-widget=resizes-content`, set in the artist pass).
+
+## 4. Accessibility
+
+| Before | After |
+| --- | --- |
+| Gig review step was a broken `dl` | List of sections with real `dl`, "Edit" has a hidden name |
+| After a failed Next nothing took focus | First invalid field is focused, `aria-invalid` set, message linked |
+| Onboarding: same, and "State:" line appeared late and shifted the Next button under the pointer (a lost click) | Same focus fix; state comes from the chosen city |
+| Gig tabs pointed at a panel that did not exist | Panel wraps the list |
+| Payment result was silent | `role="status"`, or `role="alert"` when it failed |
+| Heading and step order on the gig form | Step heading takes focus on each step |
+| Inline links in legal and accessibility text told apart by colour | Underlined |
+
+Unique titles: a test checks all 81 screens except pages that share a title on purpose (sign-in
+variants, payment states).
+
+## 5. Performance
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Initial JS, gzip | 230.9 KB (pass start) | 237.5 KB / 241.6 KB |
+| Compare panel, checkout, gig form | Gig form and checkout already lazy | Compare is now a separate chunk too |
+
+The demo accounts were bundled into the entry (249.5 KB). They moved to `src/data/demoAccounts.ts`,
+which saved 8 KB. The rest of the rise from 230.9 is the SEO work and the new states.
+
+**Lighthouse 12, mobile, three runs each, local HTTP/2 + Brotli:**
+
+| Page | Performance | Accessibility | Best practices | SEO | LCP |
+| --- | --- | --- | --- | --- | --- |
+| Category | 93, 96, 95 | 100 | 100 | 100 | 2.6–2.9 s |
+| Artist profile | 93, 93, 94 | 100 | 100 | 100 | 2.9–3.0 s |
+
+LCP is above 2.5 s for the same reason as the artist pass: the app and data load before the image
+is requested. Prerendering (see `docs/SEO.md`) is the fix.
+
+## 6. Copy
+
+| Before | After |
+| --- | --- |
+| Booking said online payment "isn't available yet" and to "agree payment arrangements with the artist", while checkout existed | Says payment is switched off, the booking stays unpaid, and not to send money outside Cultgig |
+| FAQ "Can I pay through Cultgig?" said "Not yet" regardless of settings | Follows the payments switch; both answers say the same thing as the banner (JSON-LD uses the same text) |
+| Pricing: "No charge during preview", "Pre-launch pricing notice", "Commercial terms are being finalised", while the gig form and checkout already show 5% (min ₹49) and 10% | Pricing states the real fees from `FEES`, and says nothing is charged until payment opens |
+| Meta description and FAQ page description said "launch pricing status" and "launch readiness" | Plain descriptions |
+| Footer "Pricing & launch fees" | "Pricing and fees" |
+| Bookings page titled "Bookings" for clients | "Your bookings" |
+| "Load more" on gigs and reviews | "Load more gigs" / "Load more reviews" |
+
+Dates read "12 Mar 2027, Fri" and money uses ₹ with Indian grouping everywhere I looked; I found no
+raw ISO dates in rendered text. Copy was audited by search, then by reading the payments, pricing
+and error strings. I did not read every string.
+
+**Could not fix.** The legal pages still say they are draft placeholder text pending review by an
+Indian lawyer (terms, privacy, refunds, client agreement, grievance contacts, the "Legal entity
+pending confirmation" footer line). That is true, so I left it. Someone with authority needs to
+replace it. **The fee percentages on the Pricing page come from code, not from a business decision I
+could check.** Confirm 5% (minimum ₹49) and 10% before the page goes live. Receipts still say GST
+treatment is to be confirmed.
+
+## 7. Visual baselines
+
+162 screenshots (81 screens at 360 and 1440). They were rendered on this Linux machine. I looked
+at a sample, not all 162. Ten older baselines (booking detail, message thread, public profile, terms,
+privacy) had drifted before this pass, from the footer links and role button changes; they were
+re-rendered.
+
+CI: new workflow `.github/workflows/browser-suite.yml` runs the whole browser suite on
+ubuntu-latest for pull requests that touch `src`, `e2e` or config. If the screenshots fail there
+(different fonts), run it by hand with `update_snapshots` ticked, check the images in the
+`screenshot-baselines` artifact, and commit them. **It has not run yet**, so whether these baselines
+match GitHub's machines is unknown.
+
+## Not verified
+
+- Lighthouse on Vercel; real checkout with Razorpay (test keys were rejected, payments were tested
+  against the fake); Clerk's real widgets; a screen reader; a phone keyboard.
+- Dialogs, sheets and error states beyond what the flow tests open.
+- `npm run build` with the production `.env` failed twice here: the PostHog source-map upload timed
+  out. The same build with the upload switched off passes. It is a network failure, but check it
+  before the next deploy.
+
+## Running the checks
+
+```sh
+npm run typecheck && npm run lint && npm test && npm run build
+npx playwright test
+```

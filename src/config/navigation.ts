@@ -50,7 +50,7 @@ export const footerColumns: FooterColumn[] = [
       { label: "Browse open gigs", path: "/artist/gigs" },
       { label: "Portfolio standards", path: "/guides/building-an-artist-portfolio" },
       { label: "Artist agreement", path: "/artist-agreement" },
-      { label: "Pricing & launch fees", path: "/pricing" },
+      { label: "Pricing and fees", path: "/pricing" },
     ],
   },
   {

@@ -1,0 +1,72 @@
+name: Browser suite
+
+# The full browser checks: accessibility, layout, behaviour and screenshots, on the same kind of
+# machine every time (ubuntu-latest), so the screenshot baselines match. ci.yml keeps running only
+# the smoke journeys.
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "e2e/**"
+      - "public/**"
+      - "index.html"
+      - "package-lock.json"
+      - "tailwind.config.ts"
+      - "playwright.config.ts"
+      - ".github/workflows/browser-suite.yml"
+  workflow_dispatch:
+    inputs:
+      update_snapshots:
+        description: "Re-render the screenshot baselines and upload them as an artifact (nothing is committed)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-suite-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    name: Accessibility, layout and screenshots
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+
+      - name: Run the browser suite
+        if: ${{ !inputs.update_snapshots }}
+        run: npx playwright test
+
+      # Download the artifact, look at every image that changed, copy them into e2e/__screenshots__
+      # and commit them yourself. "all", not the default, so stale near-matches are replaced too.
+      - name: Re-render the screenshot baselines
+        if: ${{ inputs.update_snapshots }}
+        run: npx playwright test visual --update-snapshots=all
+      - name: Keep the new baselines
+        if: ${{ inputs.update_snapshots }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshot-baselines
+          path: e2e/__screenshots__/
+          retention-days: 14
+
+      - name: Keep the browser report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: ignore
+          retention-days: 7
