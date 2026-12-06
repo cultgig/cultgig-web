@@ -3,6 +3,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { ArrowLeft, ArrowRight, FloppyDisk } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -337,6 +338,8 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
     && values.budgetMaxPaise < facetRange.p25Paise,
   );
   const durationText = values?.durationHours ? `${values.durationHours} hour${values.durationHours === 1 ? "" : "s"}` : "Duration not set";
+  const previewCategories = [values?.category, ...(values?.secondaryCategories ?? [])]
+    .filter((category): category is CategorySlug => Boolean(category));
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -349,10 +352,36 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
               <Input id="gig-title" maxLength={80} {...form.register("title")} />
             </Field>
             <Field id="gig-category" label="Category" required error={form.formState.errors.category?.message}>
-              <Select value={values?.category ?? ""} onValueChange={(value) => form.setValue("category", value as CategorySlug, { shouldDirty: true, shouldValidate: true })} disabled={isLive}>
+              <Select value={values?.category ?? ""} onValueChange={(value) => {
+                form.setValue("category", value as CategorySlug, { shouldDirty: true, shouldValidate: true });
+                form.setValue("secondaryCategories", (values?.secondaryCategories ?? []).filter((category) => category !== value), { shouldDirty: true });
+              }} disabled={isLive}>
                 <SelectTrigger id="gig-category"><SelectValue placeholder="Choose a category" /></SelectTrigger>
                 <SelectContent>{creativeCategories.map((item) => <SelectItem key={item.slug} value={item.slug}>{item.label}</SelectItem>)}</SelectContent>
               </Select>
+            </Field>
+            <Field id="gig-secondary-categories" label="Other relevant categories" hint="Optional. Choose up to 2.">
+              <div className="grid gap-2 sm:grid-cols-2">
+                {creativeCategories.filter((item) => item.slug !== values?.category).map((item) => {
+                  const selected = values?.secondaryCategories ?? [];
+                  const checked = selected.includes(item.slug);
+                  return (
+                    <label key={item.slug} className="flex items-center gap-2 type-body-sm text-ink">
+                      <Checkbox
+                        checked={checked}
+                        disabled={isLive || (!checked && selected.length >= 2)}
+                        onCheckedChange={(nextChecked) => {
+                          const next = nextChecked
+                            ? [...selected, item.slug]
+                            : selected.filter((category) => category !== item.slug);
+                          form.setValue("secondaryCategories", next, { shouldDirty: true, shouldValidate: true });
+                        }}
+                      />
+                      {item.label}
+                    </label>
+                  );
+                })}
+              </div>
             </Field>
             <Field id="gig-description" label="Description" required error={descriptionError} hint="40–2,000 characters. Include the occasion, audience, mood and expectations.">
               <Textarea id="gig-description" rows={7} maxLength={2_000} {...form.register("description")} />
@@ -418,7 +447,9 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
         {step === 3 && (
           <div className="space-y-5">
             <article className="space-y-3 rounded-xl border border-line bg-surface p-5" aria-label="Artist preview">
-              <p className="type-label text-ink-secondary">{values?.category ? categoryLabel(values.category) : "Category"}</p>
+              <p className="type-label text-ink-secondary">
+                {previewCategories.map(categoryLabel).join(" · ") || "Category"}
+              </p>
               <h2 className="type-h3 text-ink">{values?.title || "Your gig title"}</h2>
               <p className="whitespace-pre-line type-body text-ink-secondary">{values?.description || "Your event description will appear here."}</p>
               <p className="type-body-sm text-ink-secondary">
@@ -428,7 +459,7 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
             </article>
             <dl className="divide-y divide-line rounded-xl border border-line px-4">
               {[
-                ["What", [values?.title, values?.category ? categoryLabel(values.category) : "", values?.description].filter(Boolean).join(" · "), 0],
+                ["What", [values?.title, ...previewCategories.map(categoryLabel), values?.description].filter(Boolean).join(" · "), 0],
                 ["When and where", [values?.eventDate, values?.startTime, values?.city, values?.venueType, durationText].filter(Boolean).join(" · "), 1],
                 ["Budget", `${rupees(values?.budgetMinPaise)}–${rupees(values?.budgetMaxPaise)}`, 2],
               ].map(([label, detail, editStep]) => (
