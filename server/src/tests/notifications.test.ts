@@ -96,6 +96,39 @@ describe("notifications", () => {
     await expect(markNotificationRead(ownerActor, ownNotification.id)).resolves.toEqual({ marked: true });
   });
 
+  it("maps client notification types to the right inbox sections and keeps them in-app", async () => {
+    const user = await seedUser({ clerkUserId: "client-notification-types", roles: ["client"] });
+    const actor: AuthenticatedUser = {
+      id: String(user._id),
+      clerkUserId: user.clerkUserId,
+      roles: ["client"],
+      activeRole: "client",
+      status: "active",
+      isAdmin: false,
+    };
+    const entries = [
+      { type: "application_received", kind: "application", path: "/client/gigs/gig-1" },
+      { type: "payment_confirmed", kind: "payment", path: "/client/payments/booking-1/receipt" },
+      { type: "gig_expiring", kind: "reminder", path: "/client/gigs/gig-2" },
+      { type: "dispute_update", kind: "booking", path: "/bookings/booking-1" },
+    ] as const;
+    for (const [index, entry] of entries.entries()) {
+      await notify({
+        userId: String(user._id),
+        type: entry.type,
+        title: `Client update ${index + 1}`,
+        body: "There's an update about your booking.",
+        link: entry.path,
+        dedupeKey: `client-type:${entry.type}`,
+      });
+    }
+
+    const notifications = await listNotifications(actor);
+    const actualByPath = new Map(notifications.map((notification) => [notification.path, notification.kind]));
+    for (const entry of entries) expect(actualByPath.get(entry.path)).toBe(entry.kind);
+    expect(await EmailDeliveryModel.countDocuments({})).toBe(0);
+  });
+
   it.each([
     [89, true, 90],
     [90, false, 90],

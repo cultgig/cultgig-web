@@ -234,7 +234,7 @@ export async function applyToGig(user: AuthenticatedUser, input: ApplyInput, now
 
       await notify({
         userId: String(gig.clientId),
-        type: "application",
+        type: "application_received",
         title: `New application from ${profile.displayName}`.slice(0, 160),
         body: `${gig.title} · quote ${formatPaise(input.quotePaise)}`.slice(0, 1_000),
         link: `/client/gigs/${String(gig._id)}`,

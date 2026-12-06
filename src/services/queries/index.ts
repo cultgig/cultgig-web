@@ -6,6 +6,7 @@ import type { SearchArtistsInput, SearchArtistsResult } from "@/domain/artistSea
 import { useMarketplace } from "@/state/MarketplaceContext";
 import type {
   BookingDetails,
+  ChatConversationListItem,
   ChatMessagePage,
   ClientDashboard,
   ClientOnboardingProgress,
@@ -108,6 +109,18 @@ export function useBooking(bookingId: string) {
 
 export function useConversations(options: SnapshotQueryOptions = {}) {
   return useSnapshotQuery((snapshot) => snapshot.conversations, options);
+}
+
+export function useConversationList() {
+  const { backend, viewer } = useMarketplace();
+  return useQuery<ChatConversationListItem[]>({
+    queryKey: queryKeys.conversationList(viewer?.id ?? null),
+    queryFn: () => backend.market.listConversations(),
+    enabled: Boolean(viewer),
+    staleTime: 0,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+  });
 }
 
 export function useMessages(

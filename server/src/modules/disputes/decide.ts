@@ -146,7 +146,7 @@ export async function decideDispute(
     for (const userId of [booking.artistId, booking.clientId]) {
       await notify({
         userId: String(userId),
-        type: "booking",
+        type: "dispute_update",
         title: "Your dispute has been decided",
         body: summary,
         link: `/bookings/${input.bookingId}`,

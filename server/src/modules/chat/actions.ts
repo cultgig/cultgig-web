@@ -13,6 +13,8 @@ import {
   BookingModel,
   ChatAbuseQueueModel,
   ConversationModel,
+  GigModel,
+  InquiryModel,
   MediaAssetModel,
   MessageModel,
   MessageOriginalModel,
@@ -112,15 +114,49 @@ export async function listConversations(user: AuthenticatedUser): Promise<ChatCo
     ? await UserModel.find({ _id: trusted({ $in: otherIds }) }).select("_id name avatarUrl contactPhone").lean().exec()
     : [];
   const usersById = new Map(users.map((other) => [String(other._id), other]));
+  const bookingIds = conversations
+    .filter((conversation) => conversation.context.type === "booking")
+    .map((conversation) => conversation.context.refId);
+  const bookings = bookingIds.length
+    ? await BookingModel.find({ _id: trusted({ $in: bookingIds }) }).select("_id gigId inquiryId eventDate").lean().exec()
+    : [];
+  const bookingsById = new Map(bookings.map((booking) => [String(booking._id), booking]));
+  const gigIds = [
+    ...conversations.filter((conversation) => conversation.context.type === "gig").map((conversation) => conversation.context.refId),
+    ...bookings.flatMap((booking) => booking.gigId ? [booking.gigId] : []),
+  ];
+  const inquiryIds = [
+    ...conversations.filter((conversation) => conversation.context.type === "inquiry").map((conversation) => conversation.context.refId),
+    ...bookings.flatMap((booking) => booking.inquiryId ? [booking.inquiryId] : []),
+  ];
+  const [gigs, inquiries] = await Promise.all([
+    gigIds.length ? GigModel.find({ _id: trusted({ $in: gigIds }) }).select("_id title").lean().exec() : [],
+    inquiryIds.length ? InquiryModel.find({ _id: trusted({ $in: inquiryIds }) }).select("_id eventTitle").lean().exec() : [],
+  ]);
+  const gigTitles = new Map(gigs.map((gig) => [String(gig._id), gig.title]));
+  const inquiryTitles = new Map(inquiries.map((inquiry) => [String(inquiry._id), inquiry.eventTitle]));
   return conversations.flatMap((conversation): ChatConversationListItem[] => {
     const otherId = conversation.participants.find((participant: Types.ObjectId) => String(participant) !== user.id);
     if (!otherId) return [];
     const other = usersById.get(String(otherId));
     const context = conversation.context;
+    const refId = String(context.refId);
+    const booking = context.type === "booking" ? bookingsById.get(refId) : undefined;
+    const subject = context.type === "gig"
+      ? gigTitles.get(refId)
+      : context.type === "inquiry"
+        ? inquiryTitles.get(refId)
+        : booking?.gigId
+          ? gigTitles.get(String(booking.gigId))
+          : booking?.inquiryId
+            ? inquiryTitles.get(String(booking.inquiryId))
+            : booking?.eventDate
+              ? `Event on ${booking.eventDate}`
+              : undefined;
     return [{
       id: String(conversation._id),
-      context: { type: context.type, refId: String(context.refId) },
-      subject: conversation.lastMessagePreview || "Conversation",
+      context: { type: context.type, refId },
+      subject: subject || "Conversation",
       lastMessagePreview: conversation.lastMessagePreview,
       lastMessageAt: conversation.lastMessageAt?.toISOString() ?? null,
       unreadCount: numberInMap(conversation.unread, user.id),
