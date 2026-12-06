@@ -178,6 +178,7 @@ const ATTEMPTS: Record<string, Attempt[]> = {
   withdrawProposal: [attempt((v) => ({ conversationId: v.conversation, proposalId: v.offer }))],
   transitionBooking: [attempt((v) => ({ bookingId: v.booking, to: "cancelled" }))],
   createPaymentOrder: [attempt((v) => ({ bookingId: v.booking }))],
+  getPaymentReceipt: [attempt((v) => ({ bookingId: v.booking }))],
   getService_: [],
   updateService: [attempt((v) => ({ serviceId: v.service, patch: { title: "Taken over" } }))],
   toggleService: [attempt((v) => ({ serviceId: v.service, isActive: false }))],

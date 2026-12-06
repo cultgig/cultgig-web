@@ -187,6 +187,16 @@ async function confirmBooking(booking: BookingDoc, payment: PaymentDoc, { sessio
     "Payment is in. Contact details are on the booking.", session);
   await tell(booking, "client", "booking_confirmed", "confirmed", "Booking confirmed",
     `We received ${formatPaise(payment.amountPaise)}. Contact details are on the booking.`, session);
+  // The receipt is always in the app; the email only goes if today's email quota allows it.
+  await notify({
+    userId: String(booking.clientId),
+    type: "payment_receipt",
+    title: "Your Cultgig payment receipt",
+    body: `${booking.eventDate} · Receipt for ${formatPaise(booking.feeSnapshot.clientTotalPaise)}. Open it to view or print.`,
+    link: `/client/payments/${String(booking._id)}/receipt`,
+    dedupeKey: `booking:${String(booking._id)}:receipt`,
+    session,
+  });
   return transferPayoutIds;
 }
 

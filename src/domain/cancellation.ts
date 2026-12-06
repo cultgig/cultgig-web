@@ -61,3 +61,7 @@ export function assertCanCancel(booking: { status: string; eventStartsAt: Date |
     "A booking can be cancelled only before the event starts. After that, raise a dispute.",
   );
 }
+
+/** One line for checkout. It mirrors `computeRefund`, which stays the rule that decides. */
+export const CANCELLATION_SUMMARY =
+  "Cancel 7 or more days before the event for a full refund of the agreed amount, 2 to 7 days for half, and under 2 days for none. The service fee isn't refunded if you cancel. If the artist cancels, you get everything back.";

@@ -588,6 +588,23 @@ export interface PaymentOrder {
   keyId: string;
 }
 
+export interface PaymentReceipt {
+  receiptNumber: string;
+  bookingId: string;
+  /** When the money was captured (ISO). */
+  paidAt: string;
+  clientName: string;
+  artistName: string;
+  eventTitle: string;
+  eventDate: string;
+  city: string;
+  agreedPaise: number;
+  serviceFeePaise: number;
+  totalPaise: number;
+  razorpayPaymentId: string;
+  refunds: Array<{ amountPaise: number; status: "pending" | "processed" | "failed"; reason: string; at: string }>;
+}
+
 export interface PaymentVerification {
   bookingId: string;
   bookingStatus: BookingLifecycleStatus;
@@ -800,6 +817,8 @@ export interface MarketplaceApi {
   confirmBookingWithoutPayment(bookingId: string): Promise<void>;
   /** The server works out the amount; production confirmation then arrives by webhook. */
   createPaymentOrder(bookingId: string): Promise<PaymentOrder>;
+  /** The signed-in client's own receipt; amounts come from the booking's fee snapshot. */
+  getPaymentReceipt(bookingId: string): Promise<PaymentReceipt>;
   /** Checks a checkout response and reports where the booking stands. Changes nothing. */
   verifyPayment(response: { orderId: string; paymentId: string; signature: string }): Promise<PaymentVerification>;
 

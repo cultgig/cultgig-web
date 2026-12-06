@@ -19,6 +19,7 @@ import { markEventCompleted, markEventStarted, reportProblem, transitionBooking 
 import { getBooking, listMyBookings } from "../modules/bookings/queries";
 import type { RazorpayGateway } from "../modules/payments/gateway";
 import { createPaymentOrder } from "../modules/payments/orders";
+import { getPaymentReceipt } from "../modules/payments/receipt";
 import {
   acceptOffer,
   declineOffer,
@@ -1656,6 +1657,14 @@ const actions = [
       return createPaymentOrder(requireUser(context), input.bookingId, context.paymentGateway);
     },
     write: true,
+  }),
+  defineAction({
+    name: "getPaymentReceipt",
+    roles: ["client"],
+    input: actionObject({ bookingId: objectId }),
+    async handler(context, input) {
+      return getPaymentReceipt(requireUser(context), input.bookingId);
+    },
   }),
   defineAction({
     name: "listNotifications",

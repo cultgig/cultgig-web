@@ -418,6 +418,8 @@ export interface BookingRecord {
   cancellationTerms: string;
   status: BookingLifecycleStatus;
   paymentStatus: PaymentStatus;
+  /** When the payment provider confirmed the money; null until it has. */
+  paidAt?: string | null;
   cancellationReason: string | null;
   timeline: BookingTimelineEvent[];
   createdAt: string;

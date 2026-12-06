@@ -28,6 +28,7 @@ export const EMAIL_NOTIFICATION_TYPES = [
   "offer_countered",
   "offer_accepted",
   "booking_confirmed",
+  "payment_receipt",
   "event_reminder",
   "payout_paid",
   "dispute_opened",
@@ -270,7 +271,7 @@ function notificationKind(type: string): MarketplaceNotification["kind"] {
   if (type === "offer_accepted") return "offer_accepted";
   if (type === "offer_rejected") return "offer_rejected";
   if (type === "booking_confirmed" || type === "completion_requested" || type === "booking") return "booking";
-  if (type === "payout_paid" || type === "payout_released" || type === "payment") return "payment";
+  if (type === "payout_paid" || type === "payout_released" || type === "payment" || type === "payment_receipt") return "payment";
   if (type === "event_reminder" || type === "offer_expiring" || type === "reminder") return "reminder";
   if (type === "review_received" || type === "review") return "review";
   if (type === "shortlist") return "shortlist";

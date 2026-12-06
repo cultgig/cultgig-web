@@ -11,42 +11,62 @@ import { Link } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import { formatDate } from "@/utils/format";
 
+const RECEIPT_STATUSES = new Set(["paid", "refund_pending", "refunded"]);
+
 export default function ClientPaymentsPage() {
   usePageMeta("Billing");
   const { bookings, viewer } = useMarketplace();
   const mine = bookings.filter((b) => b.clientUserId === viewer?.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return (
     <div className="space-y-6">
-      <PageHeader title="Billing & payments" description="Payment status for every booking." />
-      {isDemoMode ? (
+      <PageHeader title="Billing & payments" description="What you agreed, what Cultgig charges, and what you've paid, for every booking." />
+      {isDemoMode && (
         <NoticeBanner tone="warning" title="Demo mode: no real payments">
           Nothing on this page was charged. Amounts are the agreed prices in the demo data.
-        </NoticeBanner>
-      ) : (
-        <NoticeBanner title="Payments are handled by Razorpay">
-          You pay for a booking at checkout, and the status below follows that payment. <Link to="/legal/payments-and-fees" className="font-semibold text-brand">How payments and fees work</Link>
         </NoticeBanner>
       )}
       {mine.length ? (
         <div className="overflow-x-auto rounded-xl border border-line bg-surface">
           <Table>
+            <caption className="sr-only">Your bookings with their amounts and payment status</caption>
             <TableHeader>
               <TableRow>
                 <TableHead>Booking</TableHead>
                 <TableHead>Event date</TableHead>
-                <TableHead>Booking status</TableHead>
+                <TableHead className="text-right">Agreed</TableHead>
+                <TableHead className="text-right">Service fee</TableHead>
+                <TableHead className="text-right">Total</TableHead>
                 <TableHead>Payment</TableHead>
-                <TableHead className="text-right">Agreed amount</TableHead>
+                <TableHead>Paid on</TableHead>
+                <TableHead><span className="sr-only">Receipt</span></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {mine.map((b) => (
                 <TableRow key={b.id}>
-                  <TableCell><Link to={`/bookings/${b.id}`} className="text-brand hover:underline">{b.title}</Link><span className="block type-caption text-ink-secondary">{b.artistName}, v{b.acceptedProposalVersion}</span></TableCell>
+                  <TableCell>
+                    <Link to={`/bookings/${b.id}`} className="text-brand hover:underline">{b.title}</Link>
+                    <span className="block type-caption text-ink-secondary">{b.artistName} · <BookingStatusBadge status={b.status} /></span>
+                  </TableCell>
                   <TableCell className="whitespace-nowrap">{formatDate(b.eventDate)}</TableCell>
-                  <TableCell><BookingStatusBadge status={b.status} /></TableCell>
-                  <TableCell><PaymentStatusBadge status={b.paymentStatus} /></TableCell>
+                  <TableCell className="text-right tabular-nums">{formatPaise(b.grossAmountPaise - b.platformFeePaise)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatPaise(b.platformFeePaise)}</TableCell>
                   <TableCell className="text-right tabular-nums">{formatPaise(b.grossAmountPaise)}</TableCell>
+                  <TableCell><PaymentStatusBadge status={b.paymentStatus} /></TableCell>
+                  <TableCell className="whitespace-nowrap">{b.paidAt ? formatDate(b.paidAt) : "—"}</TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    {RECEIPT_STATUSES.has(b.paymentStatus) ? (
+                      <Link to={`/client/payments/${b.id}/receipt`} className="font-semibold text-brand hover:underline">
+                        Download receipt<span className="sr-only"> for {b.title}</span>
+                      </Link>
+                    ) : b.status === "awaiting_payment" ? (
+                      <Link to={`/checkout/${b.id}`} className="font-semibold text-brand hover:underline">
+                        Pay now<span className="sr-only"> for {b.title}</span>
+                      </Link>
+                    ) : (
+                      <span className="text-ink-secondary">No receipt yet</span>
+                    )}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -55,6 +75,9 @@ export default function ClientPaymentsPage() {
       ) : (
         <EmptyState icon={Receipt} title="No transactions yet" description="Bookings appear here once you accept an artist's offer." action={{ label: "Find artists", to: "/explore" }} />
       )}
+      <p className="type-caption text-ink-secondary">
+        Receipts open a printable page. <Link to="/legal/payments-and-fees" className="underline underline-offset-2">How payments and fees work</Link>
+      </p>
     </div>
   );
 }

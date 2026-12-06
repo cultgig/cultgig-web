@@ -1,9 +1,10 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BookingDetails } from "@/services/backend/types";
-import { POLL_EVERY_MS, POLL_FOR_MS, useRazorpayCheckout, type RazorpayOptions } from "./useRazorpayCheckout";
+import { POLL_EVERY_MS, POLL_FOR_MS, UNCONFIRMED_MESSAGE, useRazorpayCheckout, type RazorpayOptions } from "./useRazorpayCheckout";
 
 let opened: RazorpayOptions[] = [];
+let declined: Array<(response: { error?: { description?: string } }) => void> = [];
 
 function setup(bookings: Partial<BookingDetails>[]) {
   let read = 0;
@@ -29,10 +30,11 @@ const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 beforeEach(() => {
   vi.useFakeTimers();
   opened = [];
+  declined = [];
   window.Razorpay = class {
     constructor(options: RazorpayOptions) { opened.push(options); }
     open() {}
-    on() {}
+    on(_event: "payment.failed", callback: (response: { error?: { description?: string } }) => void) { declined.push(callback); }
   };
 });
 afterEach(() => {
@@ -69,6 +71,8 @@ describe("useRazorpayCheckout", () => {
 
     expect(api.getBooking).toHaveBeenCalledTimes(POLL_FOR_MS / POLL_EVERY_MS);
     expect(hook.result.current.phase).toBe("unconfirmed");
+    expect(hook.result.current.message).toBe(UNCONFIRMED_MESSAGE);
+    expect(hook.result.current.message).not.toMatch(/fail|didn't go through|declined/i);
     expect(hook.result.current.canRetry).toBe(false);
   });
 
@@ -90,5 +94,23 @@ describe("useRazorpayCheckout", () => {
     expect(api.getBooking).not.toHaveBeenCalled();
     await act(() => hook.result.current.pay());
     expect(opened).toHaveLength(2);
+  });
+
+  it("keeps Razorpay's reason after a declined attempt and retries with the booking id alone", async () => {
+    const { api, hook } = setup([]);
+    await act(() => hook.result.current.pay());
+    expect(hook.result.current.phase).toBe("open");
+
+    act(() => declined[0]!({ error: { description: "Your card was declined." } }));
+    expect(hook.result.current.failure).toBe("Your card was declined.");
+    expect(hook.result.current.busy).toBe(true);
+
+    act(() => opened[0]!.modal.ondismiss());
+    expect(hook.result.current).toMatchObject({ phase: "dismissed", failure: "Your card was declined.", canRetry: true });
+
+    await act(() => hook.result.current.pay());
+    expect(api.createPaymentOrder).toHaveBeenCalledTimes(2);
+    expect(api.createPaymentOrder).toHaveBeenNthCalledWith(2, "b1");
+    expect(hook.result.current.failure).toBe("");
   });
 });

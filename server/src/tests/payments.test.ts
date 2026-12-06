@@ -11,6 +11,8 @@ import {
   BlockedDateModel,
   BookingModel,
   ConversationModel,
+  EmailDeliveryModel,
+  EmailLogModel,
   MessageModel,
   NotificationModel,
   PaymentModel,
@@ -19,7 +21,8 @@ import {
   WebhookEventModel,
 } from "../models/Marketplace";
 import { runDueJobs } from "../modules/jobs";
-import { setNotificationEmailAutoDispatchForTests } from "../modules/notifications";
+import { istDateOnly } from "../../../src/domain/availability";
+import { EMAIL_DAILY_LIMIT, processPendingNotificationEmails, setNotificationEmailAutoDispatchForTests, setNotificationEmailSenderForTests } from "../modules/notifications";
 import { RazorpayError, type RazorpayGateway, type RazorpayPaymentEntity } from "../modules/payments/gateway";
 import { reconcilePayments } from "../modules/payments/reconcile";
 import { HOUR, seedBooking, seedConversation, seedPair, type Pair } from "./bookingFixtures";
@@ -498,6 +501,99 @@ describe("payments", () => {
 
       await vi.waitFor(async () => expect((await RefundModel.findOne().lean<any>())?.status).toBe("failed")); // any: untyped model
       expect(await AuditLogModel.countDocuments({ action: "payment.alert" })).toBe(1);
+    });
+  });
+
+  describe("getPaymentReceipt", () => {
+    const receipt = (headers: Record<string, string>, bookingId: string) =>
+      request(app).post("/api/rpc").set(headers).send({ action: "getPaymentReceipt", input: { bookingId } });
+
+    async function paidBooking() {
+      const seeded = await orderedBooking();
+      await captured("evt_paid", payment(seeded.orderId));
+      return seeded;
+    }
+
+    it("has nothing to show before the money arrives", async () => {
+      const { pair, id } = await orderedBooking();
+      expect((await receipt(clientAuth(pair), id)).status).toBe(404);
+    });
+
+    it("returns totals that equal the stored fee snapshot and hide the artist's side", async () => {
+      const { pair, id, booking } = await paidBooking();
+      const response = await receipt(clientAuth(pair), id);
+      const snapshot = (await reload(booking._id)).feeSnapshot;
+
+      expect(response.status).toBe(200);
+      expect(response.body.data).toMatchObject({
+        bookingId: id,
+        receiptNumber: expect.stringMatching(/^CG-\d{6}-[0-9A-F]{8}$/),
+        agreedPaise: snapshot.agreedPaise,
+        serviceFeePaise: snapshot.clientFeePaise,
+        totalPaise: snapshot.clientTotalPaise,
+        razorpayPaymentId: "pay_1",
+        refunds: [],
+      });
+      expect(response.body.data.agreedPaise + response.body.data.serviceFeePaise).toBe(response.body.data.totalPaise);
+      expect(JSON.stringify(response.body)).not.toMatch(/commission|payout/i);
+    });
+
+    it("is for the booking's client only", async () => {
+      const { pair, id } = await paidBooking();
+      const stranger = await seedUser({ clerkUserId: "receipt-stranger", email: "r@example.test", roles: ["client"] });
+      expect((await receipt(fakeAuth.authenticate(stranger.clerkUserId), id)).status).toBe(403);
+      expect((await receipt(fakeAuth.authenticate(pair.artist.clerkUserId), id)).status).toBe(403);
+    });
+
+    it("lists refunds on the receipt", async () => {
+      const { pair, id, booking } = await paidBooking();
+      const paid = (await PaymentModel.findOne({ bookingId: booking._id }).lean<any>())!; // any: untyped model
+      await RefundModel.create({
+        bookingId: booking._id,
+        paymentId: paid._id,
+        razorpayPaymentId: "pay_1",
+        amountPaise: 50_000,
+        reason: "Cancelled by the artist.",
+        status: "processed",
+        razorpayRefundId: "rfnd_x",
+      });
+      const response = await receipt(clientAuth(pair), id);
+      expect(response.body.data.refunds).toEqual([
+        { amountPaise: 50_000, status: "processed", reason: "Cancelled by the artist.", at: expect.any(String) },
+      ]);
+    });
+
+    it("keeps the in-app receipt when the daily email quota is used up", async () => {
+      await EmailLogModel.create({ day: istDateOnly(new Date()), count: EMAIL_DAILY_LIMIT });
+      const sent: string[] = [];
+      setNotificationEmailSenderForTests(async (message) => { sent.push(message.subject); });
+      try {
+        const { pair, id } = await paidBooking();
+        await processPendingNotificationEmails();
+
+        const notice = await NotificationModel.findOne({ dedupeKey: `booking:${id}:receipt` }).lean<any>(); // any: untyped model
+        expect(notice).toMatchObject({ type: "payment_receipt", link: `/client/payments/${id}/receipt` });
+        expect(sent).not.toContain("Your Cultgig payment receipt");
+        expect(await EmailDeliveryModel.countDocuments({ notificationId: notice._id, status: "skipped" })).toBeGreaterThan(0);
+        expect((await receipt(clientAuth(pair), id)).status).toBe(200);
+      } finally {
+        setNotificationEmailSenderForTests(null);
+      }
+    });
+
+    it("sends the receipt email once while quota remains", async () => {
+      const sent: string[] = [];
+      setNotificationEmailSenderForTests(async (message) => { sent.push(message.subject); });
+      try {
+        const { id } = await paidBooking();
+        await processPendingNotificationEmails();
+        await captured("evt_paid_again", payment((await PaymentModel.findOne().lean<any>())!.razorpayOrderId)); // any: untyped model
+        await processPendingNotificationEmails();
+        expect(sent.filter((subject) => subject === "Your Cultgig payment receipt")).toHaveLength(1);
+        expect(await NotificationModel.countDocuments({ dedupeKey: `booking:${id}:receipt` })).toBe(1);
+      } finally {
+        setNotificationEmailSenderForTests(null);
+      }
     });
   });
 });

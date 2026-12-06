@@ -3245,6 +3245,10 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       );
     },
 
+    async getPaymentReceipt() {
+      throw new DomainError("not_found", "No payment has been received for this booking yet.");
+    },
+
     // The demo takes no money, so there is never anything to pay out.
     async getEarningsSummary() {
       requireViewer(load());

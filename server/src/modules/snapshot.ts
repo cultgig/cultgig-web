@@ -19,6 +19,12 @@ import {
 
 type Doc = Record<string, unknown>;
 
+/** The system's own move to "confirmed" is the webhook's, so its time is when the money was confirmed. */
+function paidAtOf(booking: Doc): string | null {
+  const history = Array.isArray(booking.statusHistory) ? booking.statusHistory as Doc[] : [];
+  const entry = history.find((change) => change.status === "confirmed" && change.actorRole === "system");
+  return entry ? iso(entry.at) || null : null;
+}
 const asDoc = (value: unknown): Doc => (value && typeof value === "object" ? value as Doc : {});
 const idOf = (value: unknown): string => value == null ? "" : String(value);
 const stringOf = (value: unknown, fallback = ""): string => typeof value === "string" ? value : fallback;
@@ -283,7 +289,7 @@ function mapNotification(notification: Doc, user: Doc): MarketplaceSnapshot["not
         : rawType === "offer_accepted" ? "offer_accepted"
           : rawType === "offer_rejected" ? "offer_rejected"
             : ["booking_confirmed", "completion_requested", "booking"].includes(rawType) ? "booking"
-              : ["payout_paid", "payout_released", "payment"].includes(rawType) ? "payment"
+              : ["payout_paid", "payout_released", "payment", "payment_receipt"].includes(rawType) ? "payment"
                 : ["event_reminder", "offer_expiring", "reminder"].includes(rawType) ? "reminder"
                   : ["review_received", "review"].includes(rawType) ? "review"
                     : rawType === "shortlist" ? "shortlist"
@@ -776,6 +782,8 @@ export async function buildSnapshot(
       cancellationTerms: "",
       status: stringOf(booking.status, "inquiry") as MarketplaceSnapshot["bookings"][number]["status"],
       paymentStatus: stringOf(booking.paymentStatus, "provider_unavailable") as MarketplaceSnapshot["bookings"][number]["paymentStatus"],
+      // Only a verified payment moves a booking to confirmed on the system's say-so.
+      paidAt: paidAtOf(booking),
       cancellationReason: stringOf(booking.cancelReason) || null,
       timeline: [],
       createdAt: iso(booking.createdAt),
