@@ -100,15 +100,17 @@ export function SiteHeader() {
                 </Link>
               </Button>
               <Button asChild variant="ghost" size="icon" className="relative">
-                <Link to="/messages" aria-label="Messages">
+                <Link to="/messages">
                   <ChatCircleText size={20} aria-hidden />
+                  <span className="sr-only">Messages</span>
                   <CountBadge count={unreadMessages} label="unread messages" />
                 </Link>
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon" className="relative" aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ""}`}>
+                  <Button variant="ghost" size="icon" className="relative">
                     <Bell size={20} aria-hidden />
+                    <span className="sr-only">Notifications</span>
                     <CountBadge count={unreadNotifications} label="unread notifications" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -143,8 +145,9 @@ export function SiteHeader() {
                 </DropdownMenuContent>
               </DropdownMenu>
               <DropdownMenu>
-                <DropdownMenuTrigger className="ml-1 flex items-center justify-center gap-1 rounded-full p-0.5 touch:min-h-11 touch:min-w-11 hover:bg-surface-low" aria-label="Account menu">
-                  <UserAvatar name={viewer.displayName} src={viewer.avatarUrl} className="size-8" />
+                <DropdownMenuTrigger className="ml-1 flex items-center justify-center gap-1 rounded-full p-0.5 touch:min-h-11 touch:min-w-11 hover:bg-surface-low">
+                  <span className="sr-only">Account menu for {viewer.displayName}</span>
+                  <span aria-hidden><UserAvatar name={viewer.displayName} src={viewer.avatarUrl} className="size-8" /></span>
                   <CaretDown size={14} className="hidden text-ink-secondary sm:block" aria-hidden />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-64">

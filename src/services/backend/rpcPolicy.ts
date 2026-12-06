@@ -39,6 +39,7 @@ export const IDEMPOTENT_RPC_ACTIONS = [
   "adminGetDispute",
   "adminGetChatFlag",
   "getOnboarding",
+  "getClientOnboarding",
   "getMyAvailability",
   "getPublicAvailability",
   "listMyInquiries",

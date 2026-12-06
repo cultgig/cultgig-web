@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test";
 /** Everything in the demo seed is dated from this instant, so pages render the same every run. */
 export const NOW = new Date("2026-11-23T10:00:00+05:30");
 
-export type DemoUser = "demo-artist-rhea" | "demo-artist-rohan" | "demo-artist-meera";
+export type DemoUser = "demo-artist-rhea" | "demo-artist-rohan" | "demo-artist-meera" | "demo-client-zoe";
 
 export interface Screen {
   name: string;
@@ -19,6 +19,7 @@ export const SCREENS: Screen[] = [
   { name: "sign-up", path: "/sign-up" },
   { name: "role-chooser", path: "/onboarding", user: rhea },
   ...[2, 3, 4, 5, 6, 7, 8].map((step) => ({ name: `onboarding-step-${step}`, path: `/onboarding/artist?edit=1&step=${step}`, user: rhea })),
+  { name: "client-onboarding", path: "/onboarding/client?edit=1", user: "demo-client-zoe" },
   { name: "dashboard", path: "/artist/dashboard", user: rhea },
   { name: "profile", path: "/artist/profile", user: rhea },
   { name: "profile-edit", path: "/artist/profile/edit", user: rhea },

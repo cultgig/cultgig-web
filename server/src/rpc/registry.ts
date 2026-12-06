@@ -27,6 +27,7 @@ import {
   getOnboarding,
   saveOnboardingStep,
 } from "../modules/onboarding/actions";
+import { getClientOnboarding, saveClientOnboarding } from "../modules/onboarding/clientOnboarding";
 import {
   blockDates,
   getMyAvailability,
@@ -1181,8 +1182,18 @@ const actions = [
     name: "saveClientOnboarding",
     roles: ["client"],
     input: actionObject({ input: noExtraRecord, complete: z.boolean() }),
-    handler: unavailable,
+    handler(context, input) {
+      return saveClientOnboarding(requireUser(context), input.input, input.complete);
+    },
     write: true,
+  }),
+  defineAction({
+    name: "getClientOnboarding",
+    roles: ["client"],
+    input: emptyInput,
+    handler(context) {
+      return getClientOnboarding(requireUser(context));
+    },
   }),
   defineAction({
     name: "updateArtistProfile",

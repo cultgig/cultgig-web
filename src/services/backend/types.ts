@@ -120,9 +120,33 @@ export interface ArtistOnboardingInput {
   availability: Pick<ArtistProfile, "unavailableDates" | "travelRadiusKm" | "travelCities" | "workingMode" | "equipmentNotes">;
 }
 
+/** One server-owned step. `complete: true` with no step only runs the completion gate. */
 export interface ClientOnboardingInput {
-  personal: { displayName: string; phone: string; city: string };
-  profile: Omit<ClientProfile, "userId" | "updatedAt">;
+  step?: number;
+  data?: Record<string, unknown>;
+}
+
+export interface ClientOnboardingProgress {
+  step: number;
+  totalSteps: number;
+  completedSteps: number[];
+  missing: { item: string; label: string }[];
+  completed: boolean;
+  answers: {
+    displayName: string;
+    clientType: string | null;
+    organisationName: string;
+    /** A bundled city, or "Other". */
+    cityChoice: string;
+    city: string;
+    state: string;
+    quickAnswers: Record<string, string | string[]>;
+    categories: string[];
+    budgetBand: string | null;
+    firstEventDate: string;
+    termsAccepted: boolean;
+  };
+  prefill: { city: string; categories: string[]; eventTypes: string[]; budgetBand: string | null };
 }
 
 export interface OnboardingImage {
@@ -613,7 +637,8 @@ export interface MarketplaceApi {
   getOnboarding(): Promise<OnboardingProgress>;
   saveOnboardingStep(step: number, data: Record<string, unknown>): Promise<OnboardingProgress>;
   completeOnboarding(): Promise<OnboardingCompletion>;
-  saveClientOnboarding(input: ClientOnboardingInput, complete: boolean): Promise<void>;
+  getClientOnboarding(): Promise<ClientOnboardingProgress>;
+  saveClientOnboarding(input: ClientOnboardingInput, complete: boolean): Promise<ClientOnboardingProgress>;
 
   // Artist profile
   publishProfile(): Promise<{ published: true; missing: [] }>;

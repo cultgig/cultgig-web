@@ -42,6 +42,28 @@ const userSchema = new Schema(
       }, { _id: false, strict: true }),
       default: () => ({}),
     },
+    clientProfile: {
+      type: new Schema({
+        displayName: { type: String, default: "", trim: true, maxlength: 80 },
+        clientType: { type: String, enum: ["individual", "company", "agency", "institution", null], default: null },
+        organisationName: { type: String, default: "", trim: true, maxlength: 120 },
+        city: { type: String, default: "", trim: true, maxlength: 80 },
+        state: { type: String, default: "", trim: true, maxlength: 80 },
+        // Strict JSON, validated against src/domain/clientOnboardingQuestions.ts before every write.
+        quickAnswers: { type: Schema.Types.Mixed, default: () => ({}) },
+        avatar: {
+          type: new Schema({
+            publicId: { type: String, default: "", maxlength: 200 },
+            url: { type: String, default: "", maxlength: 2_048 },
+          }, { _id: false, strict: true }),
+          default: undefined,
+        },
+        defaultEventTypes: { type: [{ type: String, maxlength: 60 }], default: [] },
+        firstEventDate: { type: String, default: "", maxlength: 10 },
+        completedAt: { type: Date, default: null },
+      }, { _id: false, strict: true, minimize: false }),
+      default: undefined,
+    },
     consents: {
       type: new Schema({
         termsAt: { type: Date, default: null },

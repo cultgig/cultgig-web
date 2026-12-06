@@ -4,6 +4,7 @@ import { useMarketplace } from "@/state/MarketplaceContext";
 import type {
   BookingDetails,
   ChatMessagePage,
+  ClientOnboardingProgress,
   MarketplaceSnapshot,
   PublicArtistResult,
 } from "@/services/backend/types";
@@ -31,6 +32,17 @@ function useSnapshotQuery<T>(
     ...(options.refetchInterval !== undefined ? { refetchInterval: options.refetchInterval } : {}),
     ...(options.staleTime !== undefined ? { staleTime: options.staleTime } : {}),
     refetchIntervalInBackground: false,
+  });
+}
+
+/** Server-owned client onboarding progress. Also the source of the prefills used after onboarding. */
+export function useClientOnboarding(options: { enabled?: boolean } = {}) {
+  const { backend, viewer } = useMarketplace();
+  return useQuery<ClientOnboardingProgress>({
+    queryKey: queryKeys.clientOnboarding(viewer?.id ?? null),
+    queryFn: () => backend.market.getClientOnboarding(),
+    enabled: Boolean(viewer) && (options.enabled ?? true),
+    staleTime: 5 * 60_000,
   });
 }
 

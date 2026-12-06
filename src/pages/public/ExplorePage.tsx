@@ -25,6 +25,7 @@ import { useArtistSearch } from "@/features/discovery/useArtistSearch";
 import { useSearchFacets } from "@/features/discovery/useSearchFacets";
 import { ARTIST_SEARCH_COUNT_CAP, type ArtistSearchMinRating, type ArtistSearchSort } from "@/domain/artistSearch";
 import { useOnline } from "@/hooks/useOnline";
+import { prefillCategory, useClientPrefill } from "@/features/onboarding/clientPrefill";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, useRouter } from "@/lib/router";
 import { formatDate, todayDateOnly } from "@/utils/format";
@@ -104,6 +105,12 @@ const SORT_LABELS: Record<ArtistSearchSort, string> = {
   newest: "Newest",
 };
 
+let prefilledExplore = false;
+/** Test hook: lets each test start as a fresh session. */
+export function resetExplorePrefillForTests() {
+  prefilledExplore = false;
+}
+
 export function ExplorePage() {
   usePageMeta("Explore artists & creative services", "Search and filter creative talent by category, city, price and availability across India.");
   const { query, navigate, pathname } = useRouter();
@@ -116,6 +123,17 @@ export function ExplorePage() {
   const cities = facets?.cities.length ? facets.cities.map((item) => item.city) : indianCities;
 
   useEffect(() => setText(filters.q), [filters.q]);
+
+  // A client who finished onboarding lands on their own city and categories. Applied once per
+  // session and only to an empty address, so "Clear all" and shared links keep working.
+  const prefill = useClientPrefill();
+  useEffect(() => {
+    if (!prefill || prefilledExplore || query.toString()) return;
+    prefilledExplore = true;
+    const category = prefillCategory(prefill);
+    if (!category && !prefill.city) return;
+    navigate(`${pathname}${searchFiltersToQuery({ ...filters, city: prefill.city, category })}`, { replace: true });
+  }, [prefill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (patch: Partial<SearchFilters>) => navigate(`${pathname}${searchFiltersToQuery({ ...filters, ...patch })}`, { replace: true });
   const clearAll = () => {

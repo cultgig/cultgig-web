@@ -39,6 +39,11 @@ export interface DemoDatabase {
   settings: UserSettings[];
   artistProfiles: ArtistProfile[];
   clientProfiles: ClientProfile[];
+  /** Per-user client onboarding answers (demo only; the server keeps these on the user record). */
+  clientOnboarding?: Record<string, {
+    step: number; completedAt: string | null; displayName: string; clientType: string; organisationName: string;
+    city: string; state: string; quickAnswers: Record<string, string | string[]>; firstEventDate: string; termsAccepted: boolean;
+  }>;
   gigs: EventGig[];
   applications: GigApplication[];
   conversations: ConversationThread[];
