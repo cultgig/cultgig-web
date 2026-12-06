@@ -144,15 +144,15 @@ function ApplicantCompareSheet({
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-3xl">
         <SheetHeader>
           <SheetTitle>Compare applicants</SheetTitle>
-          <SheetDescription>Compare up to three quotes, ratings, response times and portfolio covers.</SheetDescription>
+          <SheetDescription>Compare up to three quotes, ratings, response times and portfolio previews.</SheetDescription>
         </SheetHeader>
         <div className="mt-6 grid gap-4 md:grid-cols-3">
           {applicants.map((applicant) => {
             const artist = applicant.artist;
             return (
               <article key={applicant.applicationId} className="space-y-3 rounded-xl border border-line p-3">
-                {artist.coverPublicId ? (
-                  <SafeImage src={publicImage(artist.coverPublicId, 640)} alt={`${artist.displayName} portfolio preview`} className="aspect-[4/3] w-full rounded-lg object-cover" />
+                {applicant.portfolioPreview ? (
+                  <SafeImage src={publicImage(applicant.portfolioPreview.publicId, 640)} alt={`${artist.displayName}: ${applicant.portfolioPreview.title}`} className="aspect-[4/3] w-full rounded-lg object-cover" />
                 ) : (
                   <div className="flex aspect-[4/3] items-center justify-center rounded-lg bg-surface-low text-ink-muted"><ImageSquare size={28} aria-hidden /></div>
                 )}

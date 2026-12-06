@@ -459,6 +459,7 @@ export interface GigApplicant {
   coverNote: string;
   submittedAt: string;
   artist: ArtistCardDto;
+  portfolioPreview: { publicId: string; title: string } | null;
   matchReasons: string[];
 }
 

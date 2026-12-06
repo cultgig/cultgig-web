@@ -2356,6 +2356,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         .flatMap((application) => {
           const artist = db.artistProfiles.find((profile) => profile.id === application.artistProfileId);
           if (!artist) return [];
+          const portfolioImage = artist.portfolio.find((item) => item.type === "image" && item.publicId);
           const match = scoreGigMatch({
             category: gig.category,
             city: gig.city,
@@ -2376,6 +2377,9 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
             coverNote: application.message,
             submittedAt: application.createdAt,
             artist: artistToCard(artist, db.reviews),
+            portfolioPreview: portfolioImage?.publicId
+              ? { publicId: portfolioImage.publicId, title: portfolioImage.title }
+              : null,
             matchReasons: match.reasons,
             score: match.score,
           }];

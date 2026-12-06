@@ -24,6 +24,7 @@ import {
   ConversationModel,
   GigModel,
   MessageModel,
+  PortfolioItemModel,
   SavedGigModel,
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
@@ -575,6 +576,7 @@ export interface GigApplicantItem {
   coverNote: string;
   submittedAt: string;
   artist: ArtistCardDto;
+  portfolioPreview: { publicId: string; title: string } | null;
   matchReasons: string[];
 }
 
@@ -770,10 +772,34 @@ export async function listGigApplicants(
         localField: "artistId",
         foreignField: "_id",
         pipeline: [{
+          $lookup: {
+            from: PortfolioItemModel.collection.name,
+            let: { profileId: "$_id" },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $eq: ["$artistId", "$$profileId"] },
+                      { $eq: ["$status", "active"] },
+                      { $eq: ["$kind", "image"] },
+                      { $ne: ["$publicId", ""] },
+                    ],
+                  },
+                },
+              },
+              { $sort: { order: 1, _id: 1 } },
+              { $limit: 1 },
+              { $project: { _id: 0, publicId: 1, title: 1 } },
+            ],
+            as: "portfolioPreview",
+          },
+        }, {
           $project: {
             slug: 1, displayName: 1, city: 1, primaryCategory: 1, secondaryCategories: 1,
             quickAnswers: 1, serviceCities: 1, cover: 1, avatar: 1, minServicePricePaise: 1,
             ratingAvg: 1, ratingCount: 1, completedBookings: 1, publishedAt: 1, responseStats: 1,
+            portfolioPreview: 1,
           },
         }],
         as: "artist",
@@ -805,6 +831,12 @@ export async function listGigApplicants(
       coverNote: row.coverNote,
       submittedAt: row.createdAt.toISOString(),
       artist: toCard(artist, undefined),
+      portfolioPreview: Array.isArray(artist.portfolioPreview) && artist.portfolioPreview[0]
+        ? {
+          publicId: String((artist.portfolioPreview[0] as Record<string, unknown>).publicId),
+          title: String((artist.portfolioPreview[0] as Record<string, unknown>).title),
+        }
+        : null,
       matchReasons: match.reasons,
     };
     return { item, score: match.score };

@@ -12,6 +12,7 @@ import {
   GigModel,
   MessageModel,
   NotificationModel,
+  PortfolioItemModel,
 } from "../models/Marketplace";
 import { UserModel } from "../models/User";
 import { clearCollections, createFakeAuthSession, seedUser, startTestDatabase, stopTestDatabase } from "./helpers";
@@ -427,6 +428,13 @@ describe("artist gig discovery", () => {
         coverNote: "Please keep this exact stored cover note.",
         quotePaise: 700_000,
       });
+      await PortfolioItemModel.create({
+        artistId: profile!._id,
+        kind: "image",
+        publicId: "artist-portfolio/live-set",
+        url: "https://res.cloudinary.com/demo/image/upload/artist-portfolio/live-set.jpg",
+        title: "Live set",
+      });
       const input = { applicationId: String(application._id), status: "declined" };
       const missingReason = await request(app).post("/api/rpc").set(owner.headers).send({ action: "setApplicationStatus", input });
       expect(missingReason.body.error.code).toBe("invalid_input");
@@ -456,6 +464,7 @@ describe("artist gig discovery", () => {
         quotePaise: 700_000,
         coverNote: "Please keep this exact stored cover note.",
         artist: { slug: profile!.slug },
+        portfolioPreview: { publicId: "artist-portfolio/live-set", title: "Live set" },
         matchReasons: expect.any(Array),
       });
       const declined = await request(app).post("/api/rpc").set(owner.headers).send({
