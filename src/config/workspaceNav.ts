@@ -25,10 +25,13 @@ export interface WorkspaceNavItem {
   label: string;
   path: string;
   icon: Icon;
-  /** Shown in the mobile bottom bar (max 4 + "More"). */
+  /** Shown in the mobile bottom bar. At most MOBILE_BAR_MAX_ITEMS of them; the rest are under "More". */
   mobile?: boolean;
   badge?: "messages" | "notifications" | "proposals";
 }
+
+/** Bottom-bar slots, counting the "More" button. */
+export const MOBILE_BAR_SLOTS = 5;
 
 export const workspaceNav: Record<MarketplaceRole, WorkspaceNavItem[]> = {
   artist: [
@@ -50,12 +53,12 @@ export const workspaceNav: Record<MarketplaceRole, WorkspaceNavItem[]> = {
   client: [
     { label: "Dashboard", path: "/client/dashboard", icon: House, mobile: true },
     { label: "Find artists", path: "/explore", icon: MagnifyingGlass, mobile: true },
-    { label: "Saved artists", path: "/client/saved", icon: BookmarkSimple },
     { label: "My gigs", path: "/client/gigs", icon: Briefcase },
-    { label: "Applications", path: "/client/applications", icon: UsersThree },
     { label: "Messages", path: "/messages", icon: ChatCircleText, mobile: true, badge: "messages" },
     { label: "Bookings", path: "/client/bookings", icon: CalendarCheck, mobile: true },
     { label: "Payments", path: "/client/payments", icon: Receipt },
+    { label: "Saved artists", path: "/client/saved", icon: BookmarkSimple },
+    { label: "Applications", path: "/client/applications", icon: UsersThree },
     { label: "Notifications", path: "/notifications", icon: Bell, badge: "notifications" },
     { label: "Settings", path: "/settings", icon: Gear },
   ],

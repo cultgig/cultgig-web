@@ -1,17 +1,16 @@
 import mongoose from "mongoose";
 import { app } from "./app";
 import { env } from "./config/env";
+import { connectDatabase } from "./lib/db";
 import { logger } from "./lib/logger";
 import { mongoOps } from "./lib/opsCounter";
 
-/** Free-plan databases pause and hiccup: fail in seconds, not minutes, and say so with a 503. */
-const MONGO_OPTIONS = { serverSelectionTimeoutMS: 5_000, socketTimeoutMS: 20_000, waitQueueTimeoutMS: 5_000, monitorCommands: true };
 const RECONNECT_MS = 10_000;
 
 async function connect(uri: string): Promise<void> {
   try {
-    await mongoose.connect(uri, { ...MONGO_OPTIONS, dbName: env.MONGODB_DB });
-    mongoose.connection.getClient().on("commandStarted", () => mongoOps.record());
+    // Pool limits and timeouts live in lib/db.ts, with the reasons.
+    await connectDatabase(uri, env.MONGODB_DB, (client) => client.on("commandStarted", () => mongoOps.record()));
     logger.info("MongoDB connected.");
   } catch (error) {
     logger.error({ errorName: error instanceof Error ? error.name : "UnknownError" }, "MongoDB connection failed; trying again.");

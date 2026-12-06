@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/shared/primitives";
 import { EmptyState } from "@/components/shared/states";
 import { usePageMeta } from "@/hooks/usePageMeta";
-import { usePolling } from "@/hooks/usePolling";
+import { usePollQuery } from "@/services/queries/usePollQuery";
 import { useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { useMarketplace } from "@/state/MarketplaceContext";
@@ -34,7 +34,7 @@ export default function NotificationsPage() {
   const poll = useCallback(async () => {
     if (!await refresh()) throw new Error("The notification refresh failed.");
   }, [refresh]);
-  usePolling(poll, 30_000, { enabled: Boolean(viewer) });
+  usePollQuery(["notifications-page", viewer?.id ?? null], poll, 30_000, { enabled: Boolean(viewer) });
   const unread = unreadNotificationCount;
   const visibleNotifications = filter === "unread" ? notifications.filter((notification) => !notification.read) : notifications;
 

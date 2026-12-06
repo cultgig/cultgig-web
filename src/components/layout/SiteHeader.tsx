@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { Bell, CaretDown, ChatCircleText, List, SignOut, SquaresFour, ArrowsLeftRight, UserCircle, Gear } from "@phosphor-icons/react";
+import { Bell, CaretDown, ChatCircleText, List, SignOut, SquaresFour, UserCircle, Gear } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -18,8 +18,8 @@ import { Link, useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import { totalUnreadMessages, workspaceHome } from "@/state/selectors";
-import type { MarketplaceRole } from "@/types/marketplace";
-import { usePolling } from "@/hooks/usePolling";
+import { RoleSwitcher } from "@/components/layout/RoleSwitcher";
+import { usePollQuery } from "@/services/queries/usePollQuery";
 import { formatRelative } from "@/utils/format";
 
 export function Wordmark({ className }: { className?: string }) {
@@ -41,7 +41,7 @@ function CountBadge({ count, label }: { count: number; label: string }) {
 }
 
 export function SiteHeader() {
-  const { pathname, navigate } = useRouter();
+  const { pathname } = useRouter();
   const { viewer, notifications, conversations, unreadNotificationCount, run, refresh } = useMarketplace();
   const [mobileOpen, setMobileOpen] = useState(false);
   const signOut = useSignOut();
@@ -50,15 +50,7 @@ export function SiteHeader() {
   const refreshSnapshot = useCallback(async () => {
     if (!await refresh()) throw new Error("The notification refresh failed.");
   }, [refresh]);
-  usePolling(refreshSnapshot, 30_000, { enabled: Boolean(viewer) });
-
-  const switchRole = async (role: MarketplaceRole) => {
-    if (!viewer) return;
-    await run((b) => b.market.setActiveRole(role));
-    navigate(viewer.onboarding[role] === "complete" ? `/${role}/dashboard` : `/onboarding/${role}`);
-  };
-
-  const otherRole: MarketplaceRole | null = viewer ? (viewer.activeRole === "artist" ? "client" : "artist") : null;
+  usePollQuery(["header-snapshot", viewer?.id ?? null], refreshSnapshot, 30_000, { enabled: Boolean(viewer) });
 
   return (
     <header className="sticky top-0 z-header w-full border-b border-line bg-surface/95 backdrop-blur supports-[backdrop-filter]:bg-surface/85">
@@ -101,6 +93,7 @@ export function SiteHeader() {
         <div className="flex items-center gap-1.5">
           {viewer ? (
             <>
+              <RoleSwitcher className="hidden md:inline-flex" />
               <Button asChild variant="ghost" className="hidden md:inline-flex">
                 <Link to={workspaceHome(viewer)}>
                   <SquaresFour aria-hidden /> {viewer.activeRole === "artist" ? "Artist workspace" : "Client workspace"}
@@ -166,11 +159,6 @@ export function SiteHeader() {
                       <SquaresFour aria-hidden /> Dashboard
                     </Link>
                   </DropdownMenuItem>
-                  {otherRole && (
-                    <DropdownMenuItem onSelect={() => void switchRole(otherRole)}>
-                      <ArrowsLeftRight aria-hidden /> Switch to {otherRole === "artist" ? "artist" : "client"} workspace
-                    </DropdownMenuItem>
-                  )}
                   {viewer.activeRole === "artist" && (
                     <DropdownMenuItem asChild>
                       <Link to="/artist/profile">

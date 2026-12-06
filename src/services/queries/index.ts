@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
 import type { SearchArtistsInput, SearchArtistsResult } from "@/domain/artistSearch";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import type {
@@ -36,7 +36,7 @@ function useSnapshotQuery<T>(
 
 export function useSearchArtists(input: SearchArtistsInput) {
   const { backend } = useMarketplace();
-  return useInfiniteQuery({
+  return useInfiniteQuery<SearchArtistsResult, Error, InfiniteData<SearchArtistsResult, string | undefined>, ReturnType<typeof queryKeys.searchArtists>, string | undefined>({
     queryKey: queryKeys.searchArtists(input),
     initialPageParam: input.cursor,
     queryFn: ({ pageParam }) => backend.market.searchArtists({ ...input, cursor: pageParam }),

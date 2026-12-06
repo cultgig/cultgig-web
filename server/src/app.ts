@@ -5,6 +5,7 @@ import { env } from "./config/env";
 import { logger } from "./lib/logger";
 import { errorHandler } from "./middleware/errorHandler";
 import { clerkAuthMiddleware } from "./middleware/auth";
+import { ensureDatabase } from "./middleware/database";
 import { createGlobalRateLimit, limitPerMinute } from "./middleware/rateLimit";
 import { requestLogger } from "./middleware/requestLogger";
 import { DomainError } from "./lib/errors";
@@ -57,6 +58,7 @@ export function createApp(options: {
   app.use("/health", createHealthRouter());
   if (!options.authDependencies) app.use(clerkAuthMiddleware);
   app.use(createGlobalRateLimit());
+  app.use(ensureDatabase());
   const sweep = options.opportunisticSweep ?? (env.NODE_ENV === "test" || env.MAINTENANCE_MODE ? false : {});
   if (sweep) app.use(createOpportunisticSweep(sweep));
 

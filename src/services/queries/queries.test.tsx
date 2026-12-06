@@ -73,4 +73,21 @@ describe("marketplace queries", () => {
     expect(isDomainError(result.current.error) && result.current.error.code).toBe("forbidden");
     expect(searchArtists).toHaveBeenCalledTimes(1);
   });
+
+  it("surfaces not_found from a single artist unchanged", async () => {
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useArtist("no-such-artist"), { wrapper });
+    await waitFor(() => expect(isDomainError(result.current.error) && result.current.error.code).toBe("not_found"));
+  });
+
+  it("uses the shared defaults: one retry, never for client errors", () => {
+    const defaults = createQueryClient().getDefaultOptions().queries!;
+    expect(defaults).toMatchObject({ refetchOnWindowFocus: true, staleTime: 30_000, gcTime: 5 * 60_000 });
+    const retry = defaults.retry as (count: number, error: unknown) => boolean;
+    expect(retry(0, new Error("network"))).toBe(true);
+    expect(retry(1, new Error("network"))).toBe(false);
+    for (const code of ["forbidden", "not_found", "invalid_input", "unauthenticated", "conflict"] as const) {
+      expect(retry(0, new DomainError(code, "no"))).toBe(false);
+    }
+  });
 });
