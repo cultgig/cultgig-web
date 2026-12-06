@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { BookmarkSimple } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { ArtistCard } from "@/components/marketplace/ArtistCard";
@@ -8,13 +8,17 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { PageHeader } from "@/components/shared/primitives";
 import { EmptyState, ErrorState, PageSkeleton } from "@/components/shared/states";
+import { Skeleton } from "@/components/ui/skeleton";
 import { toUserMessage } from "@/domain/errors";
 import { DAILY_INQUIRY_LIMIT } from "@/domain/inquiries";
 import { MAX_BULK_QUOTES, MAX_COMPARED_ARTISTS, type SavedArtistCard } from "@/domain/publicProfile";
-import { ComparisonPanel } from "@/features/saved/ComparisonPanel";
+
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { useSavedArtists } from "@/services/queries";
 import { useMarketplace } from "@/state/MarketplaceContext";
+
+// The comparison table is only needed once someone compares, so it loads then.
+const ComparisonPanel = lazy(async () => ({ default: (await import("@/features/saved/ComparisonPanel")).ComparisonPanel }));
 
 export default function ClientSavedArtistsPage() {
   usePageMeta("Saved artists");
@@ -103,7 +107,11 @@ export default function ClientSavedArtistsPage() {
           {current && (
             <p role="status" className="type-body-sm text-ink-secondary">Request {queueIndex + 1} of {queue.length}: {current.displayName}</p>
           )}
-          {comparing && canCompare && <ComparisonPanel artists={chosen} />}
+          {comparing && canCompare && (
+            <Suspense fallback={<Skeleton className="h-64 rounded-xl" />}>
+              <ComparisonPanel artists={chosen} />
+            </Suspense>
+          )}
 
           <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {items.map((item) => (

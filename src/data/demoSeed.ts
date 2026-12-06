@@ -57,13 +57,7 @@ export interface DemoDatabase {
   auditEvents: import("../types/marketplace").AuditEvent[];
 }
 
-/** One-click demo sign-in accounts surfaced on the sign-in page. */
-export const FEATURED_DEMO_ACCOUNTS = [
-  { userId: "demo-client-zoe", label: "Zoe Fernandes", detail: "Client · Bandra Terrace Bistro, Mumbai" },
-  { userId: "demo-artist-rhea", label: "Rhea Kapoor", detail: "Artist · Acoustic vocalist, Mumbai" },
-  { userId: "demo-client-aarav", label: "Aarav Mehta", detail: "Client · Planning a family wedding, Jaipur" },
-  { userId: "demo-artist-meera", label: "Meera Joshi", detail: "Artist · Event photographer, New Delhi" },
-] as const;
+export { FEATURED_DEMO_ACCOUNTS } from "./demoAccounts";
 
 const DAY = 24 * 60 * 60 * 1000;
 

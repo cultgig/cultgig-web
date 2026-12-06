@@ -92,7 +92,7 @@ export default function ClientReviewsPage() {
               disabled={loadingMore}
               onClick={() => void load(data.nextCursor ?? undefined, true)}
             >
-              {loadingMore ? "Loading…" : "Load more"}
+              {loadingMore ? "Loading…" : "Load more reviews"}
             </Button>
           )}
         </div>

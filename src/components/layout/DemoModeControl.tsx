@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowCounterClockwise, Flask, ListChecks, UserSwitch } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { FEATURED_DEMO_ACCOUNTS } from "@/data/demoSeed";
+import { FEATURED_DEMO_ACCOUNTS } from "@/data/demoAccounts";
 import { isDemoMode } from "@/config/env";
 import { Link, useRouter } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";

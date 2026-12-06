@@ -24,7 +24,7 @@ export function AccessibilityPage() {
         <p>Portfolio audio and video are hosted by artists on third-party sites, which may not provide captions or transcripts. We encourage artists to add descriptive captions.</p>
         <h2 className="type-h3 text-ink">Feedback</h2>
         <p>
-          If something on Cultgig is hard to use, please <Link to="/support" className="text-brand">contact support</Link> and tell us the page and the assistive technology you use.
+          If something on Cultgig is hard to use, please <Link to="/support" className="text-brand underline underline-offset-4 hover:text-brand-hover">contact support</Link> and tell us the page and the assistive technology you use.
         </p>
       </section>
     </main>

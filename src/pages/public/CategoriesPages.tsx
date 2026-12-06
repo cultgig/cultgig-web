@@ -58,7 +58,7 @@ export function CategoriesIndexPage() {
                           <h3 className="type-h4 text-ink-strong">{c.label}</h3>
                         </div>
                         <p className="type-body-sm text-ink-secondary">{c.description}</p>
-                        <p className="mt-auto pt-2 type-caption text-ink-secondary" aria-live="polite">{facetsLoading ? "\u00a0" : n ? `${n} ${n === 1 ? "artist" : "artists"}` : "Artists joining soon"}</p>
+                        <p className="mt-auto pt-2 type-caption text-ink-secondary" aria-live="polite">{facetsLoading || !facets ? "\u00a0" : n ? `${n} ${n === 1 ? "artist" : "artists"}` : "No artists listed yet"}</p>
                       </div>
                     </Link>
                   </li>
@@ -117,7 +117,7 @@ function ArtistResults({ search, category, cityLabel }: { search: ArtistSearchSt
                 {search.loadingMore ? "Loading…" : "Show more artists"}
               </Button>
             )}
-            <Link to={`/explore?category=${category.slug}${cityLabel ? `&city=${encodeURIComponent(cityLabel)}` : ""}`} className="type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand">
+            <Link to={`/explore?category=${category.slug}${cityLabel ? `&city=${encodeURIComponent(cityLabel)}` : ""}`} className="inline-flex items-center touch:min-h-11 type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand">
               Filter and sort
             </Link>
           </div>
@@ -166,7 +166,7 @@ function CityLinks({ category, currentCity }: { category: CreativeCategory; curr
       <ul className="flex flex-wrap gap-2">
         {links.map((item) => (
           <li key={item.city}>
-            <Link to={item.to} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 type-label text-ink hover:bg-surface-low">
+            <Link to={item.to} className="inline-flex items-center gap-1.5 touch:min-h-11 rounded-full border border-line bg-surface px-3.5 py-2 type-label text-ink hover:bg-surface-low">
               {category.shortLabel} in {item.city}
             </Link>
           </li>
@@ -185,14 +185,14 @@ function RelatedCategories({ category }: { category: CreativeCategory }) {
           <h2 className="type-h3 text-ink">Related categories</h2>
           <div className="flex flex-wrap gap-2">
             {related.map((c) => (
-              <Link key={c.slug} to={`/categories/${c.slug}`} className="inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3.5 py-2 type-label text-ink hover:bg-surface-low">
+              <Link key={c.slug} to={`/categories/${c.slug}`} className="inline-flex items-center gap-2 touch:min-h-11 rounded-full border border-line bg-surface px-3.5 py-2 type-label text-ink hover:bg-surface-low">
                 <CategoryIcon slug={c.slug} size={16} className="text-brand" /> {c.label}
               </Link>
             ))}
           </div>
         </>
       )}
-      <Link to="/categories" className="inline-flex items-center gap-1 type-label text-ink-secondary hover:text-ink">
+      <Link to="/categories" className="inline-flex items-center gap-1 touch:min-h-11 type-label text-ink-secondary hover:text-ink">
         <ArrowLeft aria-hidden /> All categories
       </Link>
     </section>

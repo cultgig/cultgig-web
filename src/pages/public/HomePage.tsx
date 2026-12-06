@@ -105,7 +105,7 @@ export function HomePage() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="mr-1 type-caption text-ink-secondary">Popular</span>
               {showcase.slice(0, 4).map((c) => (
-                <Link key={c.slug} to={`/categories/${c.slug}`} className="rounded-full border border-line bg-surface px-3 py-1.5 type-label-sm text-ink transition-colors hover:border-line-strong hover:bg-surface-container">
+                <Link key={c.slug} to={`/categories/${c.slug}`} className="touch:inline-flex touch:min-h-11 touch:items-center rounded-full border border-line bg-surface px-3 py-1.5 type-label-sm text-ink transition-colors hover:border-line-strong hover:bg-surface-container">
                   {c.shortLabel}
                 </Link>
               ))}
@@ -137,7 +137,7 @@ export function HomePage() {
             </h2>
             <p className="type-body text-ink-secondary">15 creative disciplines, from stage to studio.</p>
           </div>
-          <Link to="/categories" className="hidden type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand sm:inline">
+          <Link to="/categories" className="hidden items-center touch:min-h-11 type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand sm:inline">
             All categories
           </Link>
         </div>
@@ -151,7 +151,7 @@ export function HomePage() {
             </li>
           ))}
         </ul>
-        <Link to="/categories" className="mt-5 inline-block type-label text-brand underline decoration-brand/30 underline-offset-4 sm:hidden">
+        <Link to="/categories" className="mt-5 inline-flex items-center touch:min-h-11 type-label text-brand underline decoration-brand/30 underline-offset-4 sm:hidden">
           All categories
         </Link>
       </section>
@@ -187,7 +187,7 @@ export function HomePage() {
             </h2>
             <p className="type-body text-ink-secondary">Complete profiles with services, portfolios and availability.</p>
           </div>
-          <Link to="/explore" className="hidden type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand sm:inline">
+          <Link to="/explore" className="hidden items-center touch:min-h-11 type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand sm:inline">
             Explore all artists
           </Link>
         </div>
@@ -305,7 +305,7 @@ export function HomePage() {
           <div className="space-y-4">
             <h2 className="type-h1 text-ink-strong">Questions, answered</h2>
             <p className="type-body text-ink-secondary">
-              Straight answers about hiring, negotiation and payments. Read the <Link to="/safety" className="text-brand underline-offset-4 hover:underline">trust & safety</Link> page for how we handle reports and disputes.
+              Straight answers about hiring, negotiation and payments. Read the <Link to="/safety" className="text-brand underline underline-offset-4 hover:text-brand-hover">trust & safety</Link> page for how we handle reports and disputes.
             </p>
             <Button asChild variant="outline">
               <Link to="/faq">

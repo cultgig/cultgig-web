@@ -1011,7 +1011,7 @@ export function ArtistOnboardingFlow() {
 
 function OnboardingFrame({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
   return (
-    <main id="main-content" className="min-h-[calc(100vh-64px)] bg-surface-low px-4 py-8 sm:py-12">
+    <main id="main-content" className="min-h-[calc(100dvh-var(--header-height))] bg-surface-low px-4 py-8 sm:py-12">
       <div className="mx-auto w-full max-w-2xl space-y-6">
         <div className="space-y-1">
           <h1 className="type-h1 text-ink-strong">{title}</h1>

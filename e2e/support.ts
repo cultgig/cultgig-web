@@ -13,6 +13,7 @@ export interface Screen {
 
 const rhea = "demo-artist-rhea" as const;
 const rohan = "demo-artist-rohan" as const;
+const zoe = "demo-client-zoe" as const;
 
 export const SCREENS: Screen[] = [
   { name: "sign-in", path: "/sign-in" },
@@ -60,6 +61,37 @@ export const SCREENS: Screen[] = [
   { name: "legal-terms", path: "/terms" },
   { name: "legal-privacy", path: "/privacy" },
   { name: "not-found", path: "/this-page-does-not-exist" },
+  // Client and public screens (second QA pass)
+  { name: "home", path: "/" },
+  { name: "home-signed-in", path: "/", user: zoe },
+  { name: "categories", path: "/categories" },
+  { name: "category", path: "/categories/singers-and-vocalists" },
+  { name: "category-city", path: "/categories/music-and-bands/mumbai" },
+  { name: "support-public", path: "/support" },
+  { name: "faq", path: "/faq" },
+  { name: "how-it-works", path: "/how-it-works" },
+  { name: "about", path: "/about" },
+  { name: "for-artists", path: "/for-artists" },
+  { name: "for-businesses", path: "/for-businesses" },
+  { name: "pricing", path: "/pricing" },
+  { name: "guides", path: "/guides" },
+  { name: "guide", path: "/guides/writing-a-clear-event-brief" },
+  { name: "accessibility", path: "/accessibility" },
+  { name: "legal-refunds", path: "/refund-policy" },
+  { name: "legal-client-agreement", path: "/client-agreement" },
+  { name: "legal-community-guidelines", path: "/community-guidelines" },
+  { name: "client-dashboard", path: "/client/dashboard", user: zoe },
+  { name: "client-gigs", path: "/client/gigs", user: zoe },
+  { name: "client-gig-detail", path: "/client/gigs/gig-terrace-acoustic", user: zoe },
+  { name: "client-gig-new", path: "/client/gigs/new", user: zoe },
+  { name: "client-bookings", path: "/client/bookings", user: zoe },
+  { name: "client-booking-detail", path: "/bookings/booking-zoe-rohan", user: zoe },
+  { name: "client-messages", path: "/messages", user: zoe },
+  { name: "client-notifications", path: "/notifications", user: zoe },
+  { name: "client-reviews", path: "/client/reviews", user: zoe },
+  { name: "payment-status-success", path: "/payment/success", user: zoe },
+  { name: "payment-status-pending", path: "/payment/pending", user: zoe },
+  { name: "payment-status-failed", path: "/payment/failed", user: zoe },
 ];
 
 /** Fixed clock, a signed-in demo user if asked, and the analytics question already answered. */

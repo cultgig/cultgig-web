@@ -1,3 +1,5 @@
+import { indianCityStates } from "@/domain/locations";
+import { focusFirstInvalid } from "@/lib/focus";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight } from "@phosphor-icons/react";
@@ -186,12 +188,18 @@ export function ClientOnboardingPage() {
     return () => clearTimeout(savedTimer.current);
   }, [saved]);
 
+  const bundledState = (indianCityStates as Record<string, string | undefined>)[draft?.cityChoice ?? ""];
   const nextPath = safeNextPath(query.get("next"), "/client/dashboard");
+  // After a failed Next, land on the first answer that needs fixing.
+  useEffect(() => {
+    if (Object.keys(errors).length) focusFirstInvalid();
+  }, [errors]);
+
   if (!viewer) return null;
   if (viewer.onboarding.client === "complete" && !query.get("edit") && !busy) return <Navigate to={nextPath} replace />;
 
   const frame = (body: ReactNode) => (
-    <main id="main-content" className="min-h-[calc(100vh-64px)] bg-surface-low px-4 py-8 sm:py-12">
+    <main id="main-content" className="min-h-[calc(100dvh-var(--header-height))] bg-surface-low px-4 py-8 sm:py-12">
       <div className="mx-auto w-full max-w-2xl space-y-6">{body}</div>
     </main>
   );
@@ -315,9 +323,9 @@ export function ClientOnboardingPage() {
                 </Field>
               </div>
             ) : (
-              progressQuery.data.answers.state && draft.cityChoice === progressQuery.data.answers.city && (
-                <p className="type-caption text-ink-secondary">State: {progressQuery.data.answers.state}</p>
-              )
+              // Shown the moment a city is chosen. It used to wait for the autosave, which pushed
+              // the Next button down while it was being clicked and made the click miss.
+              bundledState && <p className="type-caption text-ink-secondary">State: {bundledState}</p>
             )}
           </div>
         )}

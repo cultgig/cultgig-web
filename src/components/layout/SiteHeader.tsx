@@ -55,7 +55,7 @@ export function SiteHeader() {
   return (
     <header className="sticky top-0 z-header w-full border-b border-line bg-surface/95 backdrop-blur supports-[backdrop-filter]:bg-surface/85">
       <div className="page-container flex h-16 items-center justify-between gap-6">
-        <div className="flex items-center gap-8">
+        <div className="flex items-center gap-4 xl:gap-8">
           <Wordmark />
           <nav aria-label="Primary" className="hidden items-center gap-1 lg:flex">
             <DropdownMenu>
@@ -96,7 +96,8 @@ export function SiteHeader() {
               <RoleSwitcher className="hidden md:inline-flex" />
               <Button asChild variant="ghost" className="hidden md:inline-flex">
                 <Link to={workspaceHome(viewer)}>
-                  <SquaresFour aria-hidden /> {viewer.activeRole === "artist" ? "Artist workspace" : "Client workspace"}
+                  {/* Icon only between 768 and 1279px, where the full row no longer fits. */}
+                  <SquaresFour aria-hidden /> <span className="sr-only xl:not-sr-only">{viewer.activeRole === "artist" ? "Artist workspace" : "Client workspace"}</span>
                 </Link>
               </Button>
               <Button asChild variant="ghost" size="icon" className="relative">

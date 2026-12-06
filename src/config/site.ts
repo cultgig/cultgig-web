@@ -63,11 +63,11 @@ export const pageDescriptions: Record<string, string> = {
   "About Cultgig":
     "Learn why Cultgig is building a respectful, transparent marketplace for creative work in India.",
   "Pricing":
-    "View Cultgig launch pricing status. No subscription or platform fee is charged through this preview.",
+    "What Cultgig charges: nothing to join, a service fee for clients and a commission for artists, shown before you accept an offer.",
   "Guides":
     "Practical guides on writing creative briefs, artist pricing, portfolio presentation, and fair booking terms.",
   "Frequently asked questions":
-    "Straight answers about Cultgig profiles, briefs, proposals, payments, and launch readiness.",
+    "Straight answers about Cultgig profiles, briefs, offers, payments and safety.",
   "Contact & support":
     "Reach Cultgig support, raise an inquiry with a reference ID, or review grievance contact details.",
   "Trust & safety":

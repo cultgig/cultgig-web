@@ -100,7 +100,7 @@ export default function ClientDashboardPage() {
       <SectionCard
         title="Upcoming events"
         description="Your next confirmed bookings."
-        actions={<Link to="/client/bookings" className="type-label text-brand">All bookings</Link>}
+        actions={<Link to="/client/bookings" className="type-label text-brand touch:inline-flex touch:min-h-11 touch:items-center">All bookings</Link>}
       >
         {data.upcoming.length ? (
           <div className="grid gap-3 md:grid-cols-3">

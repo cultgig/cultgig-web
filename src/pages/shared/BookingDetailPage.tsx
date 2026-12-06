@@ -430,9 +430,11 @@ export function BookingDetailPage({ bookingId }: { bookingId: string }) {
       </section>
 
       {!canPayOnline && booking.status === "awaiting_payment" && (
-        <NoticeBanner tone="warning" title="Online payment isn't available yet">
-          Cultgig will collect payments only after a marketplace payment provider approves the platform. {role === "client" ? "Until then, agree payment arrangements with the artist in Messages." : "The client can't pay through Cultgig yet."}{" "}
-          {isDemoMode && role === "client" && "In demo mode you can confirm the booking without any payment to test the rest of the lifecycle."}
+        <NoticeBanner tone="warning" title="Online payment is switched off right now">
+          {role === "client"
+            ? "Nothing can be charged yet, and this booking stays unpaid until payment opens. Keep talking to the artist in Messages about the details, but don't send money outside Cultgig."
+            : "The client can't pay through Cultgig yet. Your booking stays unpaid until payment opens, so don't start work on the strength of it."}
+          {isDemoMode && role === "client" && " In demo mode you can confirm the booking without any payment to test the rest of the steps."}
         </NoticeBanner>
       )}
 
