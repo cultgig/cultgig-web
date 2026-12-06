@@ -189,11 +189,6 @@ function toServerProfilePatch(patch: ArtistProfilePatch): Record<string, unknown
   return result;
 }
 
-function toServerGigInput(input: Parameters<MarketplaceApi["saveGig"]>[0]): Record<string, unknown> {
-  const { status: _status, ...draft } = input;
-  return draft;
-}
-
 export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBackendOptions): Backend {
   const rpc = createRpcClient({ baseUrl, getToken, fetch: fetcher });
   const fetcherImpl = fetcher ?? globalThis.fetch.bind(globalThis);
@@ -301,7 +296,7 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     saveArtistProfile: async (patch) => rpc("saveArtistProfile", toServerProfilePatch(patch)),
     checkSlug: async (slug) => rpc<SlugAvailability>("checkSlug", { slug }),
     searchArtists: async (input) => rpc("searchArtists", input),
-    getSearchFacets: async () => rpc("getSearchFacets", {}),
+    getSearchFacets: async (filters) => rpc("getSearchFacets", filters ?? {}),
     getPublicArtistProfile: (async (slug: string, more?: object) => rpc("getPublicArtistProfile", { slug, ...more })) as MarketplaceApi["getPublicArtistProfile"],
     getPublicArtist: async (slug, cursor) => {
       // Signed-out visitors take the cacheable address; the RPC action covers everything else.
@@ -358,10 +353,44 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc<{ saved: boolean }>("toggleSavedArtist", { artistProfileId, ...(saved === undefined ? {} : { saved }) })
     ).saved,
     listSavedArtists: async (cursor) => rpc("listSavedArtists", cursor ? { cursor } : {}),
-    saveGig: async (input, options) => rpc("saveGig", {
-      input: toServerGigInput(input),
-      options,
+    saveGig: async (input, options) => {
+      const duration = Number.parseFloat(input.durationSummary);
+      const patch = {
+        title: input.title,
+        description: input.description,
+        category: input.category,
+        city: input.city,
+        venueType: input.venueType ?? "indoor",
+        eventDate: input.eventDate,
+        startTime: input.startTime,
+        ...(Number.isFinite(duration) ? { durationHours: Math.max(1, Math.min(24, Math.round(duration))) } : {}),
+        ...(input.budgetMinInr == null ? {} : { budgetMinPaise: Math.round(input.budgetMinInr * 100) }),
+        ...(input.budgetMaxInr == null ? {} : { budgetMaxPaise: Math.round(input.budgetMaxInr * 100) }),
+        headcount: input.headcount ?? input.artistsNeeded,
+      };
+      const saved = await rpc<{ id: string }>("saveGig", {
+        ...(options.gigId ? { gigId: options.gigId } : {}),
+        patch,
+      });
+      if (options.publish) await rpc("publishGig", { gigId: saved.id });
+      const viewer = latestSnapshot?.viewer;
+      const timestamp = new Date().toISOString();
+      return {
+        ...input,
+        id: saved.id,
+        isSample: false,
+        clientId: viewer?.id ?? "",
+        clientDisplayName: viewer?.displayName ?? "Client",
+        clientType: latestSnapshot?.myClientProfile?.accountType ?? "individual",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+    },
+    saveGigDraft: async (patch, gigId) => rpc("saveGig", {
+      ...(gigId ? { gigId } : {}),
+      patch,
     }),
+    publishGig: async (gigId) => rpc("publishGig", { gigId }),
     setGigStatus: async (gigId, status) => {
       await rpc("setGigStatus", { gigId, status });
     },

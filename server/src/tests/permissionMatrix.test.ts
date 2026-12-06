@@ -24,7 +24,7 @@ const ACCESS = {
     "acceptOffer", "blockConversation", "cancelBooking", "cancelMedia", "confirmMedia", "declineOffer",
     "getApplication", "getBooking", "getConversationMessages", "getMessages", "listConversations",
     "listMyBookings", "markConversationRead", "openApplicationConversation", "openDispute", "reportProblem",
-    "respondToDispute", "respondToProposal", "saveGig", "sendMessage", "sendOffer", "sendProposal",
+    "respondToDispute", "respondToProposal", "sendMessage", "sendOffer", "sendProposal",
     "transitionBooking", "withdrawOffer", "withdrawProposal",
   ],
   artist: [
@@ -40,7 +40,8 @@ const ACCESS = {
     "unsaveGig", "updateArtistProfile", "updatePortfolioItem", "updateService", "withdrawApplication",
   ],
   client: [
-    "createInquiry", "createPaymentOrder", "getClientOnboarding", "listSavedArtists", "saveClientOnboarding", "setApplicationStatus", "setGigStatus",
+    "createInquiry", "createPaymentOrder", "deleteGig", "getClientOnboarding", "listSavedArtists", "publishGig",
+    "saveClientOnboarding", "saveGig", "setApplicationStatus", "setGigStatus",
     "submitReview", "toggleSavedArtist",
   ],
   admin: [

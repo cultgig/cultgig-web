@@ -12,11 +12,11 @@ export const GIG_STATUS_LABELS: Record<GigStatus, string> = {
 };
 
 const GIG_TRANSITIONS: Record<GigStatus, GigStatus[]> = {
-  draft: ["open", "closed"],
-  open: ["paused", "filled", "closed"],
+  draft: ["closed"],
+  open: ["paused", "closed"],
   paused: ["open", "closed"],
-  filled: ["open", "closed"],
-  closed: ["open"],
+  filled: [],
+  closed: [],
 };
 
 export function canTransitionGig(from: GigStatus, to: GigStatus): boolean {

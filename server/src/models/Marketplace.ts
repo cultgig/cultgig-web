@@ -1,4 +1,4 @@
-import "../lib/db";
+import { trusted } from "../lib/db";
 import mongoose, { model, Schema } from "mongoose";
 
 // `models` is not a named export under Node's ESM loader, so read it from the default export.
@@ -234,10 +234,11 @@ const gigSchema = new Schema({
   description: { type: String, required(this: { status?: string }) { return this.status !== "draft"; }, maxlength: 4_000, default: "" },
   city: { type: String, required(this: { status?: string }) { return this.status !== "draft"; }, trim: true, maxlength: 80, default: "" },
   venueType: { type: String, enum: ["indoor", "outdoor", "both", "online"], default: "indoor" },
+  urgent: { type: Boolean, default: false },
   eventDate: { type: String, required(this: { status?: string }) { return this.status !== "draft"; }, match: /^\d{4}-\d{2}-\d{2}$/, validate: { validator: (value: string) => !value || isDateOnly(value) }, default: "" },
   startTime: { type: String, required(this: { status?: string }) { return this.status !== "draft"; }, match: /^(?:[01]\d|2[0-3]):[0-5]\d$/, default: "19:00" },
   eventStartsAt: { type: Date, required(this: { status?: string }) { return this.status !== "draft"; }, default: null },
-  durationHours: { type: Number, required(this: { status?: string }) { return this.status !== "draft"; }, min: 1, max: 24, default: 1 },
+  durationHours: { type: Number, required(this: { status?: string }) { return this.status !== "draft"; }, min: 1, max: 24 },
   endTime: { type: String, default: "", match: /^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$/ },
   venueArea: { type: String, default: "", maxlength: 120 },
   workingMode: { type: String, enum: ["on_site", "remote"], default: "on_site" },
@@ -514,6 +515,13 @@ bookingSchema.pre("validate", function deriveEventStartFromIST() {
   if (this.eventDate && this.eventTime) {
     this.eventStartsAt = istDateTimeToDate(this.eventDate, this.eventTime);
   }
+});
+bookingSchema.post("save", async function markGigFilledAfterConfirmation(booking) {
+  if (booking.status !== "confirmed" || !booking.gigId) return;
+  await GigModel.updateOne(
+    { _id: booking.gigId, status: trusted({ $ne: "closed" }) },
+    { $set: { status: "filled" } },
+  ).session(booking.$session() ?? null).exec();
 });
 bookingSchema.index({ clientId: 1, status: 1, eventStartsAt: 1 });
 bookingSchema.index({ artistId: 1, status: 1, eventStartsAt: 1 });

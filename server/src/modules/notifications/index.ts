@@ -372,8 +372,11 @@ export async function queueDailyGigMatchDigests(now = new Date()): Promise<numbe
     status: "open",
     expiresAt: trusted({ $gt: now }),
     eventDate: trusted({ $gte: day }),
-    createdAt: trusted({ $gte: new Date(now.valueOf() - 24 * 60 * 60 * 1_000) }),
-  }).select("clientId category city budgetMinPaise budgetMaxPaise").sort({ createdAt: -1 }).limit(1_000).lean().exec();
+    $or: [
+      { publishedAt: trusted({ $gte: new Date(now.valueOf() - 24 * 60 * 60 * 1_000) }) },
+      { publishedAt: null, createdAt: trusted({ $gte: new Date(now.valueOf() - 24 * 60 * 60 * 1_000) }) },
+    ],
+  }).select("clientId category city budgetMinPaise budgetMaxPaise").sort({ publishedAt: -1, createdAt: -1 }).limit(1_000).lean().exec();
   if (!gigs.length) return 0;
   const profiles = await ArtistProfileModel.find({ status: "published" })
     .select("_id userId primaryCategory secondaryCategories city serviceCities quickAnswers")

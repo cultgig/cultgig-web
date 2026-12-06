@@ -2,6 +2,7 @@ import type { ChecklistItem, NextAction } from "../../domain/dashboard";
 import type { AdminApi } from "./adminTypes";
 import type { Page as ProfilePage, PortfolioCursor, PublicArtistProfileDto, PublicPortfolioItem, PublicReview, SavedArtistsPage } from "../../domain/publicProfile";
 import type { SearchArtistsInput, SearchArtistsResult, SearchFacets } from "../../domain/artistSearch";
+import type { GigPostingPatch } from "../../domain/gigPosting";
 import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
 import type { BookingActionFlags } from "../../domain/bookings";
@@ -659,7 +660,7 @@ export interface MarketplaceApi {
   /** Server-side, cursor-paginated artist discovery. Returns public cards only. */
   searchArtists(input: SearchArtistsInput): Promise<SearchArtistsResult>;
   /** Category counts, top cities and the price range for the filters. Cached on the server. */
-  getSearchFacets(): Promise<SearchFacets>;
+  getSearchFacets(filters?: { category?: CategorySlug; city?: string }): Promise<SearchFacets>;
   listMyServices(): Promise<ManagedService[]>;
   createService(input: ServiceInput): Promise<ManagedService>;
   updateService(serviceId: string, patch: Partial<ServiceInput>): Promise<ManagedService>;
@@ -686,7 +687,9 @@ export interface MarketplaceApi {
 
   // Gigs
   saveGig(input: GigDraftInput, options: { gigId?: string; publish: boolean }): Promise<EventGig>;
-  setGigStatus(gigId: string, status: GigStatus): Promise<void>;
+  saveGigDraft(patch: GigPostingPatch, gigId?: string): Promise<{ id: string }>;
+  publishGig(gigId: string): Promise<{ id: string }>;
+  setGigStatus(gigId: string, status: Extract<GigStatus, "paused" | "open" | "closed">): Promise<void>;
   listOpenGigs(filters?: OpenGigFilters): Promise<OpenGigPage>;
   getGig(gigId: string): Promise<ArtistGig>;
   saveOpenGig(gigId: string): Promise<{ saved: true }>;

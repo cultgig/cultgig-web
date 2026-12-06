@@ -118,12 +118,6 @@ const range = { from: "2099-01-01", to: "2099-01-31" };
 const cursorAt = (id: string) => ({ createdAt: new Date().toISOString(), id });
 const offerInput = (v: Victim) => ({ offerId: v.offer, version: 1 });
 const draft = { amountPaise: 100_000, eventDate: "2099-01-15", duration: "1h", deliverables: "Set", inclusions: [], exclusions: [], travelNotes: "", cancellationTerms: "", validUntil: "" };
-const gigDraft = {
-  title: "Taken over", category: "music-and-bands", eventType: "Wedding", description: "d", eventDate: "2099-01-15", startTime: "18:00", endTime: "20:00",
-  city: "Mumbai", venueArea: "", workingMode: "on_site", artistsNeeded: 1, durationSummary: "", requirements: "", deliverables: "", specialInstructions: "",
-  references: "", equipmentAndSpaceNotes: "", budgetMode: "open_to_quotes", budgetMinInr: null, budgetMaxInr: null, travelCovered: false,
-  applicationDeadline: "", experiencePreference: "", locationPreference: "",
-};
 // Not set up in this process (no Cloudinary) or not built yet: refused before anything happens.
 const UNAVAILABLE = 503;
 
@@ -195,10 +189,12 @@ const ATTEMPTS: Record<string, Attempt[]> = {
   // A saved list is the caller's own; an id that is not a published profile saves nothing.
   toggleSavedArtist: [attempt((v) => ({ artistProfileId: String(v.pair.artist._id), saved: true }), 404)],
   saveGig: [
-    attempt((v) => ({ gigId: v.draftGig })),
-    attempt((v) => ({ input: gigDraft, options: { gigId: v.openGig, publish: true } }), 403),
+    attempt((v) => ({ gigId: v.draftGig, patch: { title: "Taken over" } })),
+    attempt((v) => ({ gigId: v.openGig, patch: { description: "Changed by another user" } })),
   ],
-  setGigStatus: [attempt((v) => ({ gigId: v.openGig, status: "closed" }), 403)],
+  publishGig: [attempt((v) => ({ gigId: v.draftGig }))],
+  deleteGig: [attempt((v) => ({ gigId: v.openGig }))],
+  setGigStatus: [attempt((v) => ({ gigId: v.openGig, status: "closed" }), 404)],
   applyToGig: [attempt((v) => ({ gigId: v.draftGig, coverNote: "I would love to play at this event of yours.", quotePaise: 100_000 }))],
   withdrawApplication: [attempt((v) => ({ applicationId: v.application }))],
   setApplicationStatus: [attempt((v) => ({ applicationId: v.application, status: "declined" }), 403)],

@@ -20,11 +20,10 @@ import { artistRating } from "@/state/selectors";
 import type { ArtistProfile, GigApplication, GigStatus } from "@/types/marketplace";
 import { formatDate, formatRelative, formatTime24 } from "@/utils/format";
 
-const statusActions: { to: GigStatus; label: string; confirm: string }[] = [
-  { to: "open", label: "Publish / reopen", confirm: "The gig becomes visible to artists and accepts applications." },
+const statusActions: { to: Extract<GigStatus, "paused" | "open" | "closed">; label: string; confirm: string }[] = [
+  { to: "open", label: "Reopen", confirm: "The gig becomes visible to artists and accepts applications." },
   { to: "paused", label: "Pause", confirm: "The gig is hidden from artists. Existing applications and conversations continue." },
-  { to: "filled", label: "Mark filled", confirm: "The gig stops accepting applications. Open conversations continue." },
-  { to: "closed", label: "Close", confirm: "The gig stops accepting applications and is archived. You can reopen it later." },
+  { to: "closed", label: "Close", confirm: "The gig stops accepting applications and is archived. It can't be reopened." },
 ];
 
 export default function ClientGigDetailPage({ gigId }: { gigId: string }) {

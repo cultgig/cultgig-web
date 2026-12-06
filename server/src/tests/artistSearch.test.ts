@@ -271,6 +271,12 @@ describe("artist search", () => {
       expect(facets.cities[0]).toEqual({ city: "Delhi", count: 2 });
       expect(facets.cities.map((item) => item.city)).not.toContain("Goa");
       expect(facets.priceRange).toEqual({ minPaise: 100_000, maxPaise: 800_000 });
+      const localPriceRange = await getSearchFacets({ category: "music-and-bands", city: "Delhi" });
+      expect(localPriceRange.priceRange).toEqual({
+        minPaise: 100_000,
+        maxPaise: 300_000,
+        p25Paise: 100_000,
+      });
 
       await clearCollections();
       expect(await getSearchFacets()).toEqual(facets);

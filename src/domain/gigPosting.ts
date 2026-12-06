@@ -32,8 +32,9 @@ function dateSchema(today: string) {
   );
 }
 
-export function createGigPatchSchema(now = new Date()) {
+export function createGigPatchSchema(now = new Date(), deferDateRange = false) {
   const today = istDateOnly(now);
+  const eventDate = deferDateRange ? z.string().date() : dateSchema(today);
   return z.object({
     title: plainText(80).optional(),
     description: plainText(2_000).optional(),
@@ -41,18 +42,22 @@ export function createGigPatchSchema(now = new Date()) {
     secondaryCategories: z.array(z.enum(ONBOARDING_CATEGORIES)).max(2).optional(),
     city: z.enum(indianCities).optional(),
     venueType: z.enum(GIG_VENUE_TYPES).optional(),
-    eventDate: dateSchema(today).optional(),
+    eventDate: eventDate.optional(),
     startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Use 24-hour HH:mm time (IST).").optional(),
     durationHours: z.number().int().min(1).max(24).optional(),
     budgetMinPaise: z.number().int().min(MIN_GIG_BUDGET_PAISE).max(MAX_GIG_BUDGET_PAISE).optional(),
     budgetMaxPaise: z.number().int().min(MIN_GIG_BUDGET_PAISE).max(MAX_GIG_BUDGET_PAISE).optional(),
     headcount: z.number().int().min(1).max(50).optional(),
   }).strict().superRefine((patch, context) => {
-    if (
-      patch.budgetMinPaise !== undefined
-      && patch.budgetMaxPaise !== undefined
-      && patch.budgetMaxPaise > patch.budgetMinPaise * 10
-    ) {
+    if (patch.budgetMinPaise !== undefined && patch.budgetMaxPaise !== undefined
+      && patch.budgetMinPaise > patch.budgetMaxPaise) {
+      context.addIssue({
+        code: "custom",
+        path: ["budgetMaxPaise"],
+        message: "The maximum budget must be at least the minimum.",
+      });
+    } else if (patch.budgetMinPaise !== undefined && patch.budgetMaxPaise !== undefined
+      && patch.budgetMaxPaise > patch.budgetMinPaise * 10) {
       context.addIssue({
         code: "custom",
         path: ["budgetMaxPaise"],
@@ -121,3 +126,5 @@ export function gigPublishMissingFields(gig: Record<string, unknown>, now = new 
 export function isValidGigDate(value: string): boolean {
   return isDateOnly(value);
 }
+
+export type GigPostingPatch = z.input<ReturnType<typeof createGigPatchSchema>>;

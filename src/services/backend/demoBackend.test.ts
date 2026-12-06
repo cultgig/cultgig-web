@@ -243,7 +243,6 @@ describe("gigs and applications", () => {
     const gig = await b.market.saveGig(gigInput(), { gigId: draftGig.id, publish: true });
     expect(gig.status).toBe("open");
     await b.market.setGigStatus(gig.id, "paused");
-    await expect(b.market.setGigStatus(gig.id, "filled")).rejects.toMatchObject({ code: "invalid_transition" });
     await b.market.setGigStatus(gig.id, "open");
     await b.market.setGigStatus(gig.id, "closed");
   });

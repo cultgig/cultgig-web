@@ -1521,14 +1521,22 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       };
     },
 
-    async getSearchFacets(): Promise<SearchFacets> {
+    async getSearchFacets(filters): Promise<SearchFacets> {
       const artists = buildSnapshot(load()).artists.filter((artist) => artist.published);
       const tally = <T extends string>(values: T[]) => [...values.reduce((map, value) => map.set(value, (map.get(value) ?? 0) + 1), new Map<T, number>())];
-      const prices = artists.flatMap((artist) => (artist.startingPriceInr === null ? [] : [artist.startingPriceInr * 100]));
+      const scoped = artists.filter((artist) =>
+        (!filters?.category || artist.primaryCategory === filters.category || artist.secondaryCategories.includes(filters.category))
+        && (!filters?.city || artist.city.toLowerCase() === filters.city.toLowerCase() || artist.travelCities.includes(filters.city)),
+      );
+      const prices = scoped.flatMap((artist) => (artist.startingPriceInr === null ? [] : [artist.startingPriceInr * 100])).sort((a, b) => a - b);
       return {
         categories: tally(artists.map((artist) => artist.primaryCategory)).map(([slug, count]) => ({ slug, count })),
         cities: tally(artists.map((artist) => artist.city)).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([city, count]) => ({ city, count })),
-        priceRange: prices.length ? { minPaise: Math.min(...prices), maxPaise: Math.max(...prices) } : null,
+        priceRange: prices.length ? { minPaise: prices[0]!, maxPaise: prices.at(-1)!, p25Paise: prices[Math.floor((prices.length - 1) * 0.25)]! } : null,
+        priceRangeScope: {
+          ...(filters?.category ? { category: filters.category } : {}),
+          ...(filters?.city ? { city: filters.city } : {}),
+        },
       };
     },
 
@@ -2084,10 +2092,80 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
+    async saveGigDraft(patch, gigId) {
+      return mutate((db, viewer) => {
+        ensureRole(viewer, "client");
+        const existing = gigId ? db.gigs.find((gig) => gig.id === gigId && gig.clientId === viewer.id) : undefined;
+        if (gigId && !existing) throw new DomainError("not_found", "Gig not found.");
+        const client = db.clientProfiles.find((profile) => profile.userId === viewer.id);
+        const values = {
+          ...(existing ?? {}),
+          ...patch,
+          id: existing?.id ?? id("gig"),
+          isSample: false,
+          clientId: viewer.id,
+          clientDisplayName: client?.organisationName || viewer.displayName,
+          clientType: client?.accountType ?? "individual",
+          title: patch.title ?? existing?.title ?? "",
+          category: patch.category ?? existing?.category ?? "music-and-bands",
+          eventType: patch.venueType ?? existing?.eventType ?? "",
+          description: patch.description ?? existing?.description ?? "",
+          eventDate: patch.eventDate ?? existing?.eventDate ?? "",
+          startTime: patch.startTime ?? existing?.startTime ?? "19:00",
+          endTime: existing?.endTime ?? "",
+          city: patch.city ?? existing?.city ?? "",
+          venueType: patch.venueType ?? existing?.venueType ?? "indoor",
+          headcount: patch.headcount ?? existing?.headcount,
+          venueArea: existing?.venueArea ?? "",
+          workingMode: existing?.workingMode ?? "on_site" as const,
+          artistsNeeded: patch.headcount ?? existing?.artistsNeeded ?? 1,
+          durationSummary: patch.durationHours ? `${patch.durationHours} hours` : existing?.durationSummary ?? "",
+          requirements: existing?.requirements ?? "",
+          deliverables: existing?.deliverables ?? "",
+          specialInstructions: existing?.specialInstructions ?? "",
+          references: existing?.references ?? "",
+          equipmentAndSpaceNotes: existing?.equipmentAndSpaceNotes ?? "",
+          budgetMode: "range" as const,
+          budgetMinInr: patch.budgetMinPaise === undefined ? existing?.budgetMinInr ?? null : patch.budgetMinPaise / 100,
+          budgetMaxInr: patch.budgetMaxPaise === undefined ? existing?.budgetMaxInr ?? null : patch.budgetMaxPaise / 100,
+          travelCovered: existing?.travelCovered ?? false,
+          applicationDeadline: existing?.applicationDeadline ?? "",
+          experiencePreference: existing?.experiencePreference ?? "",
+          locationPreference: existing?.locationPreference ?? "",
+          status: existing?.status ?? "draft" as const,
+          createdAt: existing?.createdAt ?? now(),
+          updatedAt: now(),
+        };
+        const gig = values satisfies EventGig;
+        if (existing) Object.assign(existing, gig);
+        else db.gigs.unshift(gig);
+        return { id: gig.id };
+      });
+    },
+
+    async publishGig(gigId) {
+      return mutate((db, viewer) => {
+        ensureRole(viewer, "client");
+        const gig = db.gigs.find((candidate) => candidate.id === gigId && candidate.clientId === viewer.id);
+        if (!gig) throw new DomainError("not_found", "Gig not found.");
+        if (gig.title.trim().length < 10 || gig.description.trim().length < 40 || !gig.category
+          || !gig.city || !gig.eventDate || !gig.durationSummary
+          || gig.budgetMinInr === null || gig.budgetMaxInr === null) {
+          throw new DomainError("invalid_input", "Complete the required gig details before publishing.");
+        }
+        gig.status = "open";
+        gig.updatedAt = now();
+        return { id: gig.id };
+      });
+    },
+
     async setGigStatus(gigId, status) {
       mutate((db, viewer) => {
         const gig = db.gigs.find((g) => g.id === gigId);
         if (!gig || gig.clientId !== viewer.id) throw new DomainError("not_found", "Gig not found.");
+        if (gig.status === "closed" || gig.status === "filled" || (status === "open" && gig.status === "draft")) {
+          throw new DomainError("invalid_transition", "This gig can't transition to that status.");
+        }
         assertGigTransition(gig.status, status);
         if (status === "open") {
           const problems = validateGigForPublish(gig, today());

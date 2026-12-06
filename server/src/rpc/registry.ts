@@ -3,6 +3,7 @@ import { listSavedArtists, listSavedArtistsInput, toggleSavedArtist, toggleSaved
 import { Types } from "mongoose";
 import { z } from "zod";
 import { ONBOARDING_CATEGORIES } from "../../../src/domain/onboardingQuestions";
+import { createGigPatchSchema } from "../../../src/domain/gigPosting";
 import { INQUIRY_DECLINE_REASON_KEYS } from "../../../src/domain/inquiries";
 import { DomainError } from "../lib/errors";
 import { applyToGig, listMyApplications, withdrawApplication } from "../modules/applications/actions";
@@ -41,7 +42,11 @@ import {
   getGig,
   listOpenGigs,
   listSavedGigs,
+  deleteClientGig,
+  publishGig,
+  saveClientGig,
   saveGig as saveGigForArtist,
+  setClientGigStatus,
   unsaveGig,
 } from "../modules/gigs/actions";
 import {
@@ -304,39 +309,10 @@ const getMessagesInput = actionObject({
   limit: z.number().int().min(1).max(50).default(50),
 });
 
-const gigDraftInput = actionObject({
-  title: text(160),
-  category: text(80),
-  eventType: text(80),
-  description: text(4_000),
-  eventDate: z.string().date(),
-  startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
-  endTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
-  city: text(80),
-  venueArea: text(120),
-  workingMode: z.enum(["on_site", "remote"]),
-  artistsNeeded: z.number().int().min(1).max(100),
-  durationSummary: text(160),
-  requirements: text(2_000),
-  deliverables: text(2_000),
-  specialInstructions: text(2_000),
-  references: text(2_000),
-  equipmentAndSpaceNotes: text(2_000),
-  budgetMode: z.enum(["fixed", "range", "open_to_quotes"]),
-  budgetMinInr: z.number().min(0).max(10_000_000).nullable(),
-  budgetMaxInr: z.number().min(0).max(10_000_000).nullable(),
-  travelCovered: z.boolean(),
-  applicationDeadline: text(40),
-  experiencePreference: text(120),
-  locationPreference: text(120),
+const saveGigInput = actionObject({
+  gigId: objectId.optional(),
+  patch: createGigPatchSchema(new Date(), true),
 });
-const saveGigInput = z.union([
-  actionObject({ gigId: objectId }),
-  actionObject({
-    input: gigDraftInput,
-    options: actionObject({ gigId: objectId.optional(), publish: z.boolean() }),
-  }),
-]);
 
 const applicationInput = actionObject({
   gigId: objectId,
@@ -572,10 +548,13 @@ const actions = [
   defineAction({
     name: "getSearchFacets",
     roles: ["public"],
-    input: emptyInput,
+    input: actionObject({
+      category: z.enum(ONBOARDING_CATEGORIES).optional(),
+      city: text(80).optional(),
+    }),
     anonymousLimitPerMinute: 30,
-    async handler() {
-      return getSearchFacets();
+    async handler(_context, input) {
+      return getSearchFacets(input);
     },
   }),
   defineAction({
@@ -1368,23 +1347,37 @@ const actions = [
   }),
   defineAction({
     name: "saveGig",
-    roles: ["artist", "client"],
+    roles: ["client"],
     input: saveGigInput,
     async handler(context, input) {
-      const user = requireUser(context);
-      if ("gigId" in input) return saveGigForArtist(user, input.gigId);
-      if (input.options.gigId) await assertOwnsGig(input.options.gigId, user);
-      return unavailable();
+      return saveClientGig(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "publishGig",
+    roles: ["client"],
+    input: actionObject({ gigId: objectId }),
+    async handler(context, input) {
+      return publishGig(requireUser(context), input.gigId);
     },
     write: true,
   }),
   defineAction({
     name: "setGigStatus",
     roles: ["client"],
-    input: actionObject({ gigId: objectId, status: z.enum(["draft", "open", "paused", "filled", "closed"]) }),
+    input: actionObject({ gigId: objectId, status: z.enum(["paused", "open", "closed"]) }),
     async handler(context, input) {
-      await assertOwnsGig(input.gigId, requireUser(context));
-      return unavailable();
+      return setClientGigStatus(requireUser(context), input.gigId, input.status);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "deleteGig",
+    roles: ["client"],
+    input: actionObject({ gigId: objectId }),
+    async handler(context, input) {
+      return deleteClientGig(requireUser(context), input.gigId);
     },
     write: true,
   }),
@@ -1780,6 +1773,8 @@ export const explicitlyDeferred = [
   "verifyPayment",
   "resetDemoData",
   "subscribe",
+  // Frontend convenience adapter that calls the `saveGig` RPC action.
+  "saveGigDraft",
 ] as const;
 
 export function isActionAllowed(action: RpcAction, user: AuthenticatedUser | null): boolean {

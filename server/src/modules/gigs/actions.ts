@@ -1,7 +1,15 @@
 import { trusted } from "../../lib/db";
 import { Types } from "mongoose";
 import { scoreGigMatch, type GigMatchResult } from "../../../../src/domain/gigs";
-import { isDateBookable, type AvailabilityRules } from "../../../../src/domain/availability";
+import {
+  addCalendarDays,
+  isDateBookable,
+  istDateOnly,
+  istDateTimeToDate,
+  type AvailabilityRules,
+} from "../../../../src/domain/availability";
+import { findContactDetails } from "../../../../src/domain/masking";
+import { CLIENT_GIG_CONTACT_MESSAGE, createGigPatchSchema, gigPublishMissingFields } from "../../../../src/domain/gigPosting";
 import type { CategorySlug } from "../../../../src/types/marketplace";
 import { DomainError } from "../../lib/errors";
 import type { AuthenticatedUser } from "../../middleware/auth";
@@ -11,10 +19,14 @@ import {
   AvailabilityRuleModel,
   BlockedDateModel,
   BookingModel,
+  ConversationModel,
   GigModel,
+  MessageModel,
   SavedGigModel,
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
+import { getClientOnboarding } from "../onboarding/clientOnboarding";
+import { notify, queueDailyGigMatchDigests } from "../notifications";
 
 const LIVE_BOOKING_STATUSES = ["awaiting_payment", "confirmed", "in_progress", "completion_pending"] as const;
 const DEFAULT_WEEKLY = Array.from({ length: 7 }, (_, day) => ({ day, available: day >= 1 && day <= 5 }));
@@ -166,6 +178,7 @@ function toPublicGig(
     startTime: gig.startTime,
     endTime: gig.endTime || endTime(gig.startTime, duration),
     city: gig.city,
+    urgent: gig.eventDate <= addCalendarDays(istDateOnly(new Date()), 7),
     venueArea: gig.venueArea ?? "",
     workingMode: gig.workingMode ?? (gig.venueType === "remote" ? "remote" : "on_site"),
     artistsNeeded: gig.artistsNeeded ?? 1,
@@ -455,4 +468,244 @@ export async function listSavedGigs(user: AuthenticatedUser) {
   const savedOrder = new Map(saved.map((entry, index) => [String(entry.gigId), index]));
   const ordered = [...gigs].sort((a, b) => (savedOrder.get(String(a._id)) ?? 0) - (savedOrder.get(String(b._id)) ?? 0));
   return projectGigs(ordered, user, profile, rules, blockedDates);
+}
+
+const GIG_DAILY_CREATION_LIMIT = 10;
+const GIG_DRAFT_LIMIT = 20;
+const GIG_OPEN_LIMIT = 5;
+
+function assertNoGigContactDetails(patch: { title?: string; description?: string }): void {
+  if ([patch.title, patch.description].some((value) => value && findContactDetails(value).length > 0)) {
+    throw new DomainError("invalid_input", CLIENT_GIG_CONTACT_MESSAGE);
+  }
+}
+
+function toClientGig(gig: {
+  _id: Types.ObjectId;
+  status: string;
+  [key: string]: unknown;
+}) {
+  return { ...gig, id: String(gig._id), _id: undefined };
+}
+
+export async function saveClientGig(
+  user: AuthenticatedUser,
+  input: { gigId?: string; patch: Record<string, unknown> },
+  now = new Date(),
+) {
+  const parsed = createGigPatchSchema(now).safeParse(input.patch);
+  if (!parsed.success) {
+    throw new DomainError("invalid_input", parsed.error.issues[0]?.message ?? "Check the gig details and try again.");
+  }
+  const patch = parsed.data;
+  if (Object.keys(patch).length === 0) throw new DomainError("invalid_input", "Add at least one gig detail before saving.");
+  assertNoGigContactDetails(patch);
+  const clientId = new Types.ObjectId(user.id);
+  if (!input.gigId) {
+    const dayStart = istDateTimeToDate(istDateOnly(now), "00:00");
+    const [createdToday, drafts] = await Promise.all([
+      GigModel.countDocuments({ clientId, createdAt: trusted({ $gte: dayStart }) }).exec(),
+      GigModel.countDocuments({ clientId, status: "draft" }).exec(),
+    ]);
+    if (createdToday >= GIG_DAILY_CREATION_LIMIT) {
+      throw new DomainError("rate_limited", "You can create up to 10 gigs per day.");
+    }
+    if (drafts >= GIG_DRAFT_LIMIT) throw new DomainError("rate_limited", "You can keep up to 20 gig drafts.");
+    const gig = await GigModel.create({
+      clientId,
+      ...patch,
+      status: "draft",
+      budgetMode: "range",
+    });
+    return toClientGig(gig.toObject() as { _id: Types.ObjectId; status: string; [key: string]: unknown });
+  }
+  if (!Types.ObjectId.isValid(input.gigId)) throw new DomainError("not_found", "Gig not found.");
+  const gig = await GigModel.findOne({ _id: new Types.ObjectId(input.gigId), clientId }).exec();
+  if (!gig) throw new DomainError("not_found", "Gig not found.");
+  const budgetMin = patch.budgetMinPaise ?? gig.budgetMinPaise;
+  const budgetMax = patch.budgetMaxPaise ?? gig.budgetMaxPaise;
+  if (typeof budgetMin === "number" && typeof budgetMax === "number") {
+    if (budgetMin > budgetMax) {
+      throw new DomainError("invalid_input", "The maximum budget must be at least the minimum.");
+    }
+    if (budgetMax > budgetMin * 10) {
+      throw new DomainError("invalid_input", "The maximum budget can't be more than 10 times the minimum.");
+    }
+  }
+
+  if (gig.status !== "draft") {
+    const applicationsExist = await ApplicationModel.exists({ gigId: gig._id });
+    if (applicationsExist && (
+      (patch.category !== undefined && patch.category !== gig.category)
+      || (patch.secondaryCategories !== undefined
+        && JSON.stringify(patch.secondaryCategories) !== JSON.stringify(gig.secondaryCategories))
+      || (patch.eventDate !== undefined && patch.eventDate !== gig.eventDate)
+    )) {
+      throw new DomainError(
+        "invalid_transition",
+        "You can't change the category or event date after an artist has applied. Close this gig and post a new one instead.",
+      );
+    }
+    const allowed = new Set(["description", "budgetMinPaise", "budgetMaxPaise", "durationHours", "category", "secondaryCategories", "eventDate"]);
+    const invalid = Object.keys(patch).find((key) => !allowed.has(key));
+    if (invalid) {
+      throw new DomainError("invalid_transition", "Published gigs can only update the description, increase the budget, or change duration.");
+    }
+    if (patch.budgetMaxPaise !== undefined && patch.budgetMaxPaise < gig.budgetMaxPaise) {
+      throw new DomainError("invalid_transition", "You can increase, but not lower, a published gig's budget.");
+    }
+    if (patch.budgetMinPaise !== undefined && patch.budgetMinPaise < gig.budgetMinPaise) {
+      throw new DomainError("invalid_transition", "You can increase, but not lower, a published gig's budget.");
+    }
+    const merged = { ...gig.toObject(), ...patch };
+    const missing = gigPublishMissingFields(merged, now);
+    if (missing.length) throw new DomainError("invalid_input", missing[0]!);
+  }
+
+  for (const [key, value] of Object.entries(patch)) gig.set(key, value);
+  gig.markModified("secondaryCategories");
+  await gig.save();
+  return toClientGig(gig.toObject() as { _id: Types.ObjectId; status: string; [key: string]: unknown });
+}
+
+export async function publishGig(user: AuthenticatedUser, gigId: string, now = new Date()) {
+  if (!Types.ObjectId.isValid(gigId)) throw new DomainError("not_found", "Gig not found.");
+  const gig = await GigModel.findOne({ _id: new Types.ObjectId(gigId), clientId: new Types.ObjectId(user.id) }).exec();
+  if (!gig) throw new DomainError("not_found", "Gig not found.");
+  if (gig.status === "closed" || gig.status === "filled") {
+    throw new DomainError("invalid_transition", "This gig can no longer be published.");
+  }
+  const missing = gigPublishMissingFields(gig.toObject(), now);
+  if (missing.length) throw new DomainError("invalid_input", missing[0]!);
+  assertNoGigContactDetails({ title: gig.title, description: gig.description });
+  const onboarding = await getClientOnboarding(user);
+  if (!onboarding.completed) {
+    const details = onboarding.missing.map((item) => item.label).join(", ");
+    throw new DomainError("invalid_transition", `Complete client onboarding before publishing${details ? `: ${details}` : ""}.`);
+  }
+  if (gig.status !== "open") {
+    const openCount = await GigModel.countDocuments({
+      clientId: new Types.ObjectId(user.id),
+      status: "open",
+      _id: trusted({ $ne: gig._id }),
+    }).exec();
+    if (openCount >= GIG_OPEN_LIMIT) throw new DomainError("rate_limited", "You can have up to 5 open gigs at a time.");
+  }
+  const publishedAt = now;
+  const eventDayEnd = istDateTimeToDate(addCalendarDays(gig.eventDate, -1), "23:59");
+  const thirtyDays = new Date(publishedAt.valueOf() + 30 * 24 * 60 * 60 * 1_000);
+  gig.status = "open";
+  gig.publishedAt = publishedAt;
+  gig.expiresAt = eventDayEnd < thirtyDays ? eventDayEnd : thirtyDays;
+  gig.urgent = gig.eventDate <= addCalendarDays(istDateOnly(now), 7);
+  await gig.save();
+  await queueDailyGigMatchDigests(now);
+  return toClientGig(gig.toObject() as { _id: Types.ObjectId; status: string; [key: string]: unknown });
+}
+
+export async function setClientGigStatus(
+  user: AuthenticatedUser,
+  gigId: string,
+  status: "paused" | "open" | "closed",
+) {
+  if (!Types.ObjectId.isValid(gigId)) throw new DomainError("not_found", "Gig not found.");
+  const gig = await GigModel.findOne({ _id: new Types.ObjectId(gigId), clientId: new Types.ObjectId(user.id) }).exec();
+  if (!gig) throw new DomainError("not_found", "Gig not found.");
+  if (gig.status === "closed" || gig.status === "filled") {
+    throw new DomainError("invalid_transition", "Closed or filled gigs can't be reopened.");
+  }
+  if (status === "open" && gig.status === "draft") {
+    throw new DomainError("invalid_transition", "Publish this draft through the publish action first.");
+  }
+  if (status === "paused" && gig.status !== "open" && gig.status !== "paused") {
+    throw new DomainError("invalid_transition", "Only an open gig can be paused.");
+  }
+  if (status === "open" && gig.status !== "open") {
+    const count = await GigModel.countDocuments({
+      clientId: new Types.ObjectId(user.id),
+      status: "open",
+      _id: trusted({ $ne: gig._id }),
+    }).exec();
+    if (count >= GIG_OPEN_LIMIT) throw new DomainError("rate_limited", "You can have up to 5 open gigs at a time.");
+    const missing = gigPublishMissingFields(gig.toObject(), new Date());
+    if (missing.length) throw new DomainError("invalid_transition", missing[0]!);
+  }
+  if (status === "closed") {
+    const submitted = await ApplicationModel.find({ gigId: gig._id, status: "submitted" })
+      .select("_id artistId")
+      .lean()
+      .exec();
+    const profileIds = submitted.map((application) => application.artistId);
+    const profiles = await ArtistProfileModel.find({ _id: trusted({ $in: profileIds }) })
+      .select("_id userId displayName")
+      .lean()
+      .exec();
+    const userByProfile = new Map(profiles.map((profile) => [String(profile._id), profile]));
+    const bookings = await BookingModel.find({ applicationId: trusted({ $in: submitted.map((row) => row._id) }) })
+      .select("_id applicationId")
+      .lean()
+      .exec();
+    const bookingByApplication = new Map(bookings.map((booking) => [String(booking.applicationId), String(booking._id)]));
+    const conversations = await ConversationModel.find({
+      "context.type": "booking",
+      "context.refId": trusted({ $in: bookings.map((booking) => booking._id) }),
+    }).select("_id context.refId").lean().exec();
+    const conversationByBooking = new Map(conversations.map((conversation) => [String(conversation.context.refId), conversation]));
+    for (const application of submitted) {
+      const profile = userByProfile.get(String(application.artistId));
+      const bookingId = bookingByApplication.get(String(application._id));
+      const conversation = bookingId ? conversationByBooking.get(bookingId) : undefined;
+      if (!profile || !conversation) continue;
+      const body = `The client has closed "${gig.title}" and is no longer reviewing applications. Thank you for your interest.`;
+      const [message] = await MessageModel.create([{
+        conversationId: conversation._id,
+        kind: "system",
+        system: true,
+        body,
+      }]);
+      await ConversationModel.updateOne(
+        { _id: conversation._id },
+        {
+          $set: { lastMessageAt: message!.createdAt, lastMessagePreview: body.slice(0, 240) },
+          $inc: { [`unread.${String(profile.userId)}`]: 1 },
+        },
+      ).exec();
+      await notify({
+        userId: String(profile.userId),
+        type: "system",
+        title: "Gig application update",
+        body: `The client closed "${gig.title}". Thank you for applying.`,
+        link: `/messages`,
+        dedupeKey: `gig:${String(gig._id)}:closed:${String(application._id)}`,
+        email: false,
+      });
+    }
+  }
+  gig.status = status;
+  if (status === "open") {
+    const now = new Date();
+    const eventDayEnd = istDateTimeToDate(addCalendarDays(gig.eventDate, -1), "23:59");
+    const thirtyDays = new Date(now.valueOf() + 30 * 24 * 60 * 60 * 1_000);
+    gig.publishedAt = now;
+    gig.urgent = gig.eventDate <= addCalendarDays(istDateOnly(now), 7);
+    gig.expiresAt = eventDayEnd < thirtyDays
+      ? eventDayEnd
+      : thirtyDays;
+  }
+  await gig.save();
+  return { status: gig.status };
+}
+
+export async function deleteClientGig(user: AuthenticatedUser, gigId: string) {
+  if (!Types.ObjectId.isValid(gigId)) throw new DomainError("not_found", "Gig not found.");
+  const gig = await GigModel.findOne({ _id: new Types.ObjectId(gigId), clientId: new Types.ObjectId(user.id) }).select("_id status").lean().exec();
+  if (!gig) throw new DomainError("not_found", "Gig not found.");
+  const hasApplications = await ApplicationModel.exists({ gigId: gig._id });
+  if (gig.status !== "draft" || hasApplications) {
+    if (gig.status === "closed" || gig.status === "filled") return { deleted: false as const, closed: true as const };
+    await setClientGigStatus(user, gigId, "closed");
+    return { deleted: false as const, closed: true as const };
+  }
+  await GigModel.deleteOne({ _id: gig._id, clientId: new Types.ObjectId(user.id), status: "draft" }).exec();
+  return { deleted: true as const, closed: false as const };
 }

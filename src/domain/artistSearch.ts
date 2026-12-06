@@ -58,4 +58,5 @@ export interface SearchFacets {
   categories: { slug: CategorySlug; count: number }[];
   cities: { city: string; count: number }[];
   priceRange: { minPaise: number; maxPaise: number; p25Paise?: number } | null;
+  priceRangeScope?: { category?: CategorySlug; city?: string };
 }
