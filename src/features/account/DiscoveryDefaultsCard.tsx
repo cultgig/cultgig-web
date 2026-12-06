@@ -9,10 +9,10 @@ import {
   CLIENT_STATES,
   OTHER_CITY_MAX,
   OTHER_CITY_MIN,
-  clientOptionLabel,
   stateForCity,
   validOtherCity,
 } from "@/domain/clientOnboardingQuestions";
+import { categoryLabel } from "@/data/categories";
 import { ONBOARDING_CATEGORIES } from "@/domain/onboardingQuestions";
 import { useClientOnboarding } from "@/services/queries";
 import { useMarketplace } from "@/state/MarketplaceContext";
@@ -73,7 +73,7 @@ export function DiscoveryDefaultsCard() {
         <OptionCards
           legend="Categories you usually hire"
           hint="Choose up to 3."
-          options={ONBOARDING_CATEGORIES.map((value) => ({ value, label: clientOptionLabel("c2", value) }))}
+          options={ONBOARDING_CATEGORIES.map((value) => ({ value, label: categoryLabel(value) }))}
           value={categories}
           onChange={(v) => setCategories(v as string[])}
           multiple

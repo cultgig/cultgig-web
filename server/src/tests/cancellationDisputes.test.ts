@@ -334,6 +334,8 @@ describe("cancellation, disputes and the staff area", () => {
     adminListHeldArtists: {},
     adminSetArtistHold: { artistUserId: ID, action: "restore" },
     adminGetQuota: {},
+    adminListSupportTickets: {},
+    adminSetSupportTicketStatus: { ticketId: "0".repeat(24), status: "resolved" },
   };
 
   it("refuses every admin action to everyone else", async () => {

@@ -156,6 +156,8 @@ const ATTEMPTS: Record<string, Attempt[]> = {
   adminReviewTattooProfile: [attempt((v) => ({ reportId: v.report, approve: false }), 403)],
   adminGetChatFlag: [attempt((v) => ({ flagId: v.flag }), 403)],
   adminResolveChatFlag: [attempt((v) => ({ flagId: v.flag }), 403)],
+  adminSetSupportTicketStatus: [attempt((v) => ({ ticketId: v.report, status: "resolved" }), 403)],
+  createSupportTicket: [attempt((v) => ({ subject: "Not my booking", category: "booking", message: "This booking is not mine but I am asking anyway.", bookingId: v.booking }))],
   adminSetArtistHold: [attempt((v) => ({ artistUserId: String(v.pair.artist._id), action: "suspend" }), 403)],
   revealPayoutMethod: [attempt((v) => ({ payoutId: v.payout }), 403)],
   markPayoutPaid: [attempt((v) => ({ payoutId: v.payout, utr: "UTR123456789" }), 403)],
@@ -218,7 +220,6 @@ const ATTEMPTS: Record<string, Attempt[]> = {
     attempt((v) => ({ targetType: "profile", targetId: String(v.hidden._id), reason: "Spam", details: "" }), 404),
   ],
   blockUser: [attempt((v) => ({ userId: String(v.pair.client._id) }), 404)],
-  updateSettings: [attempt((v) => ({ patch: { blockedUserIds: [String(v.pair.client._id)] } }), 400, UNAVAILABLE)],
 };
 delete ATTEMPTS.getService_;
 

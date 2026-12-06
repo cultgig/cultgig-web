@@ -128,6 +128,14 @@ export default function SettingsPage() {
             </Button>
             {clerkEnabled && <div className="mt-3"><ManageSignInButton /></div>}
           </SectionCard>
+          {viewer.roles.includes("client") && (
+            <SectionCard title="Client account" description="What you hire for, and your payments.">
+              <div className="flex flex-wrap gap-2">
+                <Button asChild variant="outline"><Link to="/client/settings/profile">Client profile</Link></Button>
+                <Button asChild variant="outline"><Link to="/client/settings/billing">Billing and payments</Link></Button>
+              </div>
+            </SectionCard>
+          )}
           <SectionCard title="Contact phone" description="Optional. It is shared with the other person only after a booking is confirmed, and is never used to sign in.">
             <Field id="st-contact-phone" label="Phone number" hint="With country code, like +91 98765 43210. Leave empty to remove it." error={errors.phone}>
               <Input id="st-contact-phone" type="tel" autoComplete="tel" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} />
@@ -172,7 +180,7 @@ export default function SettingsPage() {
           <SectionCard title="Your data">
             <p className="type-body-sm text-ink-secondary">
               Download what Cultgig holds about you or request deletion. Booking and payment records may be de-identified and retained for accounting; media is queued for removal and messages are intended to be deleted or de-identified within 90 days after account deletion. Read the{" "}
-              <Link to="/privacy" className="text-brand">Privacy Policy</Link>.
+              <Link to="/privacy" className="text-brand underline">Privacy Policy</Link>.
             </p>
             <Button className="mt-3" variant="outline" onClick={downloadData}>
               <DownloadSimple aria-hidden /> Download my data
