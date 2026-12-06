@@ -9,6 +9,9 @@
  * What it never does: send email, collect or simulate a successful payment, or claim to be secure.
  */
 import { READ_ONLY_MESSAGE } from "@/domain/safety";
+import { ARTIST_SEARCH_COUNT_CAP, ARTIST_SEARCH_MAX_LIMIT, type SearchFacets } from "../../domain/artistSearch";
+import { artistToCard } from "../../features/discovery/cardDto";
+import { defaultArtistFilters, filterArtists, type ArtistSort } from "../../features/discovery/filterArtists";
 import { demoDashboard } from "./demoDashboard";
 import { normaliseContactPhone } from "@/domain/phone";
 import { assertRating, canWriteReply, publicReviewText, REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_PAGE_SIZE, REVIEW_TEXT_MAX } from "@/domain/reviews";
@@ -1261,6 +1264,45 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         available,
         suggestions,
         ...(current?.slug === normalized ? { current: true } : {}),
+      };
+    },
+
+    /** Demo mode only: filters the in-memory directory and pages it by offset. The server uses keyset cursors. */
+    async searchArtists(input) {
+      const snapshot = buildSnapshot(load());
+      const sortMap: Record<string, ArtistSort> = { best: "relevance", rating: "rating", price_low: "price_asc", price_high: "price_desc", newest: "recommended" };
+      const matches = filterArtists(snapshot.artists, snapshot.reviews, {
+        ...defaultArtistFilters,
+        q: input.q ?? "",
+        category: input.category ?? "",
+        city: input.city ?? "",
+        maxPrice: input.maxPricePaise === undefined ? null : Math.floor(input.maxPricePaise / 100),
+        availableOn: input.availableOn ?? "",
+        minRating: input.minRating ?? 0,
+        sort: sortMap[input.sort ?? "best"] ?? "relevance",
+      });
+      const limit = Math.min(input.limit ?? ARTIST_SEARCH_MAX_LIMIT, ARTIST_SEARCH_MAX_LIMIT);
+      const offset = input.cursor ? Math.max(0, Number.parseInt(input.cursor, 10) || 0) : 0;
+      const page = matches.slice(offset, offset + limit);
+      return {
+        items: page.map((artist) => ({
+          ...artistToCard(artist, snapshot.reviews),
+          ...(input.availableOn ? { isAvailableOnRequestedDate: true } : {}),
+        })),
+        nextCursor: offset + limit < matches.length ? String(offset + limit) : null,
+        totalIsApproximate: true as const,
+        ...(input.cursor ? {} : { approximateCount: Math.min(matches.length, ARTIST_SEARCH_COUNT_CAP) }),
+      };
+    },
+
+    async getSearchFacets(): Promise<SearchFacets> {
+      const artists = buildSnapshot(load()).artists.filter((artist) => artist.published);
+      const tally = <T extends string>(values: T[]) => [...values.reduce((map, value) => map.set(value, (map.get(value) ?? 0) + 1), new Map<T, number>())];
+      const prices = artists.flatMap((artist) => (artist.startingPriceInr === null ? [] : [artist.startingPriceInr * 100]));
+      return {
+        categories: tally(artists.map((artist) => artist.primaryCategory)).map(([slug, count]) => ({ slug, count })),
+        cities: tally(artists.map((artist) => artist.city)).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([city, count]) => ({ city, count })),
+        priceRange: prices.length ? { minPaise: Math.min(...prices), maxPaise: Math.max(...prices) } : null,
       };
     },
 

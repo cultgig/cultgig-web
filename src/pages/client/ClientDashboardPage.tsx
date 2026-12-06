@@ -1,6 +1,7 @@
 import { Briefcase, CalendarCheck, ChatCircleText, MagnifyingGlass, Plus } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { ArtistCard } from "@/components/marketplace/ArtistCard";
+import { artistToCard } from "@/features/discovery/cardDto";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { GigStatusBadge } from "@/components/shared/StatusBadge";
 import { PageHeader, SectionCard, StatTile } from "@/components/shared/primitives";
@@ -14,7 +15,7 @@ import { formatDate, todayDateOnly } from "@/utils/format";
 
 export default function ClientDashboardPage() {
   usePageMeta("Client dashboard");
-  const { viewer, gigs, applications, conversations, bookings, artists, savedArtistIds } = useMarketplace();
+  const { viewer, gigs, applications, conversations, bookings, artists, reviews, savedArtistIds } = useMarketplace();
   if (!viewer) return null;
   const today = todayDateOnly();
   const myGigs = gigs.filter((g) => g.clientId === viewer.id);
@@ -98,7 +99,7 @@ export default function ClientDashboardPage() {
 
       <SectionCard title="Saved artists" actions={<Link to="/client/saved" className="type-label text-brand touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">All saved</Link>}>
         {saved.length ? (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{saved.map((a) => <ArtistCard key={a.id} artist={a} />)}</div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{saved.map((a) => <ArtistCard key={a.id} artist={artistToCard(a, reviews)} />)}</div>
         ) : (
           <EmptyState compact title="No saved artists" description="Tap the bookmark on any artist to build a shortlist." action={{ label: "Explore artists", to: "/explore" }} />
         )}

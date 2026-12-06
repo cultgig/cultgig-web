@@ -5,18 +5,21 @@ import { ArtistCard } from "@/components/marketplace/ArtistCard";
 import { CategoryIcon } from "@/components/marketplace/CategoryIcon";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { SafeImage } from "@/components/shared/SafeImage";
-import { EmptyState, NotFoundState } from "@/components/shared/states";
+import { EmptyState, ErrorState, NotFoundState } from "@/components/shared/states";
+import { Skeleton } from "@/components/ui/skeleton";
 import { creativeCategories, getCategoryBySlug } from "@/data/categories";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
+import { useArtistSearch } from "@/features/discovery/useArtistSearch";
+import { useSearchFacets } from "@/features/discovery/useSearchFacets";
 
 const groups = ["Music & performance", "Visual & heritage craft", "Styling & beauty", "Production & spaces"] as const;
 
 export function CategoriesIndexPage() {
   usePageMeta("Creative categories", "Browse 15 creative disciplines on Cultgig for celebrations, hospitality venues and brand events.");
-  const { artists } = useMarketplace();
-  const countFor = (slug: string) => artists.filter((a) => a.published && (a.primaryCategory === slug || a.secondaryCategories.includes(slug as never))).length;
+  const { facets, loading: facetsLoading } = useSearchFacets();
+  const countFor = (slug: string) => facets?.categories.find((item) => item.slug === slug)?.count ?? 0;
 
   return (
     <main id="main-content" className="page-container space-y-14 py-12 lg:py-16">
@@ -46,7 +49,7 @@ export function CategoriesIndexPage() {
                           <h3 className="type-h4 text-ink-strong">{c.label}</h3>
                         </div>
                         <p className="type-body-sm text-ink-secondary">{c.description}</p>
-                        <p className="mt-auto pt-2 type-caption text-ink-secondary">{n ? `${n} ${n === 1 ? "artist" : "artists"}` : "Artists joining soon"}</p>
+                        <p className="mt-auto pt-2 type-caption text-ink-secondary" aria-live="polite">{facetsLoading ? "\u00a0" : n ? `${n} ${n === 1 ? "artist" : "artists"}` : "Artists joining soon"}</p>
                       </div>
                     </Link>
                   </li>
@@ -62,10 +65,13 @@ export function CategoriesIndexPage() {
 export function CategoryDetailPage({ slug }: { slug: string }) {
   const category = getCategoryBySlug(slug);
   usePageMeta(category ? `${category.label} in India` : "Category not found", category?.description);
-  const { artists, gigs } = useMarketplace();
+  const { gigs } = useMarketplace();
+  const search = useArtistSearch(category ? { category: category.slug, sort: "best", limit: 12 } : null);
   if (!category) return <NotFoundState title="That category doesn't exist" description="It may have been renamed. Browse all creative categories instead." backTo="/categories" backLabel="All categories" />;
 
-  const inCategory = artists.filter((a) => a.published && (a.primaryCategory === category.slug || a.secondaryCategories.includes(category.slug)));
+  const inCategory = search.items;
+  const total = search.approximateCount ?? inCategory.length;
+  const totalLabel = total >= 500 ? "500+" : String(total);
   const openGigs = gigs.filter((g) => g.status === "open" && g.category === category.slug).length;
   const related = creativeCategories.filter((c) => c.parentGroup === category.parentGroup && c.slug !== category.slug);
 
@@ -107,7 +113,7 @@ export function CategoryDetailPage({ slug }: { slug: string }) {
         {category.complianceNote && <NoticeBanner tone="warning" title="Before you book">{category.complianceNote}</NoticeBanner>}
         <div className="flex items-end justify-between">
           <h2 className="type-h2 text-ink-strong">
-            {inCategory.length} {inCategory.length === 1 ? "artist" : "artists"}
+            {search.loading ? "Artists" : `${totalLabel} ${total === 1 ? "artist" : "artists"}`}
           </h2>
           {inCategory.length > 0 && (
             <Link to={`/explore?category=${category.slug}`} className="type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand">
@@ -115,7 +121,13 @@ export function CategoryDetailPage({ slug }: { slug: string }) {
             </Link>
           )}
         </div>
-        {inCategory.length ? (
+        {search.error ? (
+          <ErrorState title="We couldn't load these artists" description={search.error} onRetry={search.retry} />
+        ) : search.loading ? (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-80 rounded-xl" />)}
+          </div>
+        ) : inCategory.length ? (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {inCategory.map((a) => (
               <ArtistCard key={a.id} artist={a} />

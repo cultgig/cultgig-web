@@ -9,19 +9,24 @@ import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetTrigger
 import { ArtistCard } from "@/components/marketplace/ArtistCard";
 import { DatePicker } from "@/components/shared/primitives";
 import { EmptyState, ErrorState } from "@/components/shared/states";
+import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { categoryLabel, creativeCategories, indianCities } from "@/data/categories";
 import {
-  activeFilterCount,
-  filterArtists,
-  filtersFromQuery,
-  filtersToQuery,
-  type ArtistFilters,
-  type ArtistSort,
-} from "@/features/discovery/filterArtists";
+  activeSearchFilterCount,
+  defaultSearchFilters,
+  EVENT_TYPE_OPTIONS,
+  searchFiltersFromQuery,
+  searchFiltersToQuery,
+  toSearchInput,
+  type SearchFilters,
+} from "@/features/discovery/searchFilters";
+import { useArtistSearch } from "@/features/discovery/useArtistSearch";
+import { useSearchFacets } from "@/features/discovery/useSearchFacets";
+import { ARTIST_SEARCH_COUNT_CAP, type ArtistSearchMinRating, type ArtistSearchSort } from "@/domain/artistSearch";
+import { useOnline } from "@/hooks/useOnline";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, useRouter } from "@/lib/router";
-import { useMarketplace } from "@/state/MarketplaceContext";
 import { formatDate, todayDateOnly } from "@/utils/format";
 
 const ANY = "any";
@@ -48,16 +53,17 @@ function FilterSelect({ id, label, value, onChange, options }: { id: string; lab
   );
 }
 
-function FilterFields({ f, set }: { f: ArtistFilters; set: (patch: Partial<ArtistFilters>) => void }) {
+function FilterFields({ f, set, cities }: { f: SearchFilters; set: (patch: Partial<SearchFilters>) => void; cities: readonly string[] }) {
+  const cityOptions = [...new Set([...(f.city ? [f.city] : []), ...cities])];
   return (
     <div className="space-y-4">
-      <FilterSelect id="f-category" label="Creative category" value={f.category} onChange={(v) => set({ category: v as ArtistFilters["category"] })} options={[{ value: ANY, label: "All categories" }, ...creativeCategories.map((c) => ({ value: c.slug, label: c.label }))]} />
-      <FilterSelect id="f-city" label="City" value={f.city} onChange={(v) => set({ city: v })} options={[{ value: ANY, label: "Anywhere in India" }, ...indianCities.map((c) => ({ value: c, label: c }))]} />
+      <FilterSelect id="f-category" label="Creative category" value={f.category} onChange={(v) => set({ category: v as SearchFilters["category"] })} options={[{ value: ANY, label: "All categories" }, ...creativeCategories.map((c) => ({ value: c.slug, label: c.label }))]} />
+      <FilterSelect id="f-city" label="City" value={f.city} onChange={(v) => set({ city: v })} options={[{ value: ANY, label: "Anywhere in India" }, ...cityOptions.map((c) => ({ value: c, label: c }))]} />
       <FilterSelect
         id="f-price"
         label="Starting price up to"
-        value={f.maxPrice ? String(f.maxPrice) : ""}
-        onChange={(v) => set({ maxPrice: v ? Number(v) : null })}
+        value={f.maxPriceInr ? String(f.maxPriceInr) : ""}
+        onChange={(v) => set({ maxPriceInr: v ? Number(v) : null })}
         options={[{ value: ANY, label: "Any budget" }, ...[10000, 20000, 30000, 50000, 100000].map((n) => ({ value: String(n), label: `₹${n.toLocaleString("en-IN")}` }))]}
       />
       <div className="space-y-1.5">
@@ -73,10 +79,8 @@ function FilterFields({ f, set }: { f: ArtistFilters; set: (patch: Partial<Artis
           )}
         </div>
       </div>
-      <FilterSelect id="f-exp" label="Experience" value={f.minExperience ? String(f.minExperience) : ""} onChange={(v) => set({ minExperience: v ? Number(v) : 0 })} options={[{ value: ANY, label: "Any experience" }, { value: "2", label: "2+ years" }, { value: "5", label: "5+ years" }, { value: "8", label: "8+ years" }]} />
-      <FilterSelect id="f-rating" label="Rating" value={f.minRating ? String(f.minRating) : ""} onChange={(v) => set({ minRating: v ? Number(v) : 0 })} options={[{ value: ANY, label: "Any rating" }, { value: "4", label: "4.0 and above" }, { value: "4.5", label: "4.5 and above" }]} />
-      <FilterSelect id="f-format" label="Artist or group" value={f.format} onChange={(v) => set({ format: v as ArtistFilters["format"] })} options={[{ value: ANY, label: "Solo or group" }, { value: "solo", label: "Solo artist" }, { value: "group", label: "Group or team" }]} />
-      <FilterSelect id="f-mode" label="Service format" value={f.serviceFormat} onChange={(v) => set({ serviceFormat: v as ArtistFilters["serviceFormat"] })} options={[{ value: ANY, label: "On-site or remote" }, { value: "on_site", label: "On-site" }, { value: "remote", label: "Remote" }]} />
+      <FilterSelect id="f-event" label="Event type" value={f.eventType} onChange={(v) => set({ eventType: v })} options={[{ value: ANY, label: "Any event" }, ...EVENT_TYPE_OPTIONS]} />
+      <FilterSelect id="f-rating" label="Rating" value={f.minRating ? String(f.minRating) : ""} onChange={(v) => set({ minRating: (v ? Number(v) : 0) as ArtistSearchMinRating })} options={[{ value: ANY, label: "Any rating" }, { value: "3", label: "3.0 and above" }, { value: "4", label: "4.0 and above" }, { value: "4.5", label: "4.5 and above" }]} />
     </div>
   );
 }
@@ -92,17 +96,28 @@ function Chip({ children, onRemove }: { children: ReactNode; onRemove: () => voi
   );
 }
 
+const SORT_LABELS: Record<ArtistSearchSort, string> = {
+  best: "Best match",
+  rating: "Rating",
+  price_low: "Price: low to high",
+  price_high: "Price: high to low",
+  newest: "Newest",
+};
+
 export function ExplorePage() {
   usePageMeta("Explore artists & creative services", "Search and filter creative talent by category, city, price and availability across India.");
   const { query, navigate, pathname } = useRouter();
-  const { artists, reviews, loading, loadError, refresh } = useMarketplace();
-  const filters = useMemo(() => filtersFromQuery(query), [query]);
+  const online = useOnline();
+  const filters = useMemo(() => searchFiltersFromQuery(query), [query]);
   const [text, setText] = useState(filters.q);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const { facets } = useSearchFacets();
+  const search = useArtistSearch(useMemo(() => toSearchInput(filters), [filters]));
+  const cities = facets?.cities.length ? facets.cities.map((item) => item.city) : indianCities;
 
   useEffect(() => setText(filters.q), [filters.q]);
 
-  const set = (patch: Partial<ArtistFilters>) => navigate(`${pathname}${filtersToQuery({ ...filters, ...patch })}`, { replace: true });
+  const set = (patch: Partial<SearchFilters>) => navigate(`${pathname}${searchFiltersToQuery({ ...filters, ...patch })}`, { replace: true });
   const clearAll = () => {
     setText("");
     navigate(pathname, { replace: true });
@@ -112,8 +127,11 @@ export function ExplorePage() {
     set({ q: text.trim() });
   };
 
-  const results = useMemo(() => filterArtists(artists, reviews, filters), [artists, reviews, filters]);
-  const count = activeFilterCount(filters);
+  const count = activeSearchFilterCount(filters);
+  const total = search.approximateCount;
+  const totalLabel = total === null ? "" : total >= ARTIST_SEARCH_COUNT_CAP ? `${ARTIST_SEARCH_COUNT_CAP}+` : String(total);
+  const noun = total === 1 ? "artist" : "artists";
+  const filtered = count > 0 || Boolean(filters.q);
 
   return (
     <main id="main-content" className="page-container space-y-6 py-8 lg:py-10">
@@ -122,10 +140,16 @@ export function ExplorePage() {
         <p className="type-body text-ink-secondary">Search by name, craft, service or city. Every result has a portfolio and clear pricing or quotation terms.</p>
       </div>
 
+      {!online && (
+        <NoticeBanner tone="warning" title="You're offline">
+          {search.items.length ? "Showing the artists we loaded earlier. New searches will work when you're back online." : "Searching needs a connection. We'll try again when you're back online."}
+        </NoticeBanner>
+      )}
+
       <form onSubmit={onSearch} role="search" className="flex gap-2">
         <div className="relative flex-1">
           <MagnifyingGlass size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-secondary" aria-hidden />
-          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Artist name, service, style or city" aria-label="Search artists" className="h-11 pl-10" />
+          <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="Artist name, tagline or style" aria-label="Search artists" maxLength={80} className="h-11 pl-10" />
         </div>
         <Button type="submit" className="h-11">
           Search
@@ -143,14 +167,14 @@ export function ExplorePage() {
               <SheetTitle className="text-left">Filters</SheetTitle>
             </SheetHeader>
             <div className="py-4">
-              <FilterFields f={filters} set={set} />
+              <FilterFields f={filters} set={set} cities={cities} />
             </div>
             <SheetFooter className="sticky bottom-0 flex-row gap-2 bg-surface pt-2">
               <Button variant="outline" className="flex-1" onClick={clearAll}>
                 Clear all
               </Button>
               <Button className="flex-1" onClick={() => setSheetOpen(false)}>
-                Show {results.length} {results.length === 1 ? "artist" : "artists"}
+                {total === null ? "Show artists" : `Show ${totalLabel} ${noun}`}
               </Button>
             </SheetFooter>
           </SheetContent>
@@ -168,29 +192,27 @@ export function ExplorePage() {
                 </button>
               )}
             </div>
-            <FilterFields f={filters} set={set} />
+            <FilterFields f={filters} set={set} cities={cities} />
           </div>
         </aside>
 
         <section className="min-w-0 flex-1 space-y-4" aria-label="Results">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="type-body-sm text-ink-secondary" aria-live="polite">
-              {loading ? "Loading artists…" : `${results.length} ${results.length === 1 ? "artist" : "artists"}${filters.q ? ` for “${filters.q}”` : ""}`}
+              {search.loading ? "Loading artists…" : search.error ? "" : `${totalLabel} ${noun}${filters.q ? ` for “${filters.q}”` : ""}`}
             </p>
             <div className="flex items-center gap-2">
               <Label htmlFor="sort" className="type-body-sm text-ink-secondary">
                 Sort by
               </Label>
-              <Select value={filters.sort} onValueChange={(v) => set({ sort: v as ArtistSort })}>
+              <Select value={filters.sort} onValueChange={(v) => set({ sort: v as ArtistSearchSort })}>
                 <SelectTrigger id="sort" className="h-9 w-44">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="relevance">Relevance</SelectItem>
-                  <SelectItem value="recommended">Recommended</SelectItem>
-                  <SelectItem value="price_asc">Price: low to high</SelectItem>
-                  <SelectItem value="price_desc">Price: high to low</SelectItem>
-                  <SelectItem value="rating">Rating</SelectItem>
+                  {(Object.keys(SORT_LABELS) as ArtistSearchSort[]).map((value) => (
+                    <SelectItem key={value} value={value}>{SORT_LABELS[value]}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>
@@ -200,30 +222,38 @@ export function ExplorePage() {
             <div className="flex flex-wrap gap-2">
               {filters.category && <Chip onRemove={() => set({ category: "" })}>{categoryLabel(filters.category)}</Chip>}
               {filters.city && <Chip onRemove={() => set({ city: "" })}>{filters.city}</Chip>}
-              {filters.maxPrice && <Chip onRemove={() => set({ maxPrice: null })}>Up to ₹{filters.maxPrice.toLocaleString("en-IN")}</Chip>}
+              {filters.maxPriceInr && <Chip onRemove={() => set({ maxPriceInr: null })}>Up to ₹{filters.maxPriceInr.toLocaleString("en-IN")}</Chip>}
               {filters.availableOn && <Chip onRemove={() => set({ availableOn: "" })}>Free on {formatDate(filters.availableOn)}</Chip>}
-              {filters.minExperience > 0 && <Chip onRemove={() => set({ minExperience: 0 })}>{filters.minExperience}+ years</Chip>}
-              {filters.minRating > 0 && <Chip onRemove={() => set({ minRating: 0 })}>{filters.minRating}+ rating</Chip>}
-              {filters.format && <Chip onRemove={() => set({ format: "" })}>{filters.format === "solo" ? "Solo" : "Group"}</Chip>}
-              {filters.serviceFormat && <Chip onRemove={() => set({ serviceFormat: "" })}>{filters.serviceFormat === "remote" ? "Remote" : "On-site"}</Chip>}
+              {filters.eventType && <Chip onRemove={() => set({ eventType: "" })}>{EVENT_TYPE_OPTIONS.find((item) => item.value === filters.eventType)?.label ?? filters.eventType}</Chip>}
+              {filters.minRating > 0 && <Chip onRemove={() => set({ minRating: defaultSearchFilters.minRating })}>{filters.minRating}+ rating</Chip>}
             </div>
           )}
 
-          {loadError ? (
-            <ErrorState title="We couldn't load artists" description={loadError} onRetry={() => void refresh()} />
-          ) : loading ? (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+          {search.error && search.items.length === 0 ? (
+            <ErrorState title="We couldn't load artists" description={search.error} onRetry={search.retry} />
+          ) : search.loading ? (
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-busy="true">
               {Array.from({ length: 6 }).map((_, i) => (
                 <Skeleton key={i} className="h-80 rounded-xl" />
               ))}
             </div>
-          ) : results.length ? (
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {results.map((a) => (
-                <ArtistCard key={a.id} artist={a} />
-              ))}
-            </div>
-          ) : artists.length === 0 ? (
+          ) : search.items.length ? (
+            <>
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {search.items.map((a) => (
+                  <ArtistCard key={a.id} artist={a} />
+                ))}
+              </div>
+              {search.loadMoreError && <ErrorState title="We couldn't load more artists" description={search.loadMoreError} onRetry={search.loadMore} />}
+              {search.hasMore && !search.loadMoreError && (
+                <div className="flex justify-center">
+                  <Button variant="outline" onClick={search.loadMore} disabled={search.loadingMore || !online}>
+                    {search.loadingMore ? "Loading…" : "Show more artists"}
+                  </Button>
+                </div>
+              )}
+            </>
+          ) : !filtered ? (
             <EmptyState title="No artist profiles yet" description="Artists are still joining. Post a gig and artists will apply to you as they come on board." action={{ label: "Post a gig", to: "/client/gigs/new" }} />
           ) : (
             <EmptyState
@@ -234,7 +264,7 @@ export function ExplorePage() {
             />
           )}
 
-          {!loading && results.length > 0 && (
+          {!search.loading && search.items.length > 0 && (
             <div className="rounded-xl border border-line bg-surface-low p-5 text-center">
               <p className="type-body text-ink">Not finding the right fit?</p>
               <p className="type-body-sm text-ink-secondary">

@@ -300,6 +300,8 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     getMyArtistProfile: async () => rpc("getMyArtistProfile", {}),
     saveArtistProfile: async (patch) => rpc("saveArtistProfile", toServerProfilePatch(patch)),
     checkSlug: async (slug) => rpc<SlugAvailability>("checkSlug", { slug }),
+    searchArtists: async (input) => rpc("searchArtists", input),
+    getSearchFacets: async () => rpc("getSearchFacets", {}),
     getPublicArtist: async (slug, cursor) => {
       // Signed-out visitors take the cacheable address; the RPC action covers everything else.
       if (!cursor && !await tokenProvider()) {

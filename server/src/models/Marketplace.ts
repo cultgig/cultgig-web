@@ -116,6 +116,12 @@ const artistProfileSchema = new Schema({
   ratingAvg: { type: Number, min: 0, max: 5, default: 0 },
   ratingCount: { type: Number, min: 0, default: 0, validate: Number.isInteger },
   completedBookings: { type: Number, min: 0, default: 0, validate: Number.isInteger },
+  /**
+   * Cheapest and dearest active service, in paise. Denormalised so search can filter and sort on
+   * price with an index; null when there is no active service. See modules/search/pricing.ts.
+   */
+  minServicePricePaise: { type: Number, min: 0, default: null, validate: (value: number | null) => value === null || Number.isInteger(value) },
+  maxServicePricePaise: { type: Number, min: 0, default: null, validate: (value: number | null) => value === null || Number.isInteger(value) },
   responseStats: { type: responseStatsSchema, default: () => ({}) },
   /** Razorpay Route. Nothing about KYC or bank details is kept here, by design. */
   razorpayLinkedAccountId: { type: String, maxlength: 64, default: undefined, select: false },
@@ -125,6 +131,14 @@ artistProfileSchema.index({ userId: 1 }, { unique: true });
 artistProfileSchema.index({ slug: 1 }, { unique: true });
 artistProfileSchema.index({ razorpayLinkedAccountId: 1 }, { sparse: true });
 artistProfileSchema.index({ status: 1, _id: 1 });
+// A collection may hold one text index: extend this one, never add a second.
+artistProfileSchema.index(
+  { displayName: "text", tagline: "text", bio: "text" },
+  { name: "artistTextIndex", weights: { displayName: 10, tagline: 5, bio: 1 } },
+);
+artistProfileSchema.index({ status: 1, primaryCategory: 1, city: 1, ratingAvg: -1 });
+artistProfileSchema.index({ status: 1, city: 1, publishedAt: -1 });
+artistProfileSchema.index({ status: 1, minServicePricePaise: 1 });
 export const ArtistProfileModel = models.ArtistProfile ?? model("ArtistProfile", artistProfileSchema, "artistProfiles");
 
 const slugReservationSchema = new Schema({
@@ -208,6 +222,8 @@ const blockedDateSchema = new Schema({
 }, timestamped);
 blockedDateSchema.index({ artistId: 1, date: 1, reason: 1, bookingId: 1 }, { unique: true });
 blockedDateSchema.index({ bookingId: 1 }, { sparse: true });
+// "Who is blocked on this day?" for artist search. The index above leads with artistId.
+blockedDateSchema.index({ date: 1, artistId: 1 });
 export const BlockedDateModel = models.BlockedDate ?? model("BlockedDate", blockedDateSchema, "blockedDates");
 
 const gigSchema = new Schema({

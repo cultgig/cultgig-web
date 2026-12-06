@@ -13,7 +13,7 @@ import { createFakeAuthSession, seedUser, startTestDatabase, stopTestDatabase } 
  */
 const ACCESS = {
   anyone: [
-    "getPublicArtist", "getPublicArtistProfile", "getPublicAvailability", "getSessionUser", "snapshot",
+    "getPublicArtist", "getPublicArtistProfile", "getPublicAvailability", "getSearchFacets", "getSessionUser", "searchArtists", "snapshot",
   ],
   signedIn: [
     "acceptTerms", "addRole", "createSupportTicket", "deleteAccount", "exportMyData", "listNotifications",

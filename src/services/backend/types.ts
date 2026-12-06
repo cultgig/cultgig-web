@@ -1,5 +1,6 @@
 import type { ChecklistItem, NextAction } from "../../domain/dashboard";
 import type { AdminApi } from "./adminTypes";
+import type { SearchArtistsInput, SearchArtistsResult, SearchFacets } from "../../domain/artistSearch";
 import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
 import type { BookingActionFlags } from "../../domain/bookings";
@@ -622,6 +623,10 @@ export interface MarketplaceApi {
   updateArtistProfile(patch: ArtistProfilePatch): Promise<void>;
   checkSlug(slug: string): Promise<SlugAvailability>;
   getPublicArtist(slug: string, cursor?: { createdAt: string; id: string }): Promise<PublicArtistResult>;
+  /** Server-side, cursor-paginated artist discovery. Returns public cards only. */
+  searchArtists(input: SearchArtistsInput): Promise<SearchArtistsResult>;
+  /** Category counts, top cities and the price range for the filters. Cached on the server. */
+  getSearchFacets(): Promise<SearchFacets>;
   listMyServices(): Promise<ManagedService[]>;
   createService(input: ServiceInput): Promise<ManagedService>;
   updateService(serviceId: string, patch: Partial<ServiceInput>): Promise<ManagedService>;

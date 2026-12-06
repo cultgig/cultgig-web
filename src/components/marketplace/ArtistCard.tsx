@@ -1,13 +1,14 @@
 import { BookmarkSimple, MapPin } from "@phosphor-icons/react";
-import { DemoBadge } from "@/components/shared/StatusBadge";
 import { RatingStars, UserAvatar } from "@/components/shared/primitives";
 import { SafeImage } from "@/components/shared/SafeImage";
 import { getCategory } from "@/data/categories";
-import { formatInr } from "@/domain/money";
+import type { ArtistCardDto } from "@/domain/artistSearch";
+import { formatInr, formatPaise } from "@/domain/money";
+import { mediaUrl } from "@/domain/mediaUrl";
+import { appConfig } from "@/config/env";
 import { Link, useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { useMarketplace } from "@/state/MarketplaceContext";
-import { artistRating } from "@/state/selectors";
 import type { ArtistProfile } from "@/types/marketplace";
 
 export function priceLabel(artist: Pick<ArtistProfile, "pricingMode" | "startingPriceInr" | "priceMaxInr">): string {
@@ -48,42 +49,57 @@ export function SaveArtistButton({ artistId, className, withLabel = false }: { a
   );
 }
 
-export function ArtistCard({ artist }: { artist: ArtistProfile }) {
-  const { reviews } = useMarketplace();
+/** A card shows a public ID (Cloudinary) or, in demo mode, a plain image address. */
+function cardImage(publicId: string): string {
+  if (!publicId) return "";
+  if (/^https?:\/\//.test(publicId)) return publicId;
+  try {
+    return mediaUrl(publicId, { kind: "image", w: 640 }, appConfig.cloudinaryCloudName);
+  } catch {
+    return "";
+  }
+}
+
+export function fromPriceLabel(fromPricePaise: number | null): string {
+  return fromPricePaise === null ? "Quote on request" : `From ${formatPaise(fromPricePaise)}`;
+}
+
+export function ArtistCard({ artist }: { artist: ArtistCardDto }) {
   const category = getCategory(artist.primaryCategory);
-  const rating = artistRating(reviews, artist.id);
-  const featured = artist.portfolio.find((p) => p.featured && p.type === "image") ?? artist.portfolio.find((p) => p.type === "image");
-  const cover = featured?.mediaUrl ?? artist.coverUrl;
   return (
     <article className="group relative flex flex-col overflow-hidden rounded-xl border border-line bg-surface transition-colors hover:border-line-strong has-[a:focus-visible]:outline has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-line-focus">
       <div className="relative aspect-[4/3] overflow-hidden bg-surface-container">
-        <SafeImage src={cover} alt={featured?.title ?? artist.coverAlt} width={640} height={480} className="size-full object-cover transition-transform duration-enter group-hover:scale-[1.02]" />
+        <SafeImage src={cardImage(artist.coverPublicId)} alt={`${artist.displayName}, ${category?.label ?? "portfolio"}`} width={640} height={480} className="size-full object-cover transition-transform duration-enter group-hover:scale-[1.02]" />
         <div className="absolute right-3 top-3 z-10">
           <SaveArtistButton artistId={artist.id} />
         </div>
-        {artist.isSample && <DemoBadge className="absolute left-3 top-3" />}
       </div>
       <div className="flex flex-1 flex-col gap-3 p-5">
         <div className="flex items-center gap-3">
-          <UserAvatar name={artist.displayName} src={artist.avatarUrl} className="size-9" />
+          <UserAvatar name={artist.displayName} src={cardImage(artist.avatarPublicId)} className="size-9" />
           <div className="min-w-0">
             <h3 className="truncate type-h4 text-ink-strong">
               <Link to={`/artists/${artist.slug}`} className="after:absolute after:inset-0 focus-visible:outline-none">
                 {artist.displayName}
               </Link>
             </h3>
-            <p className="truncate type-caption text-ink-secondary">
-              {category?.label ?? "Creative professional"}, {artist.artistFormat === "group" ? "Group" : "Solo"}
-            </p>
+            <p className="truncate type-caption text-ink-secondary">{category?.label ?? "Creative professional"}</p>
           </div>
         </div>
-        <p className="line-clamp-2 type-body-sm text-ink-secondary">{artist.tagline}</p>
+        {artist.specialtyChips.length > 0 && (
+          <ul className="flex flex-wrap gap-1.5" aria-label="Specialties">
+            {artist.specialtyChips.map((chip) => (
+              <li key={chip} className="rounded-full bg-surface-container px-2.5 py-0.5 type-caption text-ink-secondary">{chip}</li>
+            ))}
+          </ul>
+        )}
         <p className="inline-flex items-center gap-1.5 type-caption text-ink-secondary">
-          <MapPin size={14} className="shrink-0" aria-hidden /> {artist.city}, {artist.experienceYears} yrs experience
+          <MapPin size={14} className="shrink-0" aria-hidden /> {artist.city}
+          <span aria-hidden>·</span> {artist.responseLabel}
         </p>
         <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-          <p className="figure type-label text-ink-strong">{priceLabel(artist)}</p>
-          {rating ? <RatingStars value={rating.average} count={rating.count} /> : <span className="type-caption text-ink-secondary">No reviews yet</span>}
+          <p className="figure type-label text-ink-strong">{fromPriceLabel(artist.fromPricePaise)}</p>
+          {artist.ratingCount > 0 ? <RatingStars value={artist.ratingAvg} count={artist.ratingCount} /> : <span className="type-caption text-ink-secondary">No reviews yet</span>}
         </div>
       </div>
     </article>

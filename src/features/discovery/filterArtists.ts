@@ -1,3 +1,8 @@
+/**
+ * DEMO MODE ONLY. Browser-side artist filtering over the demo database's in-memory directory
+ * (see demoBackend.searchArtists). The production path never calls this: real discovery is the
+ * server's `searchArtists` action, because the snapshot no longer carries an artist directory.
+ */
 import { categoryLabel } from "@/data/categories";
 import type { ArtistFormat, ArtistProfile, CategorySlug, Review, WorkingMode } from "@/types/marketplace";
 

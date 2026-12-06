@@ -14,6 +14,16 @@ async function syncIndexes(): Promise<void> {
       const code = (error as { codeName?: string }).codeName;
       if (code !== "IndexNotFound" && code !== "NamespaceNotFound") throw error;
     });
+    // A collection may hold one text index. If an older one exists under another name, drop it so
+    // "artistTextIndex" (name, tagline and bio, weighted) replaces it instead of clashing with it.
+    const profiles = mongoose.connection.collection("artistProfiles");
+    const existing = await profiles.indexes().catch(() => []);
+    for (const index of existing) {
+      if (index.name && index.name !== "artistTextIndex" && Object.values(index.key ?? {}).includes("text")) {
+        await profiles.dropIndex(index.name);
+        process.stdout.write(`Dropped old text index ${index.name} on artistProfiles\n`);
+      }
+    }
     for (const model of indexModels) {
       await model.createIndexes();
       process.stdout.write(`Created indexes for ${model.collection.collectionName}\n`);

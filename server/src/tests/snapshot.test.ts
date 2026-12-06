@@ -185,7 +185,8 @@ describe("marketplace snapshot visibility", () => {
     const snapshot = await buildSnapshot("artist-a");
 
     expect(snapshot.viewer?.id).toBe("artist-a");
-    expect(snapshot.artists.map((artist) => artist.displayName)).toContain("Artist B");
+    // No artist directory: only the viewer's own profile, never other artists' profiles.
+    expect(snapshot.artists.map((artist) => artist.displayName)).toEqual(["Artist A"]);
     expect(snapshot.gigs.map((gig) => gig.title)).toEqual(["Public gig"]);
     expect(snapshot.applications.map((application) => application.message)).toEqual(["Application from A"]);
     expect(snapshot.conversations).toHaveLength(1);
@@ -215,23 +216,33 @@ describe("marketplace snapshot visibility", () => {
     const snapshot = await buildSnapshot(null);
 
     expect(snapshot.viewer).toBeNull();
-    expect(snapshot.artists.map((artist) => artist.displayName)).toEqual(expect.arrayContaining(["Artist A", "Artist B"]));
+    // Published artists are found through searchArtists, not the snapshot.
+    expect(snapshot.artists).toEqual([]);
+    expect(snapshot.reviews).toEqual([]);
     expect(snapshot.gigs.map((gig) => gig.title)).toEqual(["Public gig"]);
     expect(snapshot.applications).toEqual([]);
     expect(snapshot.conversations).toEqual([]);
     expect(snapshot.bookings).toEqual([]);
     expect(snapshot.notifications).toEqual([]);
     expect(snapshot.unreadNotificationCount).toBe(0);
-    expect(snapshot.artists.find((artist) => artist.displayName === "Artist A")?.portfolio[0]).toMatchObject({
-      posterUrl: "https://res.cloudinary.com/test/video/upload/so_0,f_jpg,w_640/cultgig/test/artist-a/video.jpg",
-      durationSec: 20,
-    });
-    expect(snapshot.artists.find((artist) => artist.displayName === "Artist A")?.portfolio[0]).not.toHaveProperty("publicId");
-    expect(snapshot.artists.find((artist) => artist.displayName === "Artist A")?.portfolio[0]).not.toHaveProperty("bytes");
 
     const serialized = JSON.stringify(snapshot);
     expect(serialized).not.toContain("artist-a@example.test");
     expect(serialized).not.toContain("artist-b@example.test");
+  });
+
+  it("carries no artist directory for a client, however many artists are published", async () => {
+    await seedMarketplace();
+    await seedUser({ clerkUserId: "directory-client", email: "directory-client@example.test", roles: ["client"] });
+    const clientSnapshot = await buildSnapshot("directory-client", { role: "client" });
+    expect(clientSnapshot.artists).toEqual([]);
+    expect(clientSnapshot.reviews).toEqual([]);
+    expect(clientSnapshot.myArtistProfile).toBeNull();
+    // An artist's snapshot holds their own profile alone, so it can't grow with the number of artists.
+    const artistSnapshot = await buildSnapshot("artist-b", { role: "artist" });
+    expect(artistSnapshot.artists.map((artist) => artist.displayName)).toEqual(["Artist B"]);
+    const serialized = JSON.stringify(artistSnapshot);
+    expect(serialized).not.toContain("Artist A\"");
   });
 
   it("bounds snapshot pages, scopes them by role, and supports sinceVersion", async () => {
