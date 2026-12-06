@@ -152,7 +152,7 @@ import { createSupportTicket, listSupportTickets, setSupportTicketStatus, suppor
 import { SUPPORT_TICKET_STATUSES } from "../models/Marketplace";
 import { getArtistDashboard } from "../modules/dashboard/actions";
 import { getSearchFacets, searchArtists, searchArtistsInput } from "../modules/search/artistSearch";
-import { listMyReviews, replyToReview, reportReview, submitReview } from "../modules/reviews/actions";
+import { listMyClientReviews, listMyReviews, replyToReview, reportReview, submitReview } from "../modules/reviews/actions";
 
 export type RpcRole = MarketplaceRole | "admin" | "public";
 
@@ -1754,6 +1754,14 @@ const actions = [
     input: actionObject({ cursor: actionObject({ createdAt: z.string().datetime(), id: objectId }).optional() }),
     async handler(context, input) {
       return listMyReviews(requireUser(context), input.cursor);
+    },
+  }),
+  defineAction({
+    name: "listMyClientReviews",
+    roles: ["client"],
+    input: actionObject({ cursor: actionObject({ createdAt: z.string().datetime(), id: objectId }).optional() }),
+    async handler(context, input) {
+      return listMyClientReviews(requireUser(context), input.cursor);
     },
   }),
   defineAction({

@@ -213,6 +213,7 @@ const ATTEMPTS: Record<string, Attempt[]> = {
   markNotificationRead: [attempt((v) => ({ notificationId: v.notification }))],
   submitReview: [attempt((v) => ({ bookingId: v.booking, rating: 1, text: "Not my booking" }))],
   listMyReviews: [attempt((v) => ({ cursor: cursorAt(v.review) }), 200)],
+  listMyClientReviews: [attempt((v) => ({ cursor: cursorAt(v.review) }), 200)],
   replyToReview: [attempt((v) => ({ reviewId: v.review, text: "Taken over" }))],
   reportReview: [attempt((v) => ({ reviewId: v.review, reason: "Not my review" }))],
   report: [

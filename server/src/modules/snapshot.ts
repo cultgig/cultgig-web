@@ -813,6 +813,8 @@ export async function buildSnapshot(
       artistProfileId: idOf(artistProfile._id),
       ratings: { overall: rating, professionalism: rating, communication: rating, quality: rating, punctuality: rating },
       text: stringOf(review.text),
+      reply: stringOf(review.artistReply),
+      repliedAt: review.artistRepliedAt ? iso(review.artistRepliedAt) : undefined,
       status,
       isSample: false,
       createdAt: iso(review.createdAt),

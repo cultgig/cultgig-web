@@ -497,6 +497,7 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     getEmailQuota: async () => rpc("getEmailQuota", {}),
     submitReview: async (bookingId, rating, text) => rpc("submitReview", { bookingId, rating, text }),
     listMyReviews: async (cursor) => rpc("listMyReviews", { cursor }),
+    listMyClientReviews: async (cursor) => rpc("listMyClientReviews", { cursor }),
     replyToReview: async (reviewId, text) => rpc("replyToReview", { reviewId, text }),
     reportReview: async (reviewId, reason) => {
       await rpc("reportReview", { reviewId, reason });

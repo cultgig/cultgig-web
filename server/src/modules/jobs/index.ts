@@ -9,6 +9,7 @@ import {
   processPendingNotificationEmails,
   queueDailyGigMatchDigests,
   queueDueEventReminders,
+  queueDueReviewReminders,
 } from "../notifications";
 import { processPayouts } from "../payouts/release";
 import { defaultPaymentGateway, type RazorpayGateway } from "../payments/gateway";
@@ -31,6 +32,7 @@ export const JOB_STEPS = [
   "payoutsReleasable",
   "payoutsProcessed",
   "eventReminders",
+  "reviewReminders",
   "inquiriesExpired",
   "gigMatchDigests",
   "mediaRemoved",
@@ -76,6 +78,7 @@ export async function runDueJobs(now = new Date(), dependencies: JobDependencies
     payoutsReleasable: releaseDuePayouts,
     payoutsProcessed: (at) => processPayouts(at, dependencies.payments === undefined ? defaultPaymentGateway() : dependencies.payments),
     eventReminders: queueDueEventReminders,
+    reviewReminders: queueDueReviewReminders,
     inquiriesExpired: expireInquiries,
     gigMatchDigests: sendDailyGigDigest,
     paymentsReconciled: (at) => reconcilePayments(at, dependencies.payments === undefined ? defaultPaymentGateway() : dependencies.payments),

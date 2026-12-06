@@ -73,7 +73,14 @@ async function reportableTarget(viewer: Types.ObjectId, targetType: ReportTarget
     : targetType === "gig"
       ? await GigModel.exists({ _id: id, status: trusted({ $ne: "draft" }), clientId: notMine })
       : targetType === "review"
-        ? await ReviewModel.exists({ _id: id, status: trusted({ $in: SHOWN_REVIEW_STATUSES }), clientId: notMine })
+        ? await ReviewModel.exists({
+          _id: id,
+          status: trusted({ $in: SHOWN_REVIEW_STATUSES }),
+          $or: [
+            { clientId: notMine },
+            { clientId: viewer, artistId: trusted({ $ne: viewer }), artistReply: trusted({ $ne: "" }) },
+          ],
+        })
         : await reportableMessage(viewer, id);
   if (!found) throw missing();
   return id;

@@ -58,6 +58,7 @@ export const workspaceNav: Record<MarketplaceRole, WorkspaceNavItem[]> = {
     { label: "Bookings", path: "/client/bookings", icon: CalendarCheck, mobile: true },
     { label: "Payments", path: "/client/payments", icon: Receipt },
     { label: "Saved artists", path: "/client/saved", icon: BookmarkSimple },
+    { label: "Reviews", path: "/client/reviews", icon: Star },
     { label: "Applications", path: "/client/applications", icon: UsersThree },
     { label: "Notifications", path: "/notifications", icon: Bell, badge: "notifications" },
     { label: "Settings", path: "/settings", icon: Gear },

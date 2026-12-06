@@ -13,7 +13,7 @@ import {
   SHOWN_REVIEW_STATUSES,
   type RatingTotals,
 } from "../../../../src/domain/reviews";
-import type { ArtistReviewsPage, MyReview, ReviewCursor } from "../../../../src/services/backend/types";
+import type { ArtistReviewsPage, ClientReviewPage, MyReview, ReviewCursor } from "../../../../src/services/backend/types";
 import { DomainError } from "../../lib/errors";
 import type { AuthenticatedUser } from "../../middleware/auth";
 import { ArtistProfileModel, BookingModel, ReportModel, ReviewModel } from "../../models/Marketplace";
@@ -127,6 +127,56 @@ export async function listMyReviews(user: AuthenticatedUser, cursor?: ReviewCurs
     ratingCount: profile?.ratingCount ?? 0,
     items: page.map(toMyReview),
     nextCursor: rows.length > page.length && last ? { createdAt: last.createdAt.toISOString(), id: String(last._id) } : null,
+  };
+}
+
+export async function listMyClientReviews(user: AuthenticatedUser, cursor?: ReviewCursor): Promise<ClientReviewPage> {
+  const clientId = new Types.ObjectId(user.id);
+  const rows = await ReviewModel.find({
+    clientId,
+    status: trusted({ $in: SHOWN_REVIEW_STATUSES }),
+    ...reviewsAfter(cursor),
+  })
+    .select("bookingId artistId rating text artistReply artistRepliedAt createdAt")
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(REVIEW_PAGE_SIZE + 1)
+    .lean<{
+      _id: Types.ObjectId;
+      bookingId: Types.ObjectId;
+      artistId: Types.ObjectId;
+      rating: number;
+      text: string;
+      artistReply: string;
+      artistRepliedAt: Date | null;
+      createdAt: Date;
+    }[]>()
+    .exec();
+  const page = rows.slice(0, REVIEW_PAGE_SIZE);
+  const artistIds = [...new Set(page.map((row) => String(row.artistId)))].map((id) => new Types.ObjectId(id));
+  const profiles = await ArtistProfileModel.find({ userId: trusted({ $in: artistIds }) })
+    .select("userId displayName slug")
+    .lean<{ userId: Types.ObjectId; displayName: string; slug: string }[]>()
+    .exec();
+  const profilesByUserId = new Map(profiles.map((profile) => [String(profile.userId), profile]));
+  const last = page.at(-1);
+  return {
+    items: page.map((row) => {
+      const profile = profilesByUserId.get(String(row.artistId));
+      return {
+        id: String(row._id),
+        bookingId: String(row.bookingId),
+        artistName: profile?.displayName ?? "Artist",
+        artistSlug: profile?.slug ?? "",
+        rating: row.rating,
+        text: row.text,
+        reply: row.artistReply,
+        repliedAt: row.artistRepliedAt?.toISOString() ?? null,
+        createdAt: row.createdAt.toISOString(),
+      };
+    }),
+    nextCursor: rows.length > page.length && last
+      ? { createdAt: last.createdAt.toISOString(), id: String(last._id) }
+      : null,
   };
 }
 

@@ -110,6 +110,8 @@ import type {
   ArtistProfilePatch,
   ArtistAvailability,
   ArtistAvailabilityRules,
+  ClientReview,
+  ClientReviewPage,
   ArtistGig,
   ArtistInquiry,
   ChatConversationListItem,
@@ -3409,6 +3411,39 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       };
     },
 
+    async listMyClientReviews(cursor) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer?.roles.includes("client")) throw new DomainError("forbidden", "Switch to your client account to see your reviews.");
+      const mine = db.reviews
+        .filter((review) => review.reviewerUserId === viewer.id && review.status !== "removed")
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+      const rest = cursor
+        ? mine.filter((review) => review.createdAt < cursor.createdAt || (review.createdAt === cursor.createdAt && review.id < cursor.id))
+        : mine;
+      const page = rest.slice(0, REVIEW_PAGE_SIZE);
+      const items: ClientReview[] = page.map((review) => {
+        const artist = db.artistProfiles.find((profile) => profile.id === review.artistProfileId);
+        return {
+          id: review.id,
+          bookingId: review.bookingId,
+          artistName: artist?.displayName ?? "Artist",
+          artistSlug: artist?.slug ?? "",
+          rating: review.ratings.overall,
+          text: review.text,
+          reply: review.reply ?? "",
+          repliedAt: review.repliedAt ?? null,
+          createdAt: review.createdAt,
+        };
+      });
+      const last = page.at(-1);
+      const result: ClientReviewPage = {
+        items,
+        nextCursor: rest.length > page.length && last ? { createdAt: last.createdAt, id: last.id } : null,
+      };
+      return result;
+    },
+
     async replyToReview(reviewId, text) {
       return mutate((db, viewer) => {
         const review = ownDemoReview(db, reviewId, viewer);
@@ -3438,10 +3473,18 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     async report({ targetType, targetId, reason, details }) {
       mutate((db, viewer) => {
         if (!reason.trim()) throw new DomainError("invalid_input", "Choose a reason for the report.");
+        if (targetType === "review") {
+          const review = db.reviews.find((item) => item.id === targetId && item.status !== "removed");
+          const canReportReview = review && (
+            review.reviewerUserId !== viewer.id
+            || (review.reply?.trim() && review.artistProfileId !== db.artistProfiles.find((artist) => artist.ownerUserId === viewer.id)?.id)
+          );
+          if (!canReportReview) throw new DomainError("not_found", "We couldn't find what you're trying to report.");
+        }
         db.reports.unshift({ id: id("report"), reporterUserId: viewer.id, targetType, targetId, reason: clean(reason, 120), details: clean(details, 2000), status: "open", createdAt: now() });
         if (targetType === "review") {
           const review = db.reviews.find((r) => r.id === targetId);
-          if (review && review.status === "published") review.status = "reported";
+          if (review && review.reviewerUserId !== viewer.id && review.status === "published") review.status = "reported";
         }
         audit(db, viewer.id, "report.created", targetType, targetId, reason);
       });

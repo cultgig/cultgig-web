@@ -1,4 +1,4 @@
-import { Briefcase, CalendarCheck, ChatCircleText, MagnifyingGlass, Plus } from "@phosphor-icons/react";
+import { Briefcase, CalendarCheck, ChatCircleText, MagnifyingGlass, Plus, Star } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { ArtistCard } from "@/components/marketplace/ArtistCard";
 import { artistToCard } from "@/features/discovery/cardDto";
@@ -31,6 +31,9 @@ export default function ClientDashboardPage() {
   const saved = artists.filter((a) => savedArtistIds.includes(a.id)).slice(0, 3);
   const unread = totalUnreadMessages(conversations.filter((c) => c.clientUserId === viewer.id), viewer.id);
   const needsCompletion = myBookings.filter((b) => b.status === "completion_pending");
+  const myReviews = reviews.filter((review) => review.reviewerUserId === viewer.id);
+  const reviewedBookingIds = new Set(myReviews.map((review) => review.bookingId));
+  const bookingToReview = myBookings.find((booking) => booking.status === "completed" && !reviewedBookingIds.has(booking.id));
 
   return (
     <div className="space-y-6">
@@ -53,6 +56,11 @@ export default function ClientDashboardPage() {
       {needsCompletion.length > 0 && (
         <NoticeBanner title="Confirm completed work">
           {needsCompletion[0].artistName} marked “{needsCompletion[0].title}” as delivered. <Link to={`/bookings/${needsCompletion[0].id}`} className="font-medium text-brand underline decoration-brand/30 underline-offset-4 hover:decoration-brand">Confirm completion</Link>
+        </NoticeBanner>
+      )}
+      {bookingToReview && (
+        <NoticeBanner title="How did it go?">
+          Share your experience with {bookingToReview.artistName}. <Link to={`/bookings/${bookingToReview.id}#booking-review`} className="font-medium text-brand underline decoration-brand/30 underline-offset-4 hover:decoration-brand">Leave a review</Link>
         </NoticeBanner>
       )}
 
@@ -104,6 +112,21 @@ export default function ClientDashboardPage() {
           <EmptyState compact title="No saved artists" description="Tap the bookmark on any artist to build a shortlist." action={{ label: "Explore artists", to: "/explore" }} />
         )}
       </SectionCard>
+
+      {myReviews.length > 0 && (
+        <SectionCard
+          title="Your latest review"
+          actions={<Link to="/client/reviews" className="type-label text-brand touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">All reviews</Link>}
+        >
+          <div className="flex items-start gap-3">
+            <Star size={18} weight="fill" className="mt-0.5 shrink-0 text-brand-tertiary" aria-hidden />
+            <div className="min-w-0">
+              <p className="type-label text-ink">{myReviews[0]?.ratings.overall}/5 · {myReviews[0]?.text}</p>
+              {myReviews[0]?.reply && <p className="mt-1 type-body-sm text-ink-secondary">The artist replied: {myReviews[0].reply}</p>}
+            </div>
+          </div>
+        </SectionCard>
+      )}
 
       {unread > 0 && (
         <Button asChild variant="outline"><Link to="/messages"><ChatCircleText aria-hidden /> {unread} unread {unread === 1 ? "message" : "messages"}</Link></Button>

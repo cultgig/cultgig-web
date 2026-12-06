@@ -285,6 +285,23 @@ export interface ArtistReviewsPage {
   nextCursor: ReviewCursor | null;
 }
 
+export interface ClientReview {
+  id: string;
+  bookingId: string;
+  artistName: string;
+  artistSlug: string;
+  rating: number;
+  text: string;
+  reply: string;
+  repliedAt: string | null;
+  createdAt: string;
+}
+
+export interface ClientReviewPage {
+  items: ClientReview[];
+  nextCursor: ReviewCursor | null;
+}
+
 export type PublicArtistProfile = Omit<
   ArtistProfile,
   | "ownerUserId"
@@ -852,6 +869,7 @@ export interface MarketplaceApi {
   // Trust & safety
   submitReview(bookingId: string, rating: number, text: string): Promise<{ reviewId: string; masked: boolean }>;
   listMyReviews(cursor?: ReviewCursor): Promise<ArtistReviewsPage>;
+  listMyClientReviews(cursor?: ReviewCursor): Promise<ClientReviewPage>;
   replyToReview(reviewId: string, text: string): Promise<MyReview>;
   reportReview(reviewId: string, reason: string): Promise<void>;
   report(params: { targetType: ReportTargetType; targetId: string; reason: string; details: string }): Promise<void>;

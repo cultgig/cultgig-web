@@ -6,9 +6,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { BookingStatusBadge, DemoBadge, PaymentStatusBadge } from "@/components/shared/StatusBadge";
-import { DefinitionList, PageHeader, RatingInput, RatingStars, SectionCard, UserAvatar } from "@/components/shared/primitives";
+import { DefinitionList, Field, PageHeader, RatingInput, RatingStars, SectionCard, UserAvatar } from "@/components/shared/primitives";
 import { ErrorState, ListSkeleton, NotFoundState } from "@/components/shared/states";
 import { DisputeForm } from "@/features/disputes/DisputeForm";
+import { ArtistReply } from "@/features/reviews/ArtistReply";
 import { canPayOnline, isDemoMode } from "@/config/env";
 import { BOOKING_HAPPY_PATH, BOOKING_STATUS_LABELS, isOfferStage, nextBookingStep } from "@/domain/bookings";
 import { ARTIST_CANCEL_WARNING, ARTIST_STRIKE_LIMIT, ARTIST_STRIKE_WINDOW_DAYS } from "@/domain/cancellation";
@@ -82,6 +83,7 @@ function ReviewForm({ bookingId, artistName }: { bookingId: string; artistName: 
   const [error, setError] = useState("");
   const submit = async () => {
     if (rating === 0) return setError("Choose a star rating.");
+    if (text.trim().length < 20) return setError("Write at least 20 characters so your review is useful to other clients.");
     setError("");
     await run((b) => b.market.submitReview(bookingId, rating, text), { success: "Thanks, your review is published" });
   };
@@ -89,7 +91,22 @@ function ReviewForm({ bookingId, artistName }: { bookingId: string; artistName: 
     <SectionCard title={`Review ${artistName}`} description="Only clients with a completed booking can leave a review. It appears on the artist's profile as a verified booking.">
       <div className="space-y-3">
         <RatingInput id="rate-overall" label="Rating" value={rating} onChange={setRating} />
-        <Textarea rows={4} maxLength={REVIEW_TEXT_MAX} value={text} onChange={(event) => setText(event.target.value)} aria-label="Written feedback" placeholder="What went well? What should other clients know?" />
+        <Field
+          id="review-text"
+          label="Your review"
+          hint="What was it like working with them? What should other clients know? Once submitted, a review can't be edited or deleted. After 24 hours, it's final."
+        >
+          <Textarea
+            id="review-text"
+            rows={4}
+            minLength={20}
+            maxLength={REVIEW_TEXT_MAX}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="What was it like working with them? What should other clients know?"
+          />
+          <p className="type-caption text-ink-secondary">{text.length}/{REVIEW_TEXT_MAX}</p>
+        </Field>
         {error && <p role="alert" className="type-caption text-status-error">{error}</p>}
         <Button onClick={() => void submit()}>
           <Star aria-hidden /> Publish review
@@ -453,6 +470,10 @@ export function BookingDetailPage({ bookingId }: { bookingId: string }) {
             <SectionCard title={role === "client" ? "Your review" : "Client's review"}>
               <RatingStars value={existingReview.ratings.overall} />
               <p className="mt-2 type-body text-ink-secondary">{existingReview.text}</p>
+              {role === "client" && existingReview.text.includes("••••") && (
+                <p className="mt-2 type-caption text-ink-secondary">Contact details were hidden to protect your privacy.</p>
+              )}
+              {role === "client" && <ArtistReply name={other} reply={existingReview.reply ?? ""} />}
             </SectionCard>
           )}
         </div>

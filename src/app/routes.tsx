@@ -59,6 +59,7 @@ const ClientGigDetail = lazy(() => import("@/pages/client/ClientGigDetailPage"))
 const ClientApplications = lazy(() => import("@/pages/client/ClientApplicationsPage"));
 const ClientSettingsProfile = lazy(() => import("@/pages/client/ClientSettingsProfilePage"));
 const ClientPayments = lazy(() => import("@/pages/client/ClientPaymentsPage"));
+const ClientReviews = lazy(() => import("@/pages/client/ClientReviewsPage"));
 const PaymentReceiptPage = lazy(() => import("@/pages/client/PaymentReceiptPage"));
 
 const Messages = lazy(() => import("@/pages/shared/MessagesPage"));
@@ -163,6 +164,7 @@ const routes: RouteDef[] = [
   { path: "/client/applications", layout: "workspace", render: () => client(<ClientApplications />) },
   { path: "/client/bookings", layout: "workspace", render: () => client(<BookingsList role="client" />) },
   { path: "/client/payments", layout: "workspace", render: () => client(<ClientPayments />) },
+  { path: "/client/reviews", layout: "workspace", render: () => client(<ClientReviews />) },
   { path: "/client/payments/:bookingId/receipt", layout: "bare", render: (p) => client(<PaymentReceiptPage bookingId={p.bookingId ?? ""} />) },
 
   // Shared signed-in areas (role-agnostic, use the active role's shell)
