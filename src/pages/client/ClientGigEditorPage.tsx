@@ -435,7 +435,7 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
                 <Input id="gig-budget-max" type="number" min={500} step={1} {...form.register("budgetMaxPaise", { setValueAs: (value: string) => value === "" ? undefined : Math.round(Number(value) * 100) })} />
               </Field>
             </div>
-            {facetRange && <p className="rounded-lg bg-surface-muted p-3 type-body-sm text-ink-secondary">Artists in {values?.city} charging in {categoryLabel(values?.category ?? "music-and-bands")}: {rupees(facetRange.minPaise)}–{rupees(facetRange.maxPaise)}.</p>}
+            {facetRange && <p className="rounded-lg bg-surface-low p-3 type-body-sm text-ink-secondary">Artists in {values?.city} charging in {categoryLabel(values?.category ?? "music-and-bands")}: {rupees(facetRange.minPaise)}–{rupees(facetRange.maxPaise)}.</p>}
             {budgetIsLow && <p className="rounded-lg bg-status-warning-soft p-3 type-body-sm text-status-warning">This is below the 25th percentile for artists in this category and city. You may receive fewer applications.</p>}
             {facetError && <p className="type-body-sm text-ink-secondary">{facetError}</p>}
             <p className="rounded-lg border border-line p-3 type-body-sm text-ink-secondary">
