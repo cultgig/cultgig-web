@@ -160,14 +160,21 @@ describe("artist profile as the client's decision screen", () => {
         reviews: { items: profile().reviews.items, nextCursor: { createdAt: "2026-11-01T00:00:00.000Z", id: "r1" } },
       }));
     });
-    const morePortfolio = vi.spyOn(backend.market, "morePortfolio").mockResolvedValue({ items: [{ id: "p3", kind: "image", title: "Stage shot", caption: "", publicId: "", url: "https://example.test/i.jpg", posterUrl: "", durationSec: null }], nextCursor: null });
-    const moreReviews = vi.spyOn(backend.market, "moreReviews").mockResolvedValue({ items: [{ id: "r2", rating: 4, text: "Great energy", artistReply: "", createdAt: "2026-10-01T00:00:00.000Z" }], nextCursor: null });
+    const more = vi.spyOn(backend.market, "getPublicArtistProfile");
+    more.mockImplementation((async (_slug: string, page?: { portfolioCursor?: unknown; reviewCursor?: unknown }) => {
+      if (page?.portfolioCursor) return { portfolio: { items: [{ id: "p3", kind: "image", title: "Stage shot", caption: "", publicId: "", url: "https://example.test/i.jpg", posterUrl: "", durationSec: null }], nextCursor: null } };
+      if (page?.reviewCursor) return { reviews: { items: [{ id: "r2", rating: 4, text: "Great energy", artistReply: "", createdAt: "2026-10-01T00:00:00.000Z" }], nextCursor: null } };
+      return profile({
+        portfolio: { items: profile().portfolio.items, nextCursor: { order: 1, id: "p2" } },
+        reviews: { items: profile().reviews.items, nextCursor: { createdAt: "2026-11-01T00:00:00.000Z", id: "r1" } },
+      });
+    }) as never);
     await user.click(await screen.findByRole("button", { name: "Show more work" }));
     expect(await screen.findByRole("button", { name: /Open photo: Stage shot/ })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Load more reviews" }));
     expect(await screen.findByText("Great energy")).toBeVisible();
-    expect(morePortfolio).toHaveBeenCalledWith("rhea-kapoor-acoustic", { order: 1, id: "p2" });
-    expect(moreReviews).toHaveBeenCalledTimes(1);
+    expect(more).toHaveBeenCalledWith("rhea-kapoor-acoustic", { portfolioCursor: { order: 1, id: "p2" } });
+    expect(more).toHaveBeenCalledWith("rhea-kapoor-acoustic", { reviewCursor: { createdAt: "2026-11-01T00:00:00.000Z", id: "r1" } });
   });
 
   it("has an error state with retry and a not-found state", async () => {

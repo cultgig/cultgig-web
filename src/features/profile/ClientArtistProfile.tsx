@@ -94,7 +94,7 @@ export function ClientArtistProfile({ slug }: { slug: string }) {
   const loadMorePortfolio = async () => {
     const cursor = profile.portfolio.nextCursor;
     if (!cursor) return;
-    const page = await backend.market.morePortfolio(slug, cursor);
+    const { portfolio: page } = await backend.market.getPublicArtistProfile(slug, { portfolioCursor: cursor });
     patch((current) => ({ ...current, portfolio: { items: [...current.portfolio.items, ...page.items], nextCursor: page.nextCursor } }));
   };
 
@@ -104,7 +104,7 @@ export function ClientArtistProfile({ slug }: { slug: string }) {
     setLoadingReviews(true);
     setReviewError(null);
     try {
-      const page = await backend.market.moreReviews(slug, cursor);
+      const { reviews: page } = await backend.market.getPublicArtistProfile(slug, { reviewCursor: cursor });
       patch((current) => ({ ...current, reviews: { items: [...current.reviews.items, ...page.items], nextCursor: page.nextCursor } }));
     } catch (failure) {
       setReviewError(toUserMessage(failure, "Couldn't load more reviews. Check your connection and try again."));

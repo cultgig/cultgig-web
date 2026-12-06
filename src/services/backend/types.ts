@@ -1,6 +1,6 @@
 import type { ChecklistItem, NextAction } from "../../domain/dashboard";
 import type { AdminApi } from "./adminTypes";
-import type { PortfolioCursor, PublicArtistProfileDto, PublicPortfolioItem, PublicReview, SavedArtistsPage } from "../../domain/publicProfile";
+import type { Page as ProfilePage, PortfolioCursor, PublicArtistProfileDto, PublicPortfolioItem, PublicReview, SavedArtistsPage } from "../../domain/publicProfile";
 import type { SearchArtistsInput, SearchArtistsResult, SearchFacets } from "../../domain/artistSearch";
 import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
@@ -652,8 +652,9 @@ export interface MarketplaceApi {
   checkSlug(slug: string): Promise<SlugAvailability>;
   /** The client's view of an artist: services, portfolio, reviews and 60 days of availability. */
   getPublicArtistProfile(slug: string): Promise<PublicArtistProfileDto>;
-  morePortfolio(slug: string, cursor: PortfolioCursor): Promise<{ items: PublicPortfolioItem[]; nextCursor: PortfolioCursor | null }>;
-  moreReviews(slug: string, cursor: ReviewCursor): Promise<{ items: PublicReview[]; nextCursor: ReviewCursor | null }>;
+  /** The next page of one section, named by its cursor. */
+  getPublicArtistProfile(slug: string, more: { portfolioCursor: PortfolioCursor }): Promise<{ portfolio: ProfilePage<PublicPortfolioItem, PortfolioCursor> }>;
+  getPublicArtistProfile(slug: string, more: { reviewCursor: ReviewCursor }): Promise<{ reviews: ProfilePage<PublicReview, ReviewCursor> }>;
   getPublicArtist(slug: string, cursor?: { createdAt: string; id: string }): Promise<PublicArtistResult>;
   /** Server-side, cursor-paginated artist discovery. Returns public cards only. */
   searchArtists(input: SearchArtistsInput): Promise<SearchArtistsResult>;

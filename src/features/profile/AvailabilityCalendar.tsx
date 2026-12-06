@@ -47,7 +47,7 @@ export function AvailabilityCalendar({ availability }: { availability: Record<st
                   data-available={open}
                   className={cn(
                     "rounded-md py-1.5 type-caption",
-                    open ? "bg-brand-subtle text-brand font-semibold" : "text-ink-secondary line-through opacity-70",
+                    open ? "bg-brand-subtle text-brand font-semibold" : "text-ink-secondary line-through",
                   )}
                 >
                   {Number(date.slice(8))}

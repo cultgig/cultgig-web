@@ -302,9 +302,7 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     checkSlug: async (slug) => rpc<SlugAvailability>("checkSlug", { slug }),
     searchArtists: async (input) => rpc("searchArtists", input),
     getSearchFacets: async () => rpc("getSearchFacets", {}),
-    getPublicArtistProfile: async (slug) => rpc("getPublicArtistProfile", { slug }),
-    morePortfolio: async (slug, portfolioCursor) => (await rpc<{ portfolio: { items: never[]; nextCursor: never } }>("getPublicArtistProfile", { slug, portfolioCursor })).portfolio,
-    moreReviews: async (slug, reviewCursor) => (await rpc<{ reviews: { items: never[]; nextCursor: never } }>("getPublicArtistProfile", { slug, reviewCursor })).reviews,
+    getPublicArtistProfile: (async (slug: string, more?: object) => rpc("getPublicArtistProfile", { slug, ...more })) as MarketplaceApi["getPublicArtistProfile"],
     getPublicArtist: async (slug, cursor) => {
       // Signed-out visitors take the cacheable address; the RPC action covers everything else.
       if (!cursor && !await tokenProvider()) {
