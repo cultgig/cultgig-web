@@ -1,6 +1,9 @@
 import { lazy, type ComponentType, type ReactNode } from "react";
 import { legalKinds, type LegalKind } from "@/pages/public/legalKinds";
 import { matchPath, Navigate } from "@/lib/router";
+import { heroImage } from "@/content/images";
+import { preloadImage } from "@/lib/preload";
+import { DESKTOP_MEDIA_QUERY } from "@/lib/viewport";
 import { NotFoundState } from "@/components/shared/states";
 import { RequireAuth, RequireRole } from "./guards";
 function named<P extends object = object>(loader: () => Promise<Record<string, unknown>>, name: string) {
@@ -12,6 +15,7 @@ const HomePage = named(() => import("@/pages/public/HomePage"), "HomePage");
 const ExplorePage = named(() => import("@/pages/public/ExplorePage"), "ExplorePage");
 const CategoriesIndexPage = named(() => import("@/pages/public/CategoriesPages"), "CategoriesIndexPage");
 const CategoryDetailPage = named<{ slug: string }>(() => import("@/pages/public/CategoriesPages"), "CategoryDetailPage");
+const CategoryCityPage = named<{ slug: string; citySegment: string }>(() => import("@/pages/public/CategoriesPages"), "CategoryCityPage");
 const ArtistProfilePage = named<{ slug: string }>(() => import("@/pages/public/ArtistProfilePage"), "ArtistProfilePage");
 const marketing = () => import("@/pages/public/MarketingPages");
 const AboutPage = named(marketing, "AboutPage");
@@ -101,10 +105,18 @@ const authed = (node: ReactNode) => <RequireAuth>{node}</RequireAuth>;
 
 const routes: RouteDef[] = [
   // Public marketplace
-  { path: "/", render: () => <HomePage /> },
+  {
+    path: "/",
+    render: () => {
+      // Start the desktop hero download while the home chunk is still loading. Idempotent.
+      preloadImage(heroImage.src, { media: DESKTOP_MEDIA_QUERY, fetchPriority: "high" });
+      return <HomePage />;
+    },
+  },
   { path: "/explore", render: () => <ExplorePage /> },
   { path: "/categories", render: () => <CategoriesIndexPage /> },
   { path: "/categories/:slug", render: (p) => <CategoryDetailPage slug={p.slug} /> },
+  { path: "/categories/:slug/:city", render: (p) => <CategoryCityPage slug={p.slug} citySegment={p.city} /> },
   { path: "/artists/:slug", render: (p) => <ArtistProfilePage slug={p.slug} /> },
   { path: "/how-it-works", render: () => <HowItWorksPage /> },
   { path: "/for-artists", render: () => <ForArtistsPage /> },

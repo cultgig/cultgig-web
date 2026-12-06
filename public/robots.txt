@@ -2,11 +2,16 @@ User-agent: *
 Allow: /
 Disallow: /artist/
 Disallow: /client/
+Disallow: /admin
 Disallow: /messages
 Disallow: /bookings/
 Disallow: /settings
 Disallow: /notifications
 Disallow: /checkout/
 Disallow: /onboarding
+Disallow: /sign-in
+Disallow: /sign-up
+Disallow: /auth/
+Disallow: /system/
 
 Sitemap: https://www.cultgig.com/sitemap.xml

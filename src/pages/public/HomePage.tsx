@@ -14,7 +14,11 @@ import { detailedFaqList } from "@/content/faq";
 import { heroImage, pageImages } from "@/content/images";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, useRouter } from "@/lib/router";
-import { useArtistSearch } from "@/features/discovery/useArtistSearch";
+import { heroImageLoading } from "@/lib/viewport";
+import { useFeaturedArtists } from "@/features/discovery/useFeaturedArtists";
+import { appConfig } from "@/config/env";
+import { siteConfig } from "@/config/site";
+import { organizationJsonLd } from "@/domain/seo";
 
 const steps = [
   { icon: MagnifyingGlass, title: "Discover or post", body: "Search portfolios by craft, city and budget, or post a gig and let artists come to you." },
@@ -23,13 +27,22 @@ const steps = [
   { icon: CheckCircle, title: "Manage the booking", body: "Track every booking from confirmation to completion, then leave a verified review." },
 ];
 
-const FEATURED_QUERY = { sort: "best", limit: 4 } as const;
+const HOME_DESCRIPTION = "Discover independent musicians, mehendi artists, photographers, decorators, dancers and creative professionals across India.";
 
 export function HomePage() {
-  usePageMeta("Find the talent behind unforgettable moments", "Discover independent musicians, mehendi artists, photographers, decorators, dancers and creative professionals across India.");
+  usePageMeta("Find the talent behind unforgettable moments", HOME_DESCRIPTION, {
+    path: "/",
+    jsonLd: organizationJsonLd({
+      siteUrl: appConfig.siteUrl,
+      name: siteConfig.name,
+      description: HOME_DESCRIPTION,
+      sameAs: [siteConfig.socialLinks.instagram, siteConfig.socialLinks.linkedin, siteConfig.socialLinks.youtube],
+      supportEmail: siteConfig.supportEmail || undefined,
+    }),
+  });
   const { navigate } = useRouter();
-  // Four top-ranked artists, from the server. The page never holds a directory.
-  const featuredSearch = useArtistSearch(FEATURED_QUERY);
+  // Four top-ranked artists, from the server and cached for ten minutes. The page never holds a directory.
+  const featuredSearch = useFeaturedArtists();
   const [query, setQuery] = useState("");
   const [city, setCity] = useState("all");
 
@@ -109,7 +122,7 @@ export function HomePage() {
             </p>
           </div>
           <figure className="relative hidden lg:block">
-            <SafeImage src={heroImage.src} alt={heroImage.alt} width={1080} height={1296} loading="eager" {...{ fetchpriority: "high" }} className="aspect-[5/6] w-full rounded-2xl object-cover" />
+            <SafeImage src={heroImage.src} alt={heroImage.alt} width={1080} height={1296} {...heroImageLoading()} className="aspect-[5/6] w-full rounded-2xl object-cover" />
             <OfferVersionCard />
           </figure>
         </div>

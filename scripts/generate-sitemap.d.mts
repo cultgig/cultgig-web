@@ -1,0 +1,10 @@
+export const DEFAULT_SITE_URL: string;
+export const MAX_ARTIST_URLS: number;
+export function normalizeSiteUrl(value: string | undefined): string;
+export function buildRobotsTxt(siteUrl?: string): string;
+export function buildSitemapXml(paths: readonly string[], siteUrl?: string): string;
+export function staticPaths(): string[];
+export function fetchArtistSlugs(options: { apiBaseUrl: string; fetcher?: typeof fetch; max?: number }): Promise<string[]>;
+export function fetchPopulatedCityPaths(options: { apiBaseUrl: string; fetcher?: typeof fetch }): Promise<string[]>;
+export function collectPaths(options: { apiBaseUrl?: string; fetcher?: typeof fetch; log?: (message: string) => void }): Promise<{ paths: string[]; source: "api" | "static-only"; artists: number; cityPages: number }>;
+export function generateSitemap(options: { outDir: string; siteUrl?: string; apiBaseUrl?: string; fetcher?: typeof fetch; log?: (message: string) => void }): Promise<{ paths: string[]; source: "api" | "static-only"; artists: number; cityPages: number; total: number }>;

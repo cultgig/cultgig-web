@@ -1,3 +1,4 @@
+import { useMemo, type ReactNode } from "react";
 import { ArrowLeft } from "@phosphor-icons/react";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
@@ -7,9 +8,15 @@ import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { SafeImage } from "@/components/shared/SafeImage";
 import { EmptyState, ErrorState, NotFoundState } from "@/components/shared/states";
 import { Skeleton } from "@/components/ui/skeleton";
-import { creativeCategories, getCategoryBySlug } from "@/data/categories";
+import { appConfig } from "@/config/env";
+import { categoryIntros } from "@/content/categoryIntros";
+import { creativeCategories, getCategoryBySlug, type CreativeCategory } from "@/data/categories";
+import type { ArtistSearchState } from "@/features/discovery/useArtistSearch";
+import { categoryCityPath, categoryCityPages, citySlug, findCategoryCityPage } from "@/domain/locations";
+import { breadcrumbJsonLd, truncate } from "@/domain/seo";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
+import { heroImageLoading } from "@/lib/viewport";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import { useArtistSearch } from "@/features/discovery/useArtistSearch";
 import { useSearchFacets } from "@/features/discovery/useSearchFacets";
@@ -17,7 +24,9 @@ import { useSearchFacets } from "@/features/discovery/useSearchFacets";
 const groups = ["Music & performance", "Visual & heritage craft", "Styling & beauty", "Production & spaces"] as const;
 
 export function CategoriesIndexPage() {
-  usePageMeta("Creative categories", "Browse 15 creative disciplines on Cultgig for celebrations, hospitality venues and brand events.");
+  usePageMeta("Creative categories", "Browse 15 creative disciplines on Cultgig for celebrations, hospitality venues and brand events.", {
+    jsonLd: breadcrumbJsonLd(appConfig.siteUrl, [{ name: "Home", path: "/" }, { name: "Categories", path: "/categories" }]),
+  });
   const { facets, loading: facetsLoading } = useSearchFacets();
   const countFor = (slug: string) => facets?.categories.find((item) => item.slug === slug)?.count ?? 0;
 
@@ -62,89 +71,117 @@ export function CategoriesIndexPage() {
   );
 }
 
-export function CategoryDetailPage({ slug }: { slug: string }) {
-  const category = getCategoryBySlug(slug);
-  usePageMeta(category ? `${category.label} in India` : "Category not found", category?.description);
-  const { gigs } = useMarketplace();
-  const search = useArtistSearch(category ? { category: category.slug, sort: "best", limit: 12 } : null);
-  if (!category) return <NotFoundState title="That category doesn't exist" description="It may have been renamed. Browse all creative categories instead." backTo="/categories" backLabel="All categories" />;
+const PAGE_SIZE = 12;
 
-  const inCategory = search.items;
-  const total = search.approximateCount ?? inCategory.length;
+function useFacetCities(category: CreativeCategory) {
+  const { facets } = useSearchFacets();
+  return useMemo(() => {
+    const ranked = (facets?.cities ?? []).filter((item) => item.count > 0).slice(0, 8).map((item) => item.city);
+    return ranked.map((city) => ({
+      city,
+      to: findCategoryCityPage(category.slug, citySlug(city)) ? categoryCityPath(category.slug, city) : `/explore?category=${category.slug}&city=${encodeURIComponent(city)}`,
+    }));
+  }, [facets, category.slug]);
+}
+
+/** The artists for one category (and city), with the search's own cursor paging behind "Show more". */
+function ArtistResults({ search, category, cityLabel }: { search: ArtistSearchState; category: CreativeCategory; cityLabel?: string }) {
+  const total = search.approximateCount ?? search.items.length;
   const totalLabel = total >= 500 ? "500+" : String(total);
-  const openGigs = gigs.filter((g) => g.status === "open" && g.category === category.slug).length;
-  const related = creativeCategories.filter((c) => c.parentGroup === category.parentGroup && c.slug !== category.slug);
-
   return (
-    <main id="main-content">
-      <section className="border-b border-line bg-surface-low">
-        <div className="page-container grid items-center gap-8 py-10 lg:grid-cols-2">
-          <div className="space-y-4">
-            <Breadcrumb>
-              <BreadcrumbList>
-                <BreadcrumbItem>
-                  <BreadcrumbLink asChild>
-                    <Link to="/categories">Categories</Link>
-                  </BreadcrumbLink>
-                </BreadcrumbItem>
-                <BreadcrumbSeparator />
-                <BreadcrumbItem>
-                  <BreadcrumbPage>{category.label}</BreadcrumbPage>
-                </BreadcrumbItem>
-              </BreadcrumbList>
-            </Breadcrumb>
-            <h1 className="type-display text-ink-strong">{category.label}</h1>
-            <p className="type-body-lg text-ink-secondary">{category.description}</p>
-            <div className="flex flex-wrap gap-3">
-              <Button asChild size="lg">
-                <Link to={`/explore?category=${category.slug}`}>Search {category.shortLabel.toLowerCase()}</Link>
-              </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link to={`/client/gigs/new?category=${category.slug}`}>Post a gig</Link>
-              </Button>
-            </div>
-            {openGigs > 0 && <p className="type-body-sm text-ink-secondary">{openGigs} open {openGigs === 1 ? "gig" : "gigs"} in this category right now.</p>}
-          </div>
-          <SafeImage src={category.imageUrl} alt={category.imageAlt} width={640} height={400} loading="eager" className="hidden aspect-[16/10] w-full rounded-2xl object-cover lg:block" />
+    <section className="page-container space-y-5 py-10" aria-labelledby="artists-heading">
+      {category.complianceNote && <NoticeBanner tone="warning" title="Before you book">{category.complianceNote}</NoticeBanner>}
+      <div className="flex items-end justify-between">
+        <h2 id="artists-heading" className="type-h2 text-ink-strong">
+          {search.loading ? "Top artists" : `Top ${category.shortLabel.toLowerCase()}${cityLabel ? ` in ${cityLabel}` : ""}`}
+        </h2>
+        {!search.loading && search.items.length > 0 && (
+          <p className="type-body-sm text-ink-secondary" aria-live="polite">{totalLabel} {total === 1 ? "artist" : "artists"}</p>
+        )}
+      </div>
+      {search.error ? (
+        <ErrorState title="We couldn't load these artists" description={search.error} onRetry={search.retry} />
+      ) : search.loading ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-80 rounded-xl" />)}
         </div>
-      </section>
-
-      <section className="page-container space-y-5 py-10">
-        {category.complianceNote && <NoticeBanner tone="warning" title="Before you book">{category.complianceNote}</NoticeBanner>}
-        <div className="flex items-end justify-between">
-          <h2 className="type-h2 text-ink-strong">
-            {search.loading ? "Artists" : `${totalLabel} ${total === 1 ? "artist" : "artists"}`}
-          </h2>
-          {inCategory.length > 0 && (
-            <Link to={`/explore?category=${category.slug}`} className="type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand">
+      ) : search.items.length ? (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {search.items.map((a) => <ArtistCard key={a.id} artist={a} />)}
+          </div>
+          {search.loadMoreError && <p role="alert" className="type-body-sm text-status-error">{search.loadMoreError}</p>}
+          <div className="flex flex-wrap items-center gap-4">
+            {search.hasMore && (
+              <Button variant="outline" onClick={search.loadMore} disabled={search.loadingMore}>
+                {search.loadingMore ? "Loading…" : "Show more artists"}
+              </Button>
+            )}
+            <Link to={`/explore?category=${category.slug}${cityLabel ? `&city=${encodeURIComponent(cityLabel)}` : ""}`} className="type-label text-brand underline decoration-brand/30 underline-offset-4 transition-colors hover:text-brand-hover hover:decoration-brand">
               Filter and sort
             </Link>
-          )}
-        </div>
-        {search.error ? (
-          <ErrorState title="We couldn't load these artists" description={search.error} onRetry={search.retry} />
-        ) : search.loading ? (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-80 rounded-xl" />)}
           </div>
-        ) : inCategory.length ? (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {inCategory.map((a) => (
-              <ArtistCard key={a.id} artist={a} />
-            ))}
-          </div>
-        ) : (
-          <EmptyState
-            title={`No ${category.shortLabel.toLowerCase()} profiles yet`}
-            description="Artists in this category are still joining. Post a gig and we'll show it to them as they sign up, or browse related categories below."
-            action={{ label: "Post a gig", to: `/client/gigs/new?category=${category.slug}` }}
-            secondaryAction={{ label: "Are you one? Join as an artist", to: "/sign-up?role=artist" }}
-          />
-        )}
-      </section>
+        </>
+      ) : (
+        <EmptyState
+          title={`No ${category.shortLabel.toLowerCase()} profiles${cityLabel ? ` in ${cityLabel}` : ""} yet`}
+          description="Artists here are still joining. Post a gig and we'll show it to them as they sign up, or browse related categories."
+          action={{ label: "Post a gig", to: `/client/gigs/new?category=${category.slug}` }}
+          secondaryAction={{ label: "Are you one? Join as an artist", to: "/sign-up?role=artist" }}
+        />
+      )}
+    </section>
+  );
+}
 
+function PostGigBand({ category, cityLabel }: { category: CreativeCategory; cityLabel?: string }) {
+  return (
+    <section className="page-container pb-10" aria-labelledby="post-gig-heading">
+      <div className="flex flex-col gap-4 rounded-2xl border border-line bg-surface-low p-6 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1">
+          <h2 id="post-gig-heading" className="type-h3 text-ink-strong">Not sure whom to pick?</h2>
+          <p className="type-body text-ink-secondary">
+            Post a gig for {category.shortLabel.toLowerCase()}{cityLabel ? ` in ${cityLabel}` : ""} with your date and budget, and artists send you quotes.
+          </p>
+        </div>
+        <Button asChild size="lg" className="shrink-0">
+          <Link to={`/client/gigs/new?category=${category.slug}${cityLabel ? `&city=${encodeURIComponent(cityLabel)}` : ""}`}>Post a gig</Link>
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function CityLinks({ category, currentCity }: { category: CreativeCategory; currentCity?: string }) {
+  const cities = useFacetCities(category);
+  const curated = categoryCityPages.filter((page) => page.category === category.slug && page.city !== currentCity);
+  const links = [
+    ...curated.map((page) => ({ city: page.city as string, to: categoryCityPath(category.slug, page.city) })),
+    ...cities.filter((item) => item.city !== currentCity && !curated.some((page) => page.city === item.city)),
+  ];
+  if (links.length === 0) return null;
+  return (
+    <section className="page-container space-y-3 pb-10" aria-labelledby="cities-heading">
+      <h2 id="cities-heading" className="type-h3 text-ink">Popular cities</h2>
+      <ul className="flex flex-wrap gap-2">
+        {links.map((item) => (
+          <li key={item.city}>
+            <Link to={item.to} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 py-2 type-label text-ink hover:bg-surface-low">
+              {category.shortLabel} in {item.city}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function RelatedCategories({ category }: { category: CreativeCategory }) {
+  const related = creativeCategories.filter((c) => c.parentGroup === category.parentGroup && c.slug !== category.slug);
+  return (
+    <section className="page-container space-y-4 pb-14">
       {related.length > 0 && (
-        <section className="page-container space-y-4 pb-14">
+        <>
           <h2 className="type-h3 text-ink">Related categories</h2>
           <div className="flex flex-wrap gap-2">
             {related.map((c) => (
@@ -153,11 +190,142 @@ export function CategoryDetailPage({ slug }: { slug: string }) {
               </Link>
             ))}
           </div>
-          <Link to="/categories" className="inline-flex items-center gap-1 type-label text-ink-secondary hover:text-ink">
-            <ArrowLeft aria-hidden /> All categories
-          </Link>
-        </section>
+        </>
       )}
+      <Link to="/categories" className="inline-flex items-center gap-1 type-label text-ink-secondary hover:text-ink">
+        <ArrowLeft aria-hidden /> All categories
+      </Link>
+    </section>
+  );
+}
+
+function CategoryHero({ category, breadcrumb, title, lead, cityLabel, openGigs }: {
+  category: CreativeCategory;
+  breadcrumb: ReactNode;
+  title: string;
+  lead: ReactNode;
+  cityLabel?: string;
+  openGigs: number;
+}) {
+  return (
+    <section className="border-b border-line bg-surface-low">
+      <div className="page-container grid items-center gap-8 py-10 lg:grid-cols-2">
+        <div className="space-y-4">
+          {breadcrumb}
+          <h1 className="type-display text-ink-strong">{title}</h1>
+          {lead}
+          <div className="flex flex-wrap gap-3">
+            <Button asChild size="lg">
+              <Link to={`/explore?category=${category.slug}${cityLabel ? `&city=${encodeURIComponent(cityLabel)}` : ""}`}>Search {category.shortLabel.toLowerCase()}</Link>
+            </Button>
+            <Button asChild size="lg" variant="outline">
+              <Link to={`/client/gigs/new?category=${category.slug}${cityLabel ? `&city=${encodeURIComponent(cityLabel)}` : ""}`}>Post a gig</Link>
+            </Button>
+          </div>
+          {openGigs > 0 && <p className="type-body-sm text-ink-secondary">{openGigs} open {openGigs === 1 ? "gig" : "gigs"} in this category right now.</p>}
+        </div>
+        <SafeImage src={category.imageUrl} alt={category.imageAlt} width={640} height={400} {...heroImageLoading()} className="hidden aspect-[16/10] w-full rounded-2xl object-cover lg:block" />
+      </div>
+    </section>
+  );
+}
+
+export function CategoryDetailPage({ slug }: { slug: string }) {
+  const category = getCategoryBySlug(slug);
+  usePageMeta(
+    category ? `${category.label} in India` : "Category not found",
+    category ? truncate(`Hire ${category.label.toLowerCase()} across India. ${category.description}`, 160) : undefined,
+    category
+      ? { path: `/categories/${category.slug}`, jsonLd: breadcrumbJsonLd(appConfig.siteUrl, [{ name: "Home", path: "/" }, { name: "Categories", path: "/categories" }, { name: category.label, path: `/categories/${category.slug}` }]) }
+      : { noindex: true },
+  );
+  const { gigs } = useMarketplace();
+  const search = useArtistSearch(category ? { category: category.slug, sort: "best", limit: PAGE_SIZE } : null);
+  if (!category) return <NotFoundState title="That category doesn't exist" description="It may have been renamed. Browse all creative categories instead." backTo="/categories" backLabel="All categories" />;
+  const openGigs = gigs.filter((g) => g.status === "open" && g.category === category.slug).length;
+
+  return (
+    <main id="main-content">
+      <CategoryHero
+        category={category}
+        title={category.label}
+        openGigs={openGigs}
+        breadcrumb={
+          <Breadcrumb>
+            <BreadcrumbList>
+              <BreadcrumbItem><BreadcrumbLink asChild><Link to="/categories">Categories</Link></BreadcrumbLink></BreadcrumbItem>
+              <BreadcrumbSeparator />
+              <BreadcrumbItem><BreadcrumbPage>{category.label}</BreadcrumbPage></BreadcrumbItem>
+            </BreadcrumbList>
+          </Breadcrumb>
+        }
+        lead={<p className="type-body-lg text-ink-secondary">{categoryIntros[category.slug]}</p>}
+      />
+      <ArtistResults search={search} category={category} />
+      <CityLinks category={category} />
+      <PostGigBand category={category} />
+      <RelatedCategories category={category} />
+    </main>
+  );
+}
+
+/** `/categories/:slug/:city`. Only the combinations in `categoryCityPages` exist; anything else is a 404. */
+export function CategoryCityPage({ slug, citySegment }: { slug: string; citySegment: string }) {
+  const category = getCategoryBySlug(slug);
+  const entry = findCategoryCityPage(slug, citySegment);
+  const city = entry?.city;
+  const search = useArtistSearch(category && city ? { category: category.slug, city, sort: "best", limit: PAGE_SIZE } : null);
+  const { gigs } = useMarketplace();
+  const empty = !search.loading && !search.error && search.items.length === 0;
+  usePageMeta(
+    category && city ? `${category.label} in ${city}` : "Page not found",
+    category && city ? truncate(`Hire ${category.label.toLowerCase()} based in ${city}. ${entry!.blurb}`, 160) : undefined,
+    category && city
+      ? {
+          path: `/categories/${category.slug}/${citySlug(city)}`,
+          // A page with no artists is a thin page: keep it out of the index until it has some.
+          noindex: empty,
+          jsonLd: breadcrumbJsonLd(appConfig.siteUrl, [
+            { name: "Home", path: "/" },
+            { name: "Categories", path: "/categories" },
+            { name: category.label, path: `/categories/${category.slug}` },
+            { name: city, path: `/categories/${category.slug}/${citySlug(city)}` },
+          ]),
+        }
+      : { noindex: true },
+  );
+  if (!category || !entry || !city) return <NotFoundState title="That page doesn't exist" description="Browse all creative categories instead." backTo="/categories" backLabel="All categories" />;
+  const openGigs = gigs.filter((g) => g.status === "open" && g.category === category.slug && g.city === city).length;
+
+  return (
+    <main id="main-content">
+      <CategoryHero
+        category={category}
+        title={`${category.label} in ${city}`}
+        cityLabel={city}
+        openGigs={openGigs}
+        breadcrumb={
+          <Breadcrumb>
+            <BreadcrumbList>
+              <BreadcrumbItem><BreadcrumbLink asChild><Link to="/categories">Categories</Link></BreadcrumbLink></BreadcrumbItem>
+              <BreadcrumbSeparator />
+              <BreadcrumbItem><BreadcrumbLink asChild><Link to={`/categories/${category.slug}`}>{category.label}</Link></BreadcrumbLink></BreadcrumbItem>
+              <BreadcrumbSeparator />
+              <BreadcrumbItem><BreadcrumbPage>{city}</BreadcrumbPage></BreadcrumbItem>
+            </BreadcrumbList>
+          </Breadcrumb>
+        }
+        lead={
+          <div className="space-y-3">
+            <p className="type-body-lg text-ink-secondary">{entry.blurb}</p>
+            <p className="type-body text-ink-secondary">{categoryIntros[category.slug]}</p>
+          </div>
+        }
+      />
+      <ArtistResults search={search} category={category} cityLabel={city} />
+      <CityLinks category={category} currentCity={city} />
+      <PostGigBand category={category} cityLabel={city} />
+      <RelatedCategories category={category} />
     </main>
   );
 }

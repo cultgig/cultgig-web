@@ -8,6 +8,7 @@ import { detailedFaqList } from "@/content/faq";
 import { pageImages } from "@/content/images";
 import { editorialGuides } from "@/data/guides";
 import { FIRST_BOOKING_GUIDE } from "@/domain/safety";
+import { faqJsonLd } from "@/domain/seo";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
 
@@ -376,7 +377,7 @@ export function FaqPage() {
   usePageMeta(
     "Frequently asked questions",
     "Straight answers about Cultgig profiles, briefs, proposals, payments, and launch readiness.",
-    "faq"
+    { jsonLd: faqJsonLd(detailedFaqList) },
   );
   const [openIndex, setOpenIndex] = useState<number | null>(0);
 

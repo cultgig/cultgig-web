@@ -57,3 +57,18 @@ export function cloudinaryVideoPosterUrl(publicId: string, cloudName: string): s
 }
 
 export type { MediaWidth };
+
+export const OG_IMAGE_WIDTH = 1200;
+export const OG_IMAGE_HEIGHT = 630;
+
+/**
+ * The share-preview image for a cover: one fixed 1200x630 crop. Always the same transformation
+ * for every artist, so it never adds a new variant per page. JPEG, because some social
+ * crawlers cannot read the AVIF or WebP that f_auto may choose.
+ */
+export function ogImageUrl(publicId: string, cloudName: string): string {
+  if (!/^[a-zA-Z0-9_-]+$/.test(cloudName)) {
+    throw new Error("Cloudinary cloud name is not configured.");
+  }
+  return `https://res.cloudinary.com/${cloudName}/image/upload/c_fill,g_auto,f_jpg,q_auto,w_${OG_IMAGE_WIDTH},h_${OG_IMAGE_HEIGHT}/${encodedPublicId(publicId)}`;
+}
