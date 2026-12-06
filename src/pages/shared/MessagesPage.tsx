@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   ArrowLeft,
   CalendarCheck,
@@ -28,11 +28,11 @@ import { categoryLabel } from "@/data/categories";
 import { formatPaise } from "@/domain/money";
 import { currentPendingProposal, isProposalExpired, latestProposal, MAX_PROPOSAL_ROUNDS, negotiationStage, participantRole } from "@/domain/proposals";
 import { usePageMeta } from "@/hooks/usePageMeta";
-import { usePolling } from "@/hooks/usePolling";
 import { Link, useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import { unreadCount } from "@/state/selectors";
+import { useConversations, useMessages } from "@/services/queries";
 import type { ChatMessage, ConversationThread, ProposalVersion } from "@/types/marketplace";
 import { formatDate, formatRelative, formatTime24, todayDateOnly } from "@/utils/format";
 
