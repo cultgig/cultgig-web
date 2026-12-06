@@ -398,7 +398,8 @@ describe("server-owned artist onboarding", () => {
     profile.status = "published";
     await profile.save();
 
-    const response = await call(headers, "getPublicArtistProfile", { profileId: profile.slug });
+    const response = await call(headers, "getPublicArtist", { slug: profile.slug });
+    response.body.data = response.body.data.artist;
 
     expect(response.status).toBe(200);
     expect(response.body.data.specialties).toEqual(expect.arrayContaining(["Wedding", "Candid"]));

@@ -1,3 +1,5 @@
+import { getPublicArtistProfile, publicProfileInput } from "../modules/artistProfile/publicProfile";
+import { listSavedArtists, listSavedArtistsInput, toggleSavedArtist, toggleSavedInput } from "../modules/saved/actions";
 import { Types } from "mongoose";
 import { z } from "zod";
 import { ONBOARDING_CATEGORIES } from "../../../src/domain/onboardingQuestions";
@@ -147,6 +149,8 @@ export interface RpcContext {
   confirmMedia: (publicId: string) => Promise<unknown>;
   paymentGateway: RazorpayGateway | null;
   mediaAdapter?: MediaCloudinaryAdapter;
+  /** For actions that answer a matching `If-None-Match` with 304: the router fills it and reads the tag back. */
+  conditional?: { ifNoneMatch: string | null; etag?: string };
 }
 
 export interface RpcAction {
@@ -577,15 +581,10 @@ const actions = [
   defineAction({
     name: "getPublicArtistProfile",
     roles: ["public"],
-    input: actionObject({ profileId: requiredText(40) }),
+    input: publicProfileInput,
+    anonymousLimitPerMinute: 60,
     async handler(context, input) {
-      const profile = await ArtistProfileModel.findOne(
-        Types.ObjectId.isValid(input.profileId)
-          ? { _id: new Types.ObjectId(input.profileId) }
-          : { slug: input.profileId },
-      ).select("slug").lean().exec();
-      if (!profile) notFound();
-      return (await getPublicArtist(context.user, { slug: profile.slug })).artist;
+      return getPublicArtistProfile(input, context.conditional);
     },
   }),
   defineAction({
@@ -1352,9 +1351,20 @@ const actions = [
   defineAction({
     name: "toggleSavedArtist",
     roles: ["client"],
-    input: actionObject({ artistProfileId: objectId }),
-    handler: unavailable,
+    input: toggleSavedInput,
+    limitPerHour: 240,
+    async handler(context, input) {
+      return toggleSavedArtist(requireUser(context), input);
+    },
     write: true,
+  }),
+  defineAction({
+    name: "listSavedArtists",
+    roles: ["client"],
+    input: listSavedArtistsInput,
+    async handler(context, input) {
+      return listSavedArtists(requireUser(context), input);
+    },
   }),
   defineAction({
     name: "saveGig",

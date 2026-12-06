@@ -40,7 +40,7 @@ const ACCESS = {
     "unsaveGig", "updateArtistProfile", "updatePortfolioItem", "updateService", "withdrawApplication",
   ],
   client: [
-    "createInquiry", "createPaymentOrder", "getClientOnboarding", "saveClientOnboarding", "setApplicationStatus", "setGigStatus",
+    "createInquiry", "createPaymentOrder", "getClientOnboarding", "listSavedArtists", "saveClientOnboarding", "setApplicationStatus", "setGigStatus",
     "submitReview", "toggleSavedArtist",
   ],
   admin: [

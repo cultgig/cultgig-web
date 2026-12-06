@@ -169,7 +169,7 @@ describe("results", () => {
     const { backend } = await open("/explore", { user: "demo-client-zoe", search: async () => page([card(1, { id: "demo-artist-profile" })]) });
     const toggle = vi.spyOn(backend.market, "toggleSavedArtist").mockResolvedValue(undefined as never);
     await user.click(await screen.findByRole("button", { name: "Save artist" }));
-    await waitFor(() => expect(toggle).toHaveBeenCalledWith("demo-artist-profile"));
+    await waitFor(() => expect(toggle).toHaveBeenCalledWith("demo-artist-profile", true));
   });
 
   it("shows a skeleton grid on first load", async () => {

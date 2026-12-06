@@ -1,3 +1,4 @@
+import { ClientArtistProfile } from "@/features/profile/ClientArtistProfile";
 import { ArtistReply } from "@/features/reviews/ArtistReply";
 import { useEffect, useState } from "react";
 import {
@@ -102,7 +103,7 @@ function PortfolioTile({ item, onOpen }: { item: PortfolioItem; onOpen: () => vo
   );
 }
 
-export function ArtistProfilePage({ slug }: { slug: string }) {
+function OwnerProfilePreview({ slug }: { slug: string }) {
   const { backend } = useMarketplace();
   const [result, setResult] = useState<PublicArtistResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -509,4 +510,14 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
       </Dialog>
     </main>
   );
+}
+
+/**
+ * What a visitor sees is the client decision screen. The artist's own page keeps the owner preview,
+ * which can show a draft and links to editing.
+ */
+export function ArtistProfilePage({ slug }: { slug: string }) {
+  const { myArtistProfile } = useMarketplace();
+  if (myArtistProfile?.slug === slug) return <OwnerProfilePreview slug={slug} />;
+  return <ClientArtistProfile slug={slug} />;
 }

@@ -302,6 +302,9 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     checkSlug: async (slug) => rpc<SlugAvailability>("checkSlug", { slug }),
     searchArtists: async (input) => rpc("searchArtists", input),
     getSearchFacets: async () => rpc("getSearchFacets", {}),
+    getPublicArtistProfile: async (slug) => rpc("getPublicArtistProfile", { slug }),
+    morePortfolio: async (slug, portfolioCursor) => (await rpc<{ portfolio: { items: never[]; nextCursor: never } }>("getPublicArtistProfile", { slug, portfolioCursor })).portfolio,
+    moreReviews: async (slug, reviewCursor) => (await rpc<{ reviews: { items: never[]; nextCursor: never } }>("getPublicArtistProfile", { slug, reviewCursor })).reviews,
     getPublicArtist: async (slug, cursor) => {
       // Signed-out visitors take the cacheable address; the RPC action covers everything else.
       if (!cursor && !await tokenProvider()) {
@@ -353,7 +356,10 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     getPublicAvailability: async (slug, from, to) => (
       rpc<PublicAvailability>("getPublicAvailability", { slug, from, to })
     ),
-    toggleSavedArtist: async (artistProfileId) => rpc("toggleSavedArtist", { artistProfileId }),
+    toggleSavedArtist: async (artistProfileId, saved) => (
+      await rpc<{ saved: boolean }>("toggleSavedArtist", { artistProfileId, ...(saved === undefined ? {} : { saved }) })
+    ).saved,
+    listSavedArtists: async (cursor) => rpc("listSavedArtists", cursor ? { cursor } : {}),
     saveGig: async (input, options) => rpc("saveGig", {
       input: toServerGigInput(input),
       options,

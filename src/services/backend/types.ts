@@ -1,5 +1,6 @@
 import type { ChecklistItem, NextAction } from "../../domain/dashboard";
 import type { AdminApi } from "./adminTypes";
+import type { PortfolioCursor, PublicArtistProfileDto, PublicPortfolioItem, PublicReview, SavedArtistsPage } from "../../domain/publicProfile";
 import type { SearchArtistsInput, SearchArtistsResult, SearchFacets } from "../../domain/artistSearch";
 import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
@@ -649,6 +650,10 @@ export interface MarketplaceApi {
   saveArtistProfile(patch: ArtistProfilePatch): Promise<{ saved: true; publishGate: import("../../domain/canPublish").PublishGateResult }>;
   updateArtistProfile(patch: ArtistProfilePatch): Promise<void>;
   checkSlug(slug: string): Promise<SlugAvailability>;
+  /** The client's view of an artist: services, portfolio, reviews and 60 days of availability. */
+  getPublicArtistProfile(slug: string): Promise<PublicArtistProfileDto>;
+  morePortfolio(slug: string, cursor: PortfolioCursor): Promise<{ items: PublicPortfolioItem[]; nextCursor: PortfolioCursor | null }>;
+  moreReviews(slug: string, cursor: ReviewCursor): Promise<{ items: PublicReview[]; nextCursor: ReviewCursor | null }>;
   getPublicArtist(slug: string, cursor?: { createdAt: string; id: string }): Promise<PublicArtistResult>;
   /** Server-side, cursor-paginated artist discovery. Returns public cards only. */
   searchArtists(input: SearchArtistsInput): Promise<SearchArtistsResult>;
@@ -673,7 +678,10 @@ export interface MarketplaceApi {
   getPublicAvailability(slug: string, from: string, to: string): Promise<PublicAvailability>;
 
   // Client
-  toggleSavedArtist(artistProfileId: string): Promise<boolean>;
+  /** Pass the state you want to end in, so a retry can't flip it back. Omit to flip. */
+  toggleSavedArtist(artistProfileId: string, saved?: boolean): Promise<boolean>;
+  /** Newest first. Artists who are no longer published are left out and counted. */
+  listSavedArtists(cursor?: string): Promise<SavedArtistsPage>;
 
   // Gigs
   saveGig(input: GigDraftInput, options: { gigId?: string; publish: boolean }): Promise<EventGig>;

@@ -30,7 +30,7 @@ export function SaveArtistButton({ artistId, className, withLabel = false }: { a
       navigate(`/sign-in?redirect=${encodeURIComponent(`${pathname}${search}`)}`);
       return;
     }
-    await run((b) => b.market.toggleSavedArtist(artistId), { success: saved ? "Removed from saved artists" : "Saved to your shortlist" });
+    await run((b) => b.market.toggleSavedArtist(artistId, !saved), { success: saved ? "Removed from saved artists" : "Saved to your shortlist" });
   };
   return (
     <button

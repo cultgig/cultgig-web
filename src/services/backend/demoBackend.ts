@@ -16,7 +16,15 @@ import { demoDashboard } from "./demoDashboard";
 import { normaliseContactPhone } from "@/domain/phone";
 import { assertRating, canWriteReply, publicReviewText, REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_PAGE_SIZE, REVIEW_TEXT_MAX } from "@/domain/reviews";
 import type { MyReview } from "./types";
-import type { Review } from "@/types/marketplace";
+import type { PortfolioItem, Review } from "@/types/marketplace";
+import {
+  MAX_SAVED_ARTISTS,
+  PROFILE_AVAILABILITY_DAYS,
+  PROFILE_PORTFOLIO_PAGE,
+  PROFILE_REVIEW_PAGE,
+  type PublicPortfolioItem,
+  type PublicReview,
+} from "@/domain/publicProfile";
 import { DEMO_DATA_VERSION, createDemoSeed, defaultSettings, type DemoDatabase } from "../../data/demoSeed";
 import { assertApplicationDraft, COVER_NOTE_MAX, DAILY_APPLICATION_LIMIT } from "../../domain/applications";
 import { OFFER_EXPIRY_HOURS } from "../../domain/timers";
@@ -294,6 +302,23 @@ const GIG_EDITABLE = [
   "artistsNeeded", "durationSummary", "requirements", "deliverables", "specialInstructions", "references", "equipmentAndSpaceNotes",
   "budgetMode", "budgetMinInr", "budgetMaxInr", "travelCovered", "applicationDeadline", "experiencePreference", "locationPreference",
 ] as const satisfies readonly (keyof EventGig)[];
+
+function demoPortfolioItem(item: PortfolioItem): PublicPortfolioItem {
+  return {
+    id: item.id,
+    kind: item.type === "image" || item.type === "video" || item.type === "audio" ? item.type : "link",
+    title: item.title,
+    caption: item.caption,
+    publicId: "",
+    url: item.mediaUrl,
+    posterUrl: item.posterUrl ?? "",
+    durationSec: item.durationSec ?? null,
+  };
+}
+
+function demoReview(review: Review): PublicReview {
+  return { id: review.id, rating: review.ratings.overall, text: review.text, artistReply: review.reply ?? "", createdAt: review.createdAt };
+}
 
 export function createDemoBackend({ store, clock = () => new Date(), idFactory = defaultId }: DemoBackendOptions): Backend {
   const uploadedMediaByPublicId = new Map<string, UploadedMedia>();
@@ -1488,6 +1513,76 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       };
     },
 
+    async getPublicArtistProfile(slug) {
+      const db = load();
+      const profile = db.artistProfiles.find((candidate) => candidate.slug === slug && candidate.published);
+      if (!profile) throw new DomainError("not_found", "This artist profile isn't available.");
+      const reviews = db.reviews
+        .filter((review) => review.artistProfileId === profile.id && review.status !== "removed")
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const unavailable = new Set(profile.unavailableDates);
+      const start = new Date(`${today()}T00:00:00.000Z`);
+      const availability: Record<string, boolean> = {};
+      for (let offset = 0; offset < PROFILE_AVAILABILITY_DAYS; offset += 1) {
+        const date = new Date(start.getTime() + offset * 86_400_000);
+        const day = date.getUTCDay();
+        availability[date.toISOString().slice(0, 10)] = day >= 1 && day <= 5 && !unavailable.has(date.toISOString().slice(0, 10));
+      }
+      const card = artistToCard(profile, db.reviews);
+      const portfolio = profile.portfolio.map(demoPortfolioItem);
+      const reviewItems = reviews.map(demoReview);
+      return {
+        id: profile.id,
+        slug: profile.slug,
+        displayName: profile.displayName,
+        tagline: profile.tagline,
+        bio: profile.bio,
+        primaryCategory: profile.primaryCategory,
+        city: profile.city,
+        state: profile.state ?? "",
+        coverPublicId: profile.coverUrl,
+        avatarPublicId: profile.avatarUrl,
+        ratingAvg: card.ratingAvg,
+        ratingCount: card.ratingCount,
+        responseLabel: card.responseLabel,
+        completedBookings: db.bookings.filter((booking) => booking.artistProfileId === profile.id && booking.status === "completed").length,
+        languages: profile.languages,
+        travel: { mode: profile.workingMode, radiusKm: profile.travelRadiusKm, cities: profile.travelCities },
+        services: profile.packages.filter((pkg) => pkg.priceInr !== null).map((pkg) => ({
+          id: pkg.id,
+          title: pkg.title,
+          fromPricePaise: (pkg.priceInr ?? 0) * 100,
+          unit: pkg.duration || "per event",
+          inclusions: pkg.inclusions,
+        })),
+        portfolio: { items: portfolio.slice(0, PROFILE_PORTFOLIO_PAGE), nextCursor: portfolio.length > PROFILE_PORTFOLIO_PAGE ? { order: PROFILE_PORTFOLIO_PAGE - 1, id: portfolio[PROFILE_PORTFOLIO_PAGE - 1].id } : null },
+        reviews: { items: reviewItems.slice(0, PROFILE_REVIEW_PAGE), nextCursor: reviewItems.length > PROFILE_REVIEW_PAGE ? { createdAt: reviewItems[PROFILE_REVIEW_PAGE - 1].createdAt, id: reviewItems[PROFILE_REVIEW_PAGE - 1].id } : null },
+        availability,
+      };
+    },
+
+    async morePortfolio(slug, cursor) {
+      const profile = load().artistProfiles.find((candidate) => candidate.slug === slug && candidate.published);
+      if (!profile) throw new DomainError("not_found", "This artist profile isn't available.");
+      const all = profile.portfolio.map(demoPortfolioItem);
+      const from = all.findIndex((item) => item.id === cursor.id) + 1;
+      const items = all.slice(from, from + PROFILE_PORTFOLIO_PAGE);
+      return { items, nextCursor: from + items.length < all.length ? { order: from + items.length - 1, id: items[items.length - 1].id } : null };
+    },
+
+    async moreReviews(slug, cursor) {
+      const db = load();
+      const profile = db.artistProfiles.find((candidate) => candidate.slug === slug && candidate.published);
+      if (!profile) throw new DomainError("not_found", "This artist profile isn't available.");
+      const all = db.reviews
+        .filter((review) => review.artistProfileId === profile.id && review.status !== "removed")
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map(demoReview);
+      const from = all.findIndex((item) => item.id === cursor.id) + 1;
+      const items = all.slice(from, from + PROFILE_REVIEW_PAGE);
+      return { items, nextCursor: from + items.length < all.length ? { createdAt: items[items.length - 1].createdAt, id: items[items.length - 1].id } : null };
+    },
+
     async getClientOnboarding() {
       const db = load();
       const viewer = viewerFrom(db);
@@ -1892,17 +1987,47 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
 
     /* Client ------------------------------------------------------- */
 
-    async toggleSavedArtist(artistProfileId) {
+    async toggleSavedArtist(artistProfileId, saved) {
       return mutate((db, viewer) => {
-        if (!db.artistProfiles.some((a) => a.id === artistProfileId)) throw new DomainError("not_found", "Artist not found.");
+        ensureRole(viewer, "client");
+        const profile = db.artistProfiles.find((a) => a.id === artistProfileId && a.published);
+        if (!profile) throw new DomainError("not_found", "Artist not found.");
+        if (profile.ownerUserId === viewer.id) throw new DomainError("invalid_input", "You can't save your own profile.");
         const existing = db.savedArtists.findIndex((s) => s.userId === viewer.id && s.artistProfileId === artistProfileId);
-        if (existing >= 0) {
-          db.savedArtists.splice(existing, 1);
+        const want = saved ?? existing < 0;
+        if (!want) {
+          if (existing >= 0) db.savedArtists.splice(existing, 1);
           return false;
         }
-        db.savedArtists.push({ userId: viewer.id, artistProfileId });
+        if (existing >= 0) return true;
+        if (db.savedArtists.filter((s) => s.userId === viewer.id).length >= MAX_SAVED_ARTISTS) {
+          throw new DomainError("conflict", `You can save up to ${MAX_SAVED_ARTISTS} artists. Remove one to save another.`);
+        }
+        db.savedArtists.push({ userId: viewer.id, artistProfileId, savedAt: new Date().toISOString() });
         return true;
       });
+    },
+
+    async listSavedArtists(cursor) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      const snapshot = buildSnapshot(db);
+      const rows = db.savedArtists
+        .filter((s) => s.userId === viewer.id)
+        .map((s, index) => ({ ...s, savedAt: s.savedAt ?? new Date(0).toISOString(), index }))
+        .sort((a, b) => b.savedAt.localeCompare(a.savedAt) || b.index - a.index);
+      const offset = cursor ? Math.max(0, Number.parseInt(cursor, 10) || 0) : 0;
+      const page = rows.slice(offset, offset + 12);
+      const items = page.flatMap((row) => {
+        const artist = snapshot.artists.find((a) => a.id === row.artistProfileId && a.published);
+        return artist ? [{ ...artistToCard(artist, snapshot.reviews), savedAt: row.savedAt }] : [];
+      });
+      return {
+        items,
+        nextCursor: offset + 12 < rows.length ? String(offset + 12) : null,
+        hiddenCount: page.length - items.length,
+      };
     },
 
     /* Gigs --------------------------------------------------------- */

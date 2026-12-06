@@ -192,7 +192,8 @@ const ATTEMPTS: Record<string, Attempt[]> = {
   setCoverItem: [attempt((v) => ({ itemId: v.item }))],
   // Ids that aren't B's are dropped from B's own (empty) portfolio order.
   reorderPortfolio: [attempt((v) => ({ orderedIds: [v.item] }), 200, 400, 403, 404, 409)],
-  toggleSavedArtist: [attempt((v) => ({ artistProfileId: String(v.pair.profile._id) }), UNAVAILABLE)],
+  // A saved list is the caller's own; an id that is not a published profile saves nothing.
+  toggleSavedArtist: [attempt((v) => ({ artistProfileId: String(v.pair.artist._id), saved: true }), 404)],
   saveGig: [
     attempt((v) => ({ gigId: v.draftGig })),
     attempt((v) => ({ input: gigDraft, options: { gigId: v.openGig, publish: true } }), 403),

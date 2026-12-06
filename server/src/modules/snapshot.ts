@@ -1,4 +1,5 @@
 import { trusted } from "../lib/db";
+import { savedArtistIds } from "./saved/actions";
 import { SHOWN_REVIEW_STATUSES } from "../../../src/domain/reviews";
 import { Types } from "mongoose";
 import type { CategorySlug, ConversationThread, MarketplaceRole, PortfolioKind, ProposalStatus } from "../../../src/types/marketplace";
@@ -852,7 +853,7 @@ export async function buildSnapshot(
     snapshot.applications = snapshot.applications.filter((application) => ownedGigIds.has(application.gigId));
     snapshot.conversations = snapshot.conversations.filter((conversation) => conversation.clientUserId === viewerIdString);
     snapshot.bookings = snapshot.bookings.filter((booking) => booking.clientUserId === viewerIdString);
-    snapshot.savedArtistIds = [];
+    snapshot.savedArtistIds = await savedArtistIds(idOf(viewer._id));
   } else if (options.role === "public") {
     snapshot.myArtistProfile = null;
     snapshot.myClientProfile = null;

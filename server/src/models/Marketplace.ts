@@ -345,6 +345,14 @@ inquiryQuotaSchema.index({ clientId: 1, day: 1 }, { unique: true });
 inquiryQuotaSchema.index({ createdAt: 1 }, { expireAfterSeconds: 3 * 24 * 60 * 60 });
 export const InquiryQuotaModel = models.InquiryQuota ?? model("InquiryQuota", inquiryQuotaSchema, "inquiryQuotas");
 
+const savedArtistSchema = new Schema({
+  clientId: { type: objectId, ref: "User", required: true },
+  artistId: { type: objectId, ref: "ArtistProfile", required: true },
+}, { ...timestamped, timestamps: { createdAt: true, updatedAt: false } });
+savedArtistSchema.index({ clientId: 1, artistId: 1 }, { unique: true });
+savedArtistSchema.index({ clientId: 1, createdAt: -1, _id: -1 });
+export const SavedArtistModel = models.SavedArtist ?? model("SavedArtist", savedArtistSchema, "savedArtists");
+
 const conversationContextSchema = new Schema({
   type: { type: String, enum: ["gig", "inquiry", "booking"], required: true },
   refId: { type: objectId, required: true },

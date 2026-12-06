@@ -49,7 +49,7 @@ export interface DemoDatabase {
   conversations: ConversationThread[];
   bookings: BookingRecord[];
   notifications: MarketplaceNotification[];
-  savedArtists: { userId: string; artistProfileId: string }[];
+  savedArtists: { userId: string; artistProfileId: string; savedAt?: string }[];
   savedGigs: { artistUserId: string; gigId: string }[];
   reviews: Review[];
   reports: import("../types/marketplace").SafetyReport[];

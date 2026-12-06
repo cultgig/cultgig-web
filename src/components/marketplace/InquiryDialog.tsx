@@ -13,14 +13,39 @@ import { todayDateOnly } from "@/utils/format";
 
 type Errors = Partial<Record<keyof InquiryDetails | "message", string>>;
 
+/** What the dialog needs to know about the artist; a full profile or a public card both fit. */
+export type InquiryTarget = Pick<ArtistProfile, "id" | "displayName" | "city"> & {
+  unavailableDates?: string[];
+  viewerIsOwner?: boolean;
+  ownerUserId?: string;
+};
+
+interface InquiryDialogProps {
+  artist: InquiryTarget;
+  /** Omit when the dialog is opened from elsewhere through `open`. */
+  trigger?: ReactNode;
+  mode?: "contact" | "quote";
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** Called after the inquiry is sent. Without it the client goes to the new conversation. */
+  onSent?: (conversationId: string) => void;
+  /** Called when sending failed (the reason is already shown as a message). */
+  onFailed?: () => void;
+}
+
 /**
  * Direct hiring: a client contacts an artist without posting a gig.
  * Opens a conversation with structured event details; the artist replies with an offer.
  */
-export function InquiryDialog({ artist, trigger, mode = "contact" }: { artist: ArtistProfile; trigger: ReactNode; mode?: "contact" | "quote" }) {
+export function InquiryDialog({ artist, trigger, mode = "contact", open: controlledOpen, onOpenChange, onSent, onFailed }: InquiryDialogProps) {
   const { viewer, run } = useMarketplace();
   const { navigate, pathname } = useRouter();
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = controlledOpen ?? ownOpen;
+  const setOpen = (next: boolean) => {
+    setOwnOpen(next);
+    onOpenChange?.(next);
+  };
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [form, setForm] = useState<InquiryDetails & { message: string }>({
@@ -58,9 +83,11 @@ export function InquiryDialog({ artist, trigger, mode = "contact" }: { artist: A
     const { message, ...inquiry } = form;
     const conversationId = await run((b) => b.market.createInquiry({ artistProfileId: artist.id, inquiry, message }), { success: `Inquiry sent to ${artist.displayName}` });
     setSubmitting(false);
+    if (!conversationId) onFailed?.();
     if (conversationId) {
       setOpen(false);
-      navigate(`/messages/${conversationId}`);
+      if (onSent) onSent(conversationId);
+      else navigate(`/messages/${conversationId}`);
     }
   };
 
@@ -74,7 +101,7 @@ export function InquiryDialog({ artist, trigger, mode = "contact" }: { artist: A
 
   return (
     <Dialog open={open} onOpenChange={handleOpen}>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{mode === "quote" ? `Request a quote from ${artist.displayName}` : `Contact ${artist.displayName}`}</DialogTitle>
@@ -103,7 +130,7 @@ export function InquiryDialog({ artist, trigger, mode = "contact" }: { artist: A
                 </SelectContent>
               </Select>
             </Field>
-            <Field id="inq-date" label="Date" required error={errors.eventDate} hint={form.eventDate && artist.unavailableDates.includes(form.eventDate) ? "The artist has marked this date unavailable — ask about alternatives." : undefined}>
+            <Field id="inq-date" label="Date" required error={errors.eventDate} hint={form.eventDate && artist.unavailableDates?.includes(form.eventDate) ? "The artist has marked this date unavailable — ask about alternatives." : undefined}>
               <DatePicker id="inq-date" value={form.eventDate} onChange={(v) => set("eventDate", v)} minDate={todayDateOnly()} invalid={Boolean(errors.eventDate)} />
             </Field>
             <Field id="inq-time" label="Start time">
