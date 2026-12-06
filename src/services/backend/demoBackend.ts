@@ -9,6 +9,9 @@
  * What it never does: send email, collect or simulate a successful payment, or claim to be secure.
  */
 import { READ_ONLY_MESSAGE } from "@/domain/safety";
+import { ARTIST_SEARCH_COUNT_CAP, ARTIST_SEARCH_MAX_LIMIT, type SearchFacets } from "../../domain/artistSearch";
+import { artistToCard } from "../../features/discovery/cardDto";
+import { defaultArtistFilters, filterArtists, type ArtistSort } from "../../features/discovery/filterArtists";
 import { demoDashboard } from "./demoDashboard";
 import { normaliseContactPhone } from "@/domain/phone";
 import { assertRating, canWriteReply, publicReviewText, REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_PAGE_SIZE, REVIEW_TEXT_MAX } from "@/domain/reviews";
@@ -33,6 +36,11 @@ import { addCalendarDays, calendarDayDistance, isDateBookable, istDateOnly } fro
 import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
 import { DomainError } from "../../domain/errors";
 import { LEGAL_VERSIONS } from "../../domain/legalVersions";
+import {
+  CITY_OTHER, CLIENT_BUDGET_BANDS, CLIENT_STATES, CLIENT_TYPES, CLIENT_TYPES_WITH_ORGANISATION,
+  quickAnswersError, stateForCity, validOtherCity, type ClientType,
+} from "../../domain/clientOnboardingQuestions";
+import { ONBOARDING_CATEGORIES } from "../../domain/onboardingQuestions";
 import { assertApplicationTransition, assertCanApply, assertGigTransition, validateGigForPublish } from "../../domain/gigs";
 import { INQUIRY_DECLINE_REASONS, INQUIRY_EXPIRY_DAYS, DAILY_INQUIRY_LIMIT, recordReplySample } from "../../domain/inquiries";
 import { maskMessage, maskPreBookingMessage } from "../../domain/masking";
@@ -72,6 +80,7 @@ import type {
   MarketplaceApi,
   MarketplaceSnapshot,
   OnboardingProgress,
+  ClientOnboardingProgress,
   OpenGigFilters,
   OpenGigPage,
   PayoutSettings,
@@ -332,6 +341,58 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
   function viewerFrom(db: DemoDatabase): UserAccount | null {
     const uid = sessionUserId();
     return uid ? db.users.find((u) => u.id === uid) ?? null : null;
+  }
+
+  type ClientOnboardingState = NonNullable<DemoDatabase["clientOnboarding"]>[string];
+  function clientStepsDone(state: ClientOnboardingState): boolean[] {
+    const needsOrganisation = CLIENT_TYPES_WITH_ORGANISATION.includes(state.clientType as ClientType);
+    const about = Boolean(state.displayName && state.clientType && state.city && state.state && (!needsOrganisation || state.organisationName));
+    return [state.step >= 1, about, state.step >= 3, state.step >= 4, state.termsAccepted];
+  }
+  function clientMissing(state: ClientOnboardingState) {
+    const missing: { item: string; label: string }[] = [];
+    if (!state.displayName) missing.push({ item: "displayName", label: "Your name" });
+    if (!state.clientType) missing.push({ item: "clientType", label: "Who you are hiring for" });
+    else if (CLIENT_TYPES_WITH_ORGANISATION.includes(state.clientType as ClientType) && !state.organisationName) missing.push({ item: "organisationName", label: "Organisation name" });
+    if (!state.city) missing.push({ item: "city", label: "Your city" });
+    if (!state.termsAccepted) missing.push({ item: "terms", label: "Accept the Terms and Privacy Policy" });
+    return missing;
+  }
+  function clientProgress(db: DemoDatabase, viewer: UserAccount): ClientOnboardingProgress {
+    const state = db.clientOnboarding?.[viewer.id] ?? {
+      step: 0, completedAt: null, displayName: "", clientType: "", organisationName: "", city: "", state: "",
+      quickAnswers: {}, firstEventDate: "", termsAccepted: false,
+    };
+    const done = clientStepsDone(state);
+    const open = done.findIndex((ok) => !ok);
+    const categories = Array.isArray(state.quickAnswers.c2) ? state.quickAnswers.c2 : [];
+    const budgetBand = typeof state.quickAnswers.c4 === "string" ? state.quickAnswers.c4 : null;
+    return {
+      step: open === -1 ? 5 : open + 1,
+      totalSteps: 5,
+      completedSteps: done.flatMap((ok, index) => (ok ? [index + 1] : [])),
+      missing: clientMissing(state),
+      completed: Boolean(state.completedAt),
+      answers: {
+        displayName: state.displayName || viewer.displayName,
+        clientType: state.clientType || null,
+        organisationName: state.organisationName,
+        cityChoice: !state.city ? "" : stateForCity(state.city) ? state.city : CITY_OTHER,
+        city: state.city,
+        state: state.state,
+        quickAnswers: state.quickAnswers,
+        categories,
+        budgetBand,
+        firstEventDate: state.firstEventDate,
+        termsAccepted: state.termsAccepted,
+      },
+      prefill: {
+        city: state.city,
+        categories,
+        eventTypes: Array.isArray(state.quickAnswers.c3) ? state.quickAnswers.c3 : [],
+        budgetBand,
+      },
+    };
   }
 
   /** Run a mutation as the signed-in user against the latest persisted database. */
@@ -1264,6 +1325,45 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       };
     },
 
+    /** Demo mode only: filters the in-memory directory and pages it by offset. The server uses keyset cursors. */
+    async searchArtists(input) {
+      const snapshot = buildSnapshot(load());
+      const sortMap: Record<string, ArtistSort> = { best: "relevance", rating: "rating", price_low: "price_asc", price_high: "price_desc", newest: "recommended" };
+      const matches = filterArtists(snapshot.artists, snapshot.reviews, {
+        ...defaultArtistFilters,
+        q: input.q ?? "",
+        category: input.category ?? "",
+        city: input.city ?? "",
+        maxPrice: input.maxPricePaise === undefined ? null : Math.floor(input.maxPricePaise / 100),
+        availableOn: input.availableOn ?? "",
+        minRating: input.minRating ?? 0,
+        sort: sortMap[input.sort ?? "best"] ?? "relevance",
+      });
+      const limit = Math.min(input.limit ?? ARTIST_SEARCH_MAX_LIMIT, ARTIST_SEARCH_MAX_LIMIT);
+      const offset = input.cursor ? Math.max(0, Number.parseInt(input.cursor, 10) || 0) : 0;
+      const page = matches.slice(offset, offset + limit);
+      return {
+        items: page.map((artist) => ({
+          ...artistToCard(artist, snapshot.reviews),
+          ...(input.availableOn ? { isAvailableOnRequestedDate: true } : {}),
+        })),
+        nextCursor: offset + limit < matches.length ? String(offset + limit) : null,
+        totalIsApproximate: true as const,
+        ...(input.cursor ? {} : { approximateCount: Math.min(matches.length, ARTIST_SEARCH_COUNT_CAP) }),
+      };
+    },
+
+    async getSearchFacets(): Promise<SearchFacets> {
+      const artists = buildSnapshot(load()).artists.filter((artist) => artist.published);
+      const tally = <T extends string>(values: T[]) => [...values.reduce((map, value) => map.set(value, (map.get(value) ?? 0) + 1), new Map<T, number>())];
+      const prices = artists.flatMap((artist) => (artist.startingPriceInr === null ? [] : [artist.startingPriceInr * 100]));
+      return {
+        categories: tally(artists.map((artist) => artist.primaryCategory)).map(([slug, count]) => ({ slug, count })),
+        cities: tally(artists.map((artist) => artist.city)).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([city, count]) => ({ city, count })),
+        priceRange: prices.length ? { minPaise: Math.min(...prices), maxPaise: Math.max(...prices) } : null,
+      };
+    },
+
     async getPublicArtist(slug, cursor) {
       const db = load();
       const viewer = viewerFrom(db);
@@ -1317,29 +1417,100 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       };
     },
 
+    async getClientOnboarding() {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      return clientProgress(db, viewer);
+    },
+
     async saveClientOnboarding(input, complete) {
-      mutate((db, viewer) => {
-        if (complete && !input.personal.city.trim()) throw new DomainError("invalid_input", "Add your city.");
-        if (complete && input.profile.accountType !== "individual" && !input.profile.organisationName.trim()) {
-          throw new DomainError("invalid_input", "Add your organisation's name.");
+      return mutate((db, viewer) => {
+        if (!viewer.roles.includes("client")) throw new DomainError("forbidden", "Choose the client role before continuing.");
+        const all = (db.clientOnboarding ??= {});
+        const state = (all[viewer.id] ??= {
+          step: 0, completedAt: null, displayName: "", clientType: "", organisationName: "", city: "", state: "",
+          quickAnswers: {}, firstEventDate: "", termsAccepted: false,
+        });
+        const bad = (message: string): never => { throw new DomainError("invalid_input", message); };
+        const step = input.step;
+        if (step === undefined && !complete) bad("Choose an onboarding step to save.");
+        if (step !== undefined) {
+          if (!Number.isInteger(step) || step < 1 || step > 5) bad("Choose an onboarding step from 1 to 5.");
+          const done = clientStepsDone(state);
+          for (let previous = 1; previous < step; previous += 1) {
+            if (!done[previous - 1]) bad(`Complete step ${previous} before saving step ${step}.`);
+          }
+          const data = (input.data ?? {}) as Record<string, unknown>;
+          const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+          if (step === 2) {
+            const displayName = text(data.displayName);
+            if (!displayName || displayName.length > 80 || /[<>]/.test(displayName)) bad("Enter your name using plain text.");
+            if (!(CLIENT_TYPES as readonly string[]).includes(text(data.clientType))) bad("Choose who you are hiring for.");
+            const clientType = text(data.clientType) as ClientType;
+            const organisation = text(data.organisationName);
+            const needsOrganisation = CLIENT_TYPES_WITH_ORGANISATION.includes(clientType);
+            if (needsOrganisation && !organisation) bad("Add your organisation's name.");
+            let city = text(data.city);
+            let cityState = stateForCity(city);
+            if (city === CITY_OTHER) {
+              if (!validOtherCity(data.cityOther)) bad("Enter your city using 2 to 40 letters.");
+              if (!(CLIENT_STATES as readonly string[]).includes(text(data.state))) bad("Choose your state.");
+              city = text(data.cityOther);
+              cityState = text(data.state);
+            } else if (!cityState) bad("Choose your city.");
+            Object.assign(state, { displayName, clientType, organisationName: needsOrganisation ? organisation.slice(0, 120) : "", city, state: cityState });
+            viewer.displayName = displayName;
+            viewer.city = city;
+          } else if (step === 3) {
+            const answers = data.quickAnswers;
+            const message = quickAnswersError(answers);
+            if (message) bad(message);
+            state.quickAnswers = { ...(answers as Record<string, string | string[]>) };
+          } else if (step === 4) {
+            const categories = data.categories;
+            if (!Array.isArray(categories) || categories.length > 3 || categories.some((c) => !(ONBOARDING_CATEGORIES as readonly string[]).includes(c)) || new Set(categories).size !== categories.length) {
+              bad("Choose up to 3 categories from the list.");
+            }
+            const band = data.budgetBand;
+            if (band !== undefined && !(CLIENT_BUDGET_BANDS as readonly string[]).includes(band as string)) bad("Choose one of the listed budget bands.");
+            const date = text(data.firstEventDate);
+            if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < istDateOnly(new Date(Date.now() - 86_400_000)))) bad("Choose a date that has not passed.");
+            const next: Record<string, string | string[]> = { ...state.quickAnswers, c2: categories as string[] };
+            if (band) next.c4 = band as string; else delete next.c4;
+            state.quickAnswers = next;
+            state.firstEventDate = date;
+          } else if (step === 5) {
+            if (data.acceptTerms !== true) bad("Accept the Terms and Privacy Policy to continue.");
+            state.termsAccepted = true;
+            viewer.legalConsents = { termsVersion: LEGAL_VERSIONS.terms, privacyVersion: LEGAL_VERSIONS.privacy, artistAgreementVersion: viewer.legalConsents?.artistAgreementVersion ?? "", adultConfirmed: true };
+          }
+          state.step = Math.max(state.step, step);
         }
-        viewer.displayName = clean(input.personal.displayName || viewer.displayName, 80);
-        viewer.phone = clean(input.personal.phone, 20);
-        viewer.city = clean(input.personal.city, 60);
+        if (complete) {
+          const missing = clientMissing(state);
+          if (missing.length) bad(`Add the following before finishing: ${missing.map((m) => m.label).join(", ")}.`);
+          state.completedAt ??= now();
+          state.step = 5;
+        }
         ensureRole(viewer, "client");
-        viewer.activeRole = "client";
-        viewer.onboarding = { ...viewer.onboarding, client: complete ? "complete" : "draft" };
-        const profile = {
-          ...input.profile,
-          organisationName: clean(input.profile.organisationName, 120),
-          organisationRole: clean(input.profile.organisationRole, 80),
-          website: clean(input.profile.website, 200),
-          userId: viewer.id,
-          updatedAt: now(),
-        };
-        const idx = db.clientProfiles.findIndex((c) => c.userId === viewer.id);
-        if (idx >= 0) db.clientProfiles[idx] = profile;
-        else db.clientProfiles.push(profile);
+        viewer.onboarding = { ...viewer.onboarding, client: state.completedAt ? "complete" : "draft" };
+        if (state.completedAt) {
+          const profile = {
+            userId: viewer.id,
+            accountType: state.clientType === "individual" ? "individual" as const : state.clientType === "company" ? "business" as const : "planner" as const,
+            organisationName: state.organisationName,
+            organisationRole: "",
+            website: "",
+            hiringInterests: (Array.isArray(state.quickAnswers.c2) ? state.quickAnswers.c2 : []) as CategorySlug[],
+            typicalEventTypes: Array.isArray(state.quickAnswers.c3) ? state.quickAnswers.c3 : [],
+            typicalBudgetInr: null,
+            updatedAt: now(),
+          };
+          const index = db.clientProfiles.findIndex((c) => c.userId === viewer.id);
+          if (index >= 0) db.clientProfiles[index] = profile; else db.clientProfiles.push(profile);
+        }
+        return clientProgress(db, viewer);
       });
     },
 

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Buildings, CalendarHeart, CheckCircle, FloppyDisk, PaintBrush, Storefront, User, UserCircle } from "@phosphor-icons/react";
+import { ArrowLeft, ArrowRight, CheckCircle, FloppyDisk, PaintBrush, Storefront, UserCircle } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -8,14 +8,14 @@ import { AvailabilityCalendar, LabeledCheckboxGroup, newServiceDraft, PortfolioA
 import { priceLabel } from "@/components/marketplace/ArtistCard";
 import { Field, StepProgress, UserAvatar } from "@/components/shared/primitives";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
-import { categoryLabel, commonLanguages, creativeCategories, eventTypes, indianCities } from "@/data/categories";
+import { categoryLabel, commonLanguages, creativeCategories, indianCities } from "@/data/categories";
 import { toUserMessage } from "@/domain/errors";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, Navigate, safeNextPath, useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
-import type { ArtistOnboardingInput, ClientOnboardingInput } from "@/services/backend/types";
+import type { ArtistOnboardingInput } from "@/services/backend/types";
 import { useMarketplace } from "@/state/MarketplaceContext";
-import type { ArtistFormat, CategorySlug, ClientAccountType, MarketplaceRole, ServicePackage, WorkingMode } from "@/types/marketplace";
+import type { ArtistFormat, CategorySlug, MarketplaceRole, ServicePackage, WorkingMode } from "@/types/marketplace";
 import { toast } from "sonner";
 export { ArtistOnboardingFlow as ArtistOnboardingPage } from "./ArtistOnboardingFlow";
 
@@ -415,172 +415,4 @@ export function LegacyArtistOnboardingPage() {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Client onboarding                                                   */
-/* ------------------------------------------------------------------ */
-
-const CLIENT_STEPS = ["Personal details", "Account type", "Organisation", "Hiring interests", "Done"];
-
-export function ClientOnboardingPage() {
-  usePageMeta("Set up your client account");
-  const { viewer, myClientProfile, run } = useMarketplace();
-  const { navigate, query } = useRouter();
-  const [step, setStep] = useState(0);
-  const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [data, setData] = useState<ClientOnboardingInput>(() => ({
-    personal: { displayName: viewer?.displayName ?? "", phone: viewer?.phone ?? "", city: viewer?.city ?? "" },
-    profile: {
-      accountType: myClientProfile?.accountType ?? "individual",
-      organisationName: myClientProfile?.organisationName ?? "",
-      organisationRole: myClientProfile?.organisationRole ?? "",
-      website: myClientProfile?.website ?? "",
-      hiringInterests: myClientProfile?.hiringInterests ?? [],
-      typicalEventTypes: myClientProfile?.typicalEventTypes ?? [],
-      typicalBudgetInr: myClientProfile?.typicalBudgetInr ?? null,
-    },
-  }));
-
-  if (!viewer) return null;
-  if (viewer.onboarding.client === "complete" && step !== 4 && !query.get("edit")) return <Navigate to={safeNextPath(query.get("next"), "/client/dashboard")} />;
-
-  const isOrg = data.profile.accountType !== "individual";
-  const setPersonal = (patch: Partial<ClientOnboardingInput["personal"]>) => setData((d) => ({ ...d, personal: { ...d.personal, ...patch } }));
-  const setProfile = (patch: Partial<ClientOnboardingInput["profile"]>) => setData((d) => ({ ...d, profile: { ...d.profile, ...patch } }));
-
-  const validate = (i: number) => {
-    const e: Record<string, string> = {};
-    if (i === 0) {
-      if (!data.personal.displayName.trim()) e.displayName = "Enter your name.";
-      if (!data.personal.city.trim()) e.city = "Add your city.";
-    }
-    if (i === 2 && isOrg && !data.profile.organisationName.trim()) e.organisationName = "Add your organisation's name.";
-    if (i === 2 && data.profile.website && !/^https:\/\//.test(data.profile.website)) e.website = "Use a full https:// address.";
-    return e;
-  };
-
-  const go = async (direction: 1 | -1) => {
-    if (direction === -1) {
-      setStep((s) => (s === 3 && !isOrg ? 1 : Math.max(0, s - 1)));
-      return;
-    }
-    const e = validate(step);
-    setErrors(e);
-    if (Object.keys(e).length) return;
-    if (step === 3) {
-      setBusy(true);
-      const ok = await run((b) => b.market.saveClientOnboarding(data, true).then(() => true));
-      setBusy(false);
-      if (ok) setStep(4);
-      return;
-    }
-    if (step === 4) {
-      navigate(safeNextPath(query.get("next"), "/client/dashboard"), { replace: true });
-      return;
-    }
-    setStep((s) => (s === 1 && !isOrg ? 3 : s + 1));
-  };
-
-  const typeOption = (value: ClientAccountType, icon: ReactNode, title: string, body: string) => (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={data.profile.accountType === value}
-      onClick={() => setProfile({ accountType: value })}
-      className={cn("flex items-start gap-3 rounded-xl border p-4 text-left", data.profile.accountType === value ? "border-line-selected bg-brand-subtle" : "border-line hover:bg-surface-low")}
-    >
-      <span className="text-brand">{icon}</span>
-      <span>
-        <span className="block type-label text-ink">{title}</span>
-        <span className="block type-caption text-ink-secondary">{body}</span>
-      </span>
-    </button>
-  );
-
-  return (
-    <OnboardingFrame title="Set up your client account" description="A few details help artists respond with relevant quotes. You can skip anything optional.">
-      <StepProgress steps={CLIENT_STEPS} current={step} />
-      <StepCard>
-        {step === 0 && (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="cl-name" label="Your name" required error={errors.displayName}>
-              <Input id="cl-name" value={data.personal.displayName} onChange={(e) => setPersonal({ displayName: e.target.value })} autoComplete="name" />
-            </Field>
-            <Field id="cl-email" label="Email" hint="From your account.">
-              <Input id="cl-email" value={viewer.email} disabled />
-            </Field>
-            <Field id="cl-city" label="City" required error={errors.city}>
-              <Input id="cl-city" list="cl-cities" value={data.personal.city} onChange={(e) => setPersonal({ city: e.target.value })} />
-              <datalist id="cl-cities">
-                {indianCities.map((c) => (
-                  <option key={c} value={c} />
-                ))}
-              </datalist>
-            </Field>
-          </div>
-        )}
-        {step === 1 && (
-          <div role="radiogroup" aria-label="Account type" className="grid gap-3">
-            {typeOption("individual", <User size={24} aria-hidden />, "Individual", "Planning a wedding, party or personal event.")}
-            {typeOption("business", <Buildings size={24} aria-hidden />, "Business", "Restaurant, hotel, studio, brand or company.")}
-            {typeOption("planner", <CalendarHeart size={24} aria-hidden />, "Event planner or organisation", "Planning events for clients or running a programme.")}
-          </div>
-        )}
-        {step === 2 && (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="cl-org" label="Organisation name" required error={errors.organisationName} className="sm:col-span-2">
-              <Input id="cl-org" value={data.profile.organisationName} onChange={(e) => setProfile({ organisationName: e.target.value })} autoComplete="organization" />
-            </Field>
-            <Field id="cl-role" label="Your role">
-              <Input id="cl-role" value={data.profile.organisationRole} onChange={(e) => setProfile({ organisationRole: e.target.value })} placeholder="e.g. Owner, Events manager" />
-            </Field>
-            <Field id="cl-web" label="Website or Instagram" error={errors.website}>
-              <Input id="cl-web" type="url" value={data.profile.website} onChange={(e) => setProfile({ website: e.target.value })} placeholder="https://" />
-            </Field>
-          </div>
-        )}
-        {step === 3 && (
-          <div className="space-y-5">
-            <LabeledCheckboxGroup legend="What do you usually hire for?" options={creativeCategories.map((c) => ({ value: c.slug, label: c.shortLabel }))} value={data.profile.hiringInterests} onChange={(v) => setProfile({ hiringInterests: v })} />
-            <LabeledCheckboxGroup legend="Typical events" options={eventTypes.map((t) => ({ value: t, label: t }))} value={data.profile.typicalEventTypes} onChange={(v) => setProfile({ typicalEventTypes: v })} />
-            <Field id="cl-budget" label="Typical budget per booking (₹)" hint="Optional, never shown to artists">
-              <Input id="cl-budget" type="number" min={0} value={data.profile.typicalBudgetInr ?? ""} onChange={(e) => setProfile({ typicalBudgetInr: e.target.value === "" ? null : Number(e.target.value) })} />
-            </Field>
-          </div>
-        )}
-        {step === 4 && (
-          <div className="space-y-4 text-center">
-            <CheckCircle size={48} weight="fill" className="mx-auto text-status-success" aria-hidden />
-            <p className="type-h2 text-ink">You're ready to hire</p>
-            <p className="type-body text-ink-secondary">Find an artist directly, or post a gig and let artists apply with quotes.</p>
-            <div className="flex flex-wrap justify-center gap-2">
-              <Button asChild>
-                <Link to="/explore">Find artists</Link>
-              </Button>
-              <Button asChild variant="outline">
-                <Link to="/client/gigs/new">Post a gig</Link>
-              </Button>
-            </div>
-          </div>
-        )}
-      </StepCard>
-      {step < 4 ? (
-        <WizardNav
-          step={step}
-          total={CLIENT_STEPS.length}
-          busy={busy}
-          onBack={() => void go(-1)}
-          onNext={() => void go(1)}
-          onSaveDraft={() => void run((b) => b.market.saveClientOnboarding(data, false), { success: "Draft saved." })}
-          nextLabel={step === 3 ? "Finish" : undefined}
-        />
-      ) : (
-        <div className="text-center">
-          <Button variant="ghost" onClick={() => void go(1)}>
-            Go to my dashboard <ArrowRight aria-hidden />
-          </Button>
-        </div>
-      )}
-    </OnboardingFrame>
-  );
-}
+export { ClientOnboardingPage } from "./ClientOnboardingPage";

@@ -27,6 +27,7 @@ import type {
   ChatConversationListItem,
   ChatMessagePage,
   ClientOnboardingInput,
+  ClientOnboardingProgress,
   MarketplaceApi,
   MarketplaceSnapshot,
   OnboardingCompletion,
@@ -292,14 +293,17 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       rpc<OnboardingProgress>("saveOnboardingStep", { step, data })
     ),
     completeOnboarding: async () => rpc<OnboardingCompletion>("completeOnboarding", {}),
-    saveClientOnboarding: async (input: ClientOnboardingInput, complete: boolean) => {
-      await rpc("saveClientOnboarding", { input, complete });
-    },
+    getClientOnboarding: async () => rpc<ClientOnboardingProgress>("getClientOnboarding", {}),
+    saveClientOnboarding: async (input: ClientOnboardingInput, complete: boolean) => (
+      rpc<ClientOnboardingProgress>("saveClientOnboarding", { input, complete })
+    ),
     publishProfile: async () => rpc("publishProfile", {}),
     unpublishProfile: async () => rpc("unpublishProfile", {}),
     getMyArtistProfile: async () => rpc("getMyArtistProfile", {}),
     saveArtistProfile: async (patch) => rpc("saveArtistProfile", toServerProfilePatch(patch)),
     checkSlug: async (slug) => rpc<SlugAvailability>("checkSlug", { slug }),
+    searchArtists: async (input) => rpc("searchArtists", input),
+    getSearchFacets: async () => rpc("getSearchFacets", {}),
     getPublicArtist: async (slug, cursor) => {
       // Signed-out visitors take the cacheable address; the RPC action covers everything else.
       if (!cursor && !await tokenProvider()) {

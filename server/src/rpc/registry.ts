@@ -27,6 +27,7 @@ import {
   getOnboarding,
   saveOnboardingStep,
 } from "../modules/onboarding/actions";
+import { getClientOnboarding, saveClientOnboarding } from "../modules/onboarding/clientOnboarding";
 import {
   blockDates,
   getMyAvailability,
@@ -129,6 +130,7 @@ import { REPORT_TARGET_TYPES } from "../../../src/domain/safety";
 import { blockConversation, blockUser, createReport } from "../modules/safety/actions";
 import { exportMyData, setContactPhone } from "../modules/account/actions";
 import { getArtistDashboard } from "../modules/dashboard/actions";
+import { getSearchFacets, searchArtists, searchArtistsInput } from "../modules/search/artistSearch";
 import { listMyReviews, replyToReview, reportReview, submitReview } from "../modules/reviews/actions";
 
 export type RpcRole = MarketplaceRole | "admin" | "public";
@@ -151,6 +153,8 @@ export interface RpcAction {
   write: boolean;
   /** A tighter cap per user, for actions worth abusing: on top of the per-minute limits. */
   limitPerHour?: number;
+  /** A cap per caller address for signed-out callers, on top of the general per-minute limit. */
+  anonymousLimitPerMinute?: number;
   handler: (context: RpcContext, input: unknown) => Promise<unknown>;
 }
 
@@ -160,6 +164,7 @@ export function defineAction<T extends z.ZodType>(definition: {
   input: T;
   write?: boolean;
   limitPerHour?: number;
+  anonymousLimitPerMinute?: number;
   handler: (context: RpcContext, input: z.output<T>) => Promise<unknown> | unknown;
 }): RpcAction {
   return {
@@ -168,6 +173,7 @@ export function defineAction<T extends z.ZodType>(definition: {
     roles: definition.roles,
     write: definition.write ?? false,
     limitPerHour: definition.limitPerHour,
+    anonymousLimitPerMinute: definition.anonymousLimitPerMinute,
     handler: async (context, input) => definition.handler(context, definition.input.parse(input)),
   };
 }
@@ -545,6 +551,24 @@ const actions = [
     input: publicArtistInputSchema,
     async handler(context, input) {
       return getPublicArtist(context.user, input);
+    },
+  }),
+  defineAction({
+    name: "searchArtists",
+    roles: ["public"],
+    input: searchArtistsInput,
+    anonymousLimitPerMinute: 60,
+    async handler(_context, input) {
+      return searchArtists(input);
+    },
+  }),
+  defineAction({
+    name: "getSearchFacets",
+    roles: ["public"],
+    input: emptyInput,
+    anonymousLimitPerMinute: 30,
+    async handler() {
+      return getSearchFacets();
     },
   }),
   defineAction({
@@ -1158,8 +1182,18 @@ const actions = [
     name: "saveClientOnboarding",
     roles: ["client"],
     input: actionObject({ input: noExtraRecord, complete: z.boolean() }),
-    handler: unavailable,
+    handler(context, input) {
+      return saveClientOnboarding(requireUser(context), input.input, input.complete);
+    },
     write: true,
+  }),
+  defineAction({
+    name: "getClientOnboarding",
+    roles: ["client"],
+    input: emptyInput,
+    handler(context) {
+      return getClientOnboarding(requireUser(context));
+    },
   }),
   defineAction({
     name: "updateArtistProfile",

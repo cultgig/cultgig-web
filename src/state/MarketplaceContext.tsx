@@ -4,6 +4,8 @@ import { isDomainError, toUserMessage } from "../domain/errors";
 import type { Backend, MarketplaceSnapshot } from "../services/backend";
 import { identifyPostHogUser, resetPostHogUser } from "../lib/posthog";
 import { trackViewerMilestones, withAnalytics } from "../lib/funnel";
+import { queryClient } from "../lib/queryClient";
+import { queryKeys } from "../services/queries/keys";
 
 const EMPTY_SNAPSHOT: MarketplaceSnapshot = {
   viewer: null,
@@ -58,6 +60,9 @@ export function MarketplaceProvider({ backend: source, children }: { backend: Ba
       if (current === requestId.current) {
         hasData.current = true;
         setSnapshot(next);
+        const userId = next.viewer?.id ?? null;
+        queryClient.setQueryData(queryKeys.snapshot(userId), next);
+        queryClient.setQueryData(queryKeys.notifications(userId), next.notifications);
         setLoadError(null);
         return true;
       }

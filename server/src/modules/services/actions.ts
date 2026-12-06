@@ -7,6 +7,7 @@ import { DomainError } from "../../lib/errors";
 import { assertOwns } from "../../lib/ownership";
 import type { AuthenticatedUser } from "../../middleware/auth";
 import { ArtistProfileModel, BookingModel, ServiceModel } from "../../models/Marketplace";
+import { recomputeArtistPricing } from "../search/pricing";
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const serviceFields = z.object({
@@ -126,6 +127,7 @@ export async function createService(
     ...validated,
     isActive: true,
   });
+  await recomputeArtistPricing(profile._id);
   return mapService(service);
 }
 
@@ -134,7 +136,7 @@ export async function updateService(
   serviceId: string,
   patch: Partial<ServiceInput> & { advancePercent?: unknown },
 ): Promise<ManagedService> {
-  const { service } = await ownedService(serviceId, user);
+  const { service, profile } = await ownedService(serviceId, user);
   const { advancePercent: _ignoredAdvance, ...editable } = patch;
   const merged = {
     title: service.title,
@@ -151,6 +153,7 @@ export async function updateService(
   };
   service.set(validatedServiceFields.parse(merged));
   await service.save();
+  await recomputeArtistPricing(profile._id);
   return mapService(service);
 }
 
@@ -159,9 +162,10 @@ export async function toggleService(
   serviceId: string,
   isActive: boolean,
 ): Promise<ManagedService> {
-  const { service } = await ownedService(serviceId, user);
+  const { service, profile } = await ownedService(serviceId, user);
   service.isActive = isActive;
   await service.save();
+  await recomputeArtistPricing(profile._id);
   return mapService(service);
 }
 
@@ -180,7 +184,7 @@ export async function deleteService(
   user: AuthenticatedUser,
   serviceId: string,
 ): Promise<{ deactivated: boolean }> {
-  const { service } = await ownedService(serviceId, user);
+  const { service, profile } = await ownedService(serviceId, user);
   const liveBooking = await BookingModel.exists({
     serviceId: service._id,
     status: trusted({ $in: LIVE_BOOKING_STATUSES }),
@@ -188,8 +192,10 @@ export async function deleteService(
   if (liveBooking) {
     service.isActive = false;
     await service.save();
+    await recomputeArtistPricing(profile._id);
     return { deactivated: true };
   }
   await ServiceModel.deleteOne({ _id: service._id }).exec();
+  await recomputeArtistPricing(profile._id);
   return { deactivated: false };
 }

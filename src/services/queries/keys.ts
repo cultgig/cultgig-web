@@ -1,0 +1,12 @@
+import type { SearchArtistsInput } from "@/domain/artistSearch";
+
+export const queryKeys = {
+  searchArtists: (input: SearchArtistsInput) => ["marketplace", "search-artists", input] as const,
+  artist: (slug: string) => ["marketplace", "artist", slug] as const,
+  snapshot: (userId: string | null) => ["marketplace", "snapshot", userId] as const,
+  booking: (userId: string | null, bookingId: string) => ["marketplace", "booking", userId, bookingId] as const,
+  messages: (userId: string | null, conversationId: string, afterCursor?: string, limit?: number) =>
+    ["marketplace", "messages", userId, conversationId, afterCursor, limit] as const,
+  clientOnboarding: (userId: string | null) => ["marketplace", "client-onboarding", userId] as const,
+  notifications: (userId: string | null) => ["marketplace", "notifications", userId] as const,
+};

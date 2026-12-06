@@ -205,7 +205,11 @@ describe("reviews", () => {
     const reviewId = await review(pair, 3);
     await report(pair, reviewId);
     const stranger = await seedPair();
+    // The snapshot no longer carries other people's reviews; the public profile does, masked.
     const snapshot = (await rpc(stranger.client.clerkUserId, "snapshot")).body.data;
-    expect(snapshot.reviews).toMatchObject([{ id: reviewId, status: "published", reviewerName: "Verified client", reviewerUserId: "", bookingId: "" }]);
+    expect(snapshot.reviews).toEqual([]);
+    const [publicReview] = (await publicReviews(pair)).reviews;
+    expect(publicReview).toMatchObject({ id: reviewId, reviewerName: "Verified client" });
+    for (const hidden of ["reviewerUserId", "bookingId", "reported", "clientId"]) expect(publicReview).not.toHaveProperty(hidden);
   });
 });

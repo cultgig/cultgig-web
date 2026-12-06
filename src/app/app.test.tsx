@@ -5,6 +5,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { RouterProvider, useRouter } from "@/lib/router";
 import { createMemoryStore } from "@/services/storage";
 import { createDemoBackend } from "@/services/backend/demoBackend";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createQueryClient } from "@/lib/queryClient";
 import { MarketplaceProvider } from "@/state/MarketplaceContext";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { resolveRoute } from "./routes";
@@ -21,9 +23,11 @@ async function renderAt(path: string, signInAs?: string) {
   render(
     <RouterProvider>
       <MarketplaceProvider backend={backend}>
+        <QueryClientProvider client={createQueryClient()}>
         <TooltipProvider>
           <Routes />
         </TooltipProvider>
+        </QueryClientProvider>
       </MarketplaceProvider>
     </RouterProvider>,
   );

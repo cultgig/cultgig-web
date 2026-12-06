@@ -1,5 +1,6 @@
 import type { ChecklistItem, NextAction } from "../../domain/dashboard";
 import type { AdminApi } from "./adminTypes";
+import type { SearchArtistsInput, SearchArtistsResult, SearchFacets } from "../../domain/artistSearch";
 import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
 import type { BookingActionFlags } from "../../domain/bookings";
@@ -119,9 +120,33 @@ export interface ArtistOnboardingInput {
   availability: Pick<ArtistProfile, "unavailableDates" | "travelRadiusKm" | "travelCities" | "workingMode" | "equipmentNotes">;
 }
 
+/** One server-owned step. `complete: true` with no step only runs the completion gate. */
 export interface ClientOnboardingInput {
-  personal: { displayName: string; phone: string; city: string };
-  profile: Omit<ClientProfile, "userId" | "updatedAt">;
+  step?: number;
+  data?: Record<string, unknown>;
+}
+
+export interface ClientOnboardingProgress {
+  step: number;
+  totalSteps: number;
+  completedSteps: number[];
+  missing: { item: string; label: string }[];
+  completed: boolean;
+  answers: {
+    displayName: string;
+    clientType: string | null;
+    organisationName: string;
+    /** A bundled city, or "Other". */
+    cityChoice: string;
+    city: string;
+    state: string;
+    quickAnswers: Record<string, string | string[]>;
+    categories: string[];
+    budgetBand: string | null;
+    firstEventDate: string;
+    termsAccepted: boolean;
+  };
+  prefill: { city: string; categories: string[]; eventTypes: string[]; budgetBand: string | null };
 }
 
 export interface OnboardingImage {
@@ -612,7 +637,8 @@ export interface MarketplaceApi {
   getOnboarding(): Promise<OnboardingProgress>;
   saveOnboardingStep(step: number, data: Record<string, unknown>): Promise<OnboardingProgress>;
   completeOnboarding(): Promise<OnboardingCompletion>;
-  saveClientOnboarding(input: ClientOnboardingInput, complete: boolean): Promise<void>;
+  getClientOnboarding(): Promise<ClientOnboardingProgress>;
+  saveClientOnboarding(input: ClientOnboardingInput, complete: boolean): Promise<ClientOnboardingProgress>;
 
   // Artist profile
   publishProfile(): Promise<{ published: true; missing: [] }>;
@@ -622,6 +648,10 @@ export interface MarketplaceApi {
   updateArtistProfile(patch: ArtistProfilePatch): Promise<void>;
   checkSlug(slug: string): Promise<SlugAvailability>;
   getPublicArtist(slug: string, cursor?: { createdAt: string; id: string }): Promise<PublicArtistResult>;
+  /** Server-side, cursor-paginated artist discovery. Returns public cards only. */
+  searchArtists(input: SearchArtistsInput): Promise<SearchArtistsResult>;
+  /** Category counts, top cities and the price range for the filters. Cached on the server. */
+  getSearchFacets(): Promise<SearchFacets>;
   listMyServices(): Promise<ManagedService[]>;
   createService(input: ServiceInput): Promise<ManagedService>;
   updateService(serviceId: string, patch: Partial<ServiceInput>): Promise<ManagedService>;

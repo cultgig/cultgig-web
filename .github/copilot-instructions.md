@@ -32,3 +32,18 @@ Cultgig is a web-only, two-sided marketplace for Indian creative artists and cli
 
 ## Done means
 `npm run typecheck && npm run lint && npm test && npm run build` all pass, plus the same inside `server/`. No console errors. No TODO left without an issue note.
+
+## Client side (building now)
+
+Cultgig is ONE web app for two sides. The artist side is complete. We are completing the client side in the same codebase, database and design system. Never fork a component, a model or a rule — extend it with a role branch.
+
+Rules specific to this phase:
+1. Reuse before adding. Offers, bookings, payments, payouts, chat, notifications, disputes, reviews and masking already exist and are tested. The client side calls the SAME actions with the client role. If a rule needs a client variant, add a branch to the existing domain function; do not write a parallel one.
+2. Replace every `handler: unavailable` stub you are asked to implement in `server/src/rpc/registry.ts`. Keep the action name and role exactly as registered so the frontend keeps working.
+3. Artist discovery is SERVER-SIDE and paginated. Never load all artists into the browser. The snapshot must not grow.
+4. Atlas free allows 100 operations per second: every list is cursor-paginated, indexed, and capped. No `find()` without a limit. No N+1 loops.
+5. Clients see a PUBLIC projection of an artist: never email, phone, payout data, raw quickAnswers, strikes or internal status.
+6. Money stays integer paise. The client's payable total is `booking.feeSnapshot.clientTotalPaise`, computed on the server and never sent from the browser.
+7. A user can hold both roles. The UI shows one active role at a time, switched through `setActiveRole`. Data access is checked per action, never by the UI's current role.
+8. Contact details stay masked in chat until the booking is confirmed. The client side obeys the same masking as the artist side.
+9. Every new screen ships with loading, empty, error and offline states, axe-clean markup, and tokens from the design system — no hardcoded colours or sizes.

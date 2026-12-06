@@ -33,6 +33,7 @@ import { formatInr } from "@/domain/money";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
+import { useArtistSearch } from "@/features/discovery/useArtistSearch";
 import { DomainError, toUserMessage } from "@/domain/errors";
 import type { PublicArtistResult } from "@/services/backend/types";
 import type { PortfolioItem } from "@/types/marketplace";
@@ -102,7 +103,7 @@ function PortfolioTile({ item, onOpen }: { item: PortfolioItem; onOpen: () => vo
 }
 
 export function ArtistProfilePage({ slug }: { slug: string }) {
-  const { artists, backend } = useMarketplace();
+  const { backend } = useMarketplace();
   const [result, setResult] = useState<PublicArtistResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<"not_found" | string | null>(null);
@@ -129,6 +130,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
   }, [backend, retry, slug]);
 
   const publicProfile = result?.artist;
+  const similarSearch = useArtistSearch(publicProfile ? { category: publicProfile.primaryCategory, sort: "best", limit: 4 } : null);
   const artist = publicProfile
     ? { ...publicProfile, isSample: false, published: true, createdAt: "", updatedAt: "" }
     : undefined;
@@ -146,7 +148,7 @@ export function ArtistProfilePage({ slug }: { slug: string }) {
   const isOwner = artist.viewerIsOwner === true;
   const artistReviews = result?.reviews ?? [];
   const rating = artist.ratingCount > 0 ? { average: artist.ratingAvg, count: artist.ratingCount } : null;
-  const similar = artists.filter((a) => a.id !== artist.id && a.published && (a.primaryCategory === artist.primaryCategory || a.city === artist.city)).slice(0, 3);
+  const similar = similarSearch.items.filter((a) => a.id !== artist.id).slice(0, 3);
   const availableDates = new Set(artist.availableDates);
   const socials = [
     { label: "Instagram", href: socialHref(artist.socials?.instagram, ["instagram.com", "www.instagram.com"], "https://www.instagram.com/") },

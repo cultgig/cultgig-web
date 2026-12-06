@@ -7,14 +7,14 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ArtistCard } from "@/components/marketplace/ArtistCard";
 import { CategoryIcon } from "@/components/marketplace/CategoryIcon";
 import { SafeImage } from "@/components/shared/SafeImage";
-import { EmptyState } from "@/components/shared/states";
+import { EmptyState, ErrorState } from "@/components/shared/states";
 import { Skeleton } from "@/components/ui/skeleton";
 import { creativeCategories, indianCities, popularServiceShowcaseSlugs } from "@/data/categories";
 import { detailedFaqList } from "@/content/faq";
 import { heroImage, pageImages } from "@/content/images";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link, useRouter } from "@/lib/router";
-import { useMarketplace } from "@/state/MarketplaceContext";
+import { useArtistSearch } from "@/features/discovery/useArtistSearch";
 
 const steps = [
   { icon: MagnifyingGlass, title: "Discover or post", body: "Search portfolios by craft, city and budget, or post a gig and let artists come to you." },
@@ -23,10 +23,13 @@ const steps = [
   { icon: CheckCircle, title: "Manage the booking", body: "Track every booking from confirmation to completion, then leave a verified review." },
 ];
 
+const FEATURED_QUERY = { sort: "best", limit: 4 } as const;
+
 export function HomePage() {
   usePageMeta("Find the talent behind unforgettable moments", "Discover independent musicians, mehendi artists, photographers, decorators, dancers and creative professionals across India.");
   const { navigate } = useRouter();
-  const { artists, loading } = useMarketplace();
+  // Four top-ranked artists, from the server. The page never holds a directory.
+  const featuredSearch = useArtistSearch(FEATURED_QUERY);
   const [query, setQuery] = useState("");
   const [city, setCity] = useState("all");
 
@@ -38,7 +41,8 @@ export function HomePage() {
     navigate(`/explore${params.toString() ? `?${params}` : ""}`);
   };
 
-  const featured = artists.filter((a) => a.published).slice(0, 4);
+  const featured = featuredSearch.items;
+  const loading = featuredSearch.loading;
   const showcase = popularServiceShowcaseSlugs.map((slug) => creativeCategories.find((c) => c.slug === slug)).filter((c): c is NonNullable<typeof c> => Boolean(c));
 
   return (
@@ -174,7 +178,9 @@ export function HomePage() {
             Explore all artists
           </Link>
         </div>
-        {loading ? (
+        {featuredSearch.error ? (
+          <ErrorState title="We couldn't load featured artists" description={featuredSearch.error} onRetry={featuredSearch.retry} />
+        ) : loading ? (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {Array.from({ length: 4 }).map((_, i) => (
               <Skeleton key={i} className="h-80 rounded-xl" />

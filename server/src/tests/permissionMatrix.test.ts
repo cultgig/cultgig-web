@@ -13,7 +13,7 @@ import { createFakeAuthSession, seedUser, startTestDatabase, stopTestDatabase } 
  */
 const ACCESS = {
   anyone: [
-    "getPublicArtist", "getPublicArtistProfile", "getPublicAvailability", "getSessionUser", "snapshot",
+    "getPublicArtist", "getPublicArtistProfile", "getPublicAvailability", "getSearchFacets", "getSessionUser", "searchArtists", "snapshot",
   ],
   signedIn: [
     "acceptTerms", "addRole", "createSupportTicket", "deleteAccount", "exportMyData", "listNotifications",
@@ -40,7 +40,7 @@ const ACCESS = {
     "unsaveGig", "updateArtistProfile", "updatePortfolioItem", "updateService", "withdrawApplication",
   ],
   client: [
-    "createInquiry", "createPaymentOrder", "saveClientOnboarding", "setApplicationStatus", "setGigStatus",
+    "createInquiry", "createPaymentOrder", "getClientOnboarding", "saveClientOnboarding", "setApplicationStatus", "setGigStatus",
     "submitReview", "toggleSavedArtist",
   ],
   admin: [

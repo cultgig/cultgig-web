@@ -1,6 +1,6 @@
 import { Suspense, useState, type ReactNode } from "react";
-import { ArrowsLeftRight, DotsThreeOutline } from "@phosphor-icons/react";
-import { Button } from "@/components/ui/button";
+import { DotsThreeOutline } from "@phosphor-icons/react";
+import { RoleSwitcher } from "@/components/layout/RoleSwitcher";
 import { ErrorBoundary, PageSkeleton } from "@/components/shared/states";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { workspaceNav, type WorkspaceNavItem } from "@/config/workspaceNav";
@@ -53,19 +53,11 @@ function NavLink({ item, pathname, count, onNavigate }: { item: WorkspaceNavItem
 
 /** Role workspace layout: sidebar on desktop, bottom navigation + "More" sheet on mobile. */
 export function WorkspaceShell({ role, children }: { role: MarketplaceRole; children: ReactNode }) {
-  const { pathname, navigate } = useRouter();
-  const { viewer, run } = useMarketplace();
+  const { pathname } = useRouter();
   const badges = useBadges();
   const [moreOpen, setMoreOpen] = useState(false);
   const items = workspaceNav[role];
   const mobileItems = items.filter((i) => i.mobile);
-  const other: MarketplaceRole = role === "artist" ? "client" : "artist";
-
-  const switchRole = async () => {
-    if (!viewer) return;
-    await run((b) => b.market.setActiveRole(other));
-    navigate(viewer.onboarding[other] === "complete" ? `/${other}/dashboard` : `/onboarding/${other}`);
-  };
 
   return (
     <div className="page-container flex gap-8 pb-24 pt-6 lg:pb-12">
@@ -76,9 +68,7 @@ export function WorkspaceShell({ role, children }: { role: MarketplaceRole; chil
             <NavLink key={item.path} item={item} pathname={pathname} count={item.badge ? badges[item.badge] : 0} />
           ))}
         </nav>
-        <Button variant="outline" className="mt-4 w-full justify-start" onClick={() => void switchRole()}>
-          <ArrowsLeftRight aria-hidden /> Switch to {other === "artist" ? "artist" : "client"}
-        </Button>
+        <RoleSwitcher variant="list" className="mt-4" />
       </aside>
 
       <main id="main-content" className="min-w-0 flex-1">
@@ -127,9 +117,7 @@ export function WorkspaceShell({ role, children }: { role: MarketplaceRole; chil
               <NavLink key={item.path} item={item} pathname={pathname} count={item.badge ? badges[item.badge] : 0} onNavigate={() => setMoreOpen(false)} />
             ))}
           </nav>
-          <Button variant="outline" className="mt-4 w-full" onClick={() => { setMoreOpen(false); void switchRole(); }}>
-            <ArrowsLeftRight aria-hidden /> Switch to {other === "artist" ? "artist" : "client"} workspace
-          </Button>
+          <RoleSwitcher variant="list" className="mt-4" onDone={() => setMoreOpen(false)} />
         </SheetContent>
       </Sheet>
     </div>

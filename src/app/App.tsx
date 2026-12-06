@@ -18,6 +18,8 @@ import { resolveRoute } from "./routes";
 import { useApiWakeup } from "@/hooks/useApiWakeup";
 import { LegalConsentGate } from "@/components/legal/LegalConsentGate";
 import { AnalyticsConsentBanner } from "@/components/legal/AnalyticsConsentBanner";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { queryClient } from "@/lib/queryClient";
 
 function Shell({ wakeupState, retryWakeup }: { wakeupState: ReturnType<typeof useApiWakeup>["state"]; retryWakeup: () => void }) {
   const { pathname, search } = useRouter();
@@ -100,10 +102,12 @@ export default function App() {
   return (
     <RouterProvider>
       <MarketplaceProvider backend={init.backend}>
-        {clerkEnabled && <ClerkSessionBridge />}
-        <TooltipProvider delayDuration={300}>
-          <Shell wakeupState={wakeupState} retryWakeup={retryWakeup} />
-        </TooltipProvider>
+        <QueryClientProvider client={queryClient}>
+          {clerkEnabled && <ClerkSessionBridge />}
+          <TooltipProvider delayDuration={300}>
+            <Shell wakeupState={wakeupState} retryWakeup={retryWakeup} />
+          </TooltipProvider>
+        </QueryClientProvider>
       </MarketplaceProvider>
     </RouterProvider>
   );

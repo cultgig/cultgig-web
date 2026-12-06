@@ -28,11 +28,12 @@ import { categoryLabel } from "@/data/categories";
 import { formatPaise } from "@/domain/money";
 import { currentPendingProposal, isProposalExpired, latestProposal, MAX_PROPOSAL_ROUNDS, negotiationStage, participantRole } from "@/domain/proposals";
 import { usePageMeta } from "@/hooks/usePageMeta";
-import { usePolling } from "@/hooks/usePolling";
 import { Link, useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { useMarketplace } from "@/state/MarketplaceContext";
+import { usePollQuery } from "@/services/queries/usePollQuery";
 import { unreadCount } from "@/state/selectors";
+import { useConversations, useMessages } from "@/services/queries";
 import type { ChatMessage, ConversationThread, ProposalVersion } from "@/types/marketplace";
 import { formatDate, formatRelative, formatTime24, todayDateOnly } from "@/utils/format";
 
@@ -168,7 +169,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
       });
     }
   }, [backend, thread.id]);
-  usePolling(pollMessages, idle ? 15_000 : 5_000, { enabled: focused });
+  usePollQuery(["chat-messages", viewerId, thread.id], pollMessages, idle ? 15_000 : 5_000, { enabled: focused });
 
   useEffect(() => {
     void pollMessages().catch((error: unknown) => {
@@ -650,7 +651,7 @@ export default function MessagesPage({ conversationId }: { conversationId?: stri
   const poll = useCallback(async () => {
     if (!await refresh()) throw new Error("The message refresh failed.");
   }, [refresh]);
-  usePolling(poll, 30_000, { enabled: Boolean(viewer) });
+  usePollQuery(["conversation-list", viewer?.id ?? null], poll, 30_000, { enabled: Boolean(viewer) });
   const active = useMemo(() => conversations.find((c) => c.id === conversationId), [conversations, conversationId]);
   if (!viewer) return null;
 

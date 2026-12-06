@@ -1,4 +1,5 @@
 import { Types } from "mongoose";
+import { recomputeArtistPricing } from "../search/pricing";
 import { assertNotOnHold } from "../artistProfile/actions";
 import { z } from "zod";
 import { canPublish, type PublishProfile, type PublishService } from "../../../../src/domain/canPublish";
@@ -503,6 +504,7 @@ async function saveServices(profileId: Types.ObjectId, user: AuthenticatedUser, 
     current.set({ ...fields, isActive: true });
     await current.save();
   }
+  await recomputeArtistPricing(profileId);
 }
 
 async function createTattooReviewFlag(user: AuthenticatedUser, profileId: Types.ObjectId): Promise<void> {

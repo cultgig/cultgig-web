@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, FloppyDisk } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import { DatePicker, DefinitionList, Field, PageHeader, StepProgress } from "@/c
 import { NotFoundState } from "@/components/shared/states";
 import { categoryLabel, creativeCategories, eventTypes, indianCities } from "@/data/categories";
 import { validateGigForPublish, type GigDraftInput } from "@/domain/gigs";
+import { gigDraftPrefill, prefillCategory, useClientPrefill } from "@/features/onboarding/clientPrefill";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { useRouter } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
@@ -63,6 +64,18 @@ export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const today = todayDateOnly();
+  const prefill = useClientPrefill();
+  const prefilled = useRef(false);
+  // New gigs start from the client's onboarding answers. Fields they already filled in are left alone.
+  useEffect(() => {
+    if (gigId || !prefill || prefilled.current) return;
+    prefilled.current = true;
+    setD((x) => {
+      const patch = gigDraftPrefill(prefill, x);
+      const category = prefillCategory(prefill);
+      return { ...x, ...patch, ...(category && !query.get("category") ? { category } : {}) };
+    });
+  }, [gigId, prefill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (gigId && !existing) return <NotFoundState title="Gig not found" description="It may have been deleted, or it belongs to another account." backTo="/client/gigs" backLabel="My gigs" />;
   const set = <K extends keyof GigDraftInput>(k: K, v: GigDraftInput[K]) => setD((x) => ({ ...x, [k]: v }));

@@ -80,6 +80,32 @@ export async function acceptTerms(
   ) {
     throw new DomainError("invalid_input", "Review the current legal documents and confirm that you are 18 or older.");
   }
+  return stampConsents(user, true, versions);
+}
+
+/**
+ * Clients accept the Terms and Privacy Policy only. The artist agreement is never
+ * stamped for them, so a client who later becomes an artist still has to accept it.
+ */
+export async function acceptClientTerms(
+  user: AuthenticatedUser,
+  versions: { termsVersion: string; privacyVersion: string; adultConfirmed: boolean },
+) {
+  if (
+    versions.termsVersion !== LEGAL_VERSIONS.terms
+    || versions.privacyVersion !== LEGAL_VERSIONS.privacy
+    || versions.adultConfirmed !== true
+  ) {
+    throw new DomainError("invalid_input", "Review the current legal documents and confirm that you are 18 or older.");
+  }
+  return stampConsents(user, false, { ...versions, artistAgreementVersion: "" });
+}
+
+async function stampConsents(
+  user: AuthenticatedUser,
+  includeArtistAgreement: boolean,
+  versions: { termsVersion: string; privacyVersion: string; artistAgreementVersion: string },
+) {
   const acceptedAt = new Date();
   const updated = await UserModel.findOneAndUpdate(
     { _id: new Types.ObjectId(user.id), status: "active" },
@@ -87,11 +113,12 @@ export async function acceptTerms(
       $set: {
         "consents.termsAt": acceptedAt,
         "consents.privacyAt": acceptedAt,
-        "consents.artistAgreementAt": acceptedAt,
         "consents.adultConfirmedAt": acceptedAt,
         "consents.termsVersion": versions.termsVersion,
         "consents.privacyVersion": versions.privacyVersion,
-        "consents.artistAgreementVersion": versions.artistAgreementVersion,
+        ...(includeArtistAgreement
+          ? { "consents.artistAgreementAt": acceptedAt, "consents.artistAgreementVersion": versions.artistAgreementVersion }
+          : {}),
       },
     },
     { returnDocument: "after", runValidators: true },

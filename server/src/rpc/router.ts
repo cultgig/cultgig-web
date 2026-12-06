@@ -50,24 +50,29 @@ function consumeRateLimit(key: string, write: boolean, now = Date.now()): boolea
 
 const HOUR_MS = 3_600_000;
 const hourWindows = new Map<string, { startedAt: number; requests: number }>();
+const minuteWindows = new Map<string, { startedAt: number; requests: number }>();
 
-function consumeHourlyLimit(key: string, limit: number, now = Date.now()): boolean {
-  if (hourWindows.size > 10_000) {
-    for (const [entryKey, window] of hourWindows) {
-      if (now - window.startedAt >= HOUR_MS) hourWindows.delete(entryKey);
+function consumeWindowLimit(windows: Map<string, { startedAt: number; requests: number }>, windowMs: number, key: string, limit: number, now = Date.now()): boolean {
+  if (windows.size > 10_000) {
+    for (const [entryKey, window] of windows) {
+      if (now - window.startedAt >= windowMs) windows.delete(entryKey);
     }
   }
-  const current = hourWindows.get(key);
-  const window = !current || now - current.startedAt >= HOUR_MS ? { startedAt: now, requests: 0 } : current;
+  const current = windows.get(key);
+  const window = !current || now - current.startedAt >= windowMs ? { startedAt: now, requests: 0 } : current;
   if (window.requests >= limit) return false;
   window.requests += 1;
-  hourWindows.set(key, window);
+  windows.set(key, window);
   return true;
 }
+
+const consumeHourlyLimit = (key: string, limit: number) => consumeWindowLimit(hourWindows, HOUR_MS, key, limit);
+const consumeAnonymousMinuteLimit = (key: string, limit: number) => consumeWindowLimit(minuteWindows, WINDOW_MS, key, limit);
 
 export function resetRpcRateLimitsForTests(): void {
   rateWindows.clear();
   hourWindows.clear();
+  minuteWindows.clear();
 }
 
 export const rpcRouter = Router();
@@ -108,7 +113,8 @@ rpcRouter.post("/", async (request, response) => {
 
     const rateKey = user ? `user:${user.id}` : `ip:${request.ip || "unknown"}`;
     if (!consumeRateLimit(rateKey, action.write)
-      || (action.limitPerHour && !consumeHourlyLimit(`${action.name}:${rateKey}`, action.limitPerHour))) {
+      || (action.limitPerHour && !consumeHourlyLimit(`${action.name}:${rateKey}`, action.limitPerHour))
+      || (!user && action.anonymousLimitPerMinute && !consumeAnonymousMinuteLimit(`${action.name}:${rateKey}`, action.anonymousLimitPerMinute))) {
       status = 429;
       outcome = "rate_limited";
       body = { ok: false, error: { code: "rate_limited", message: "Too many requests. Try again shortly." } };

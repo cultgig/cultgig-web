@@ -13,7 +13,8 @@
     "lint": "npm run typecheck && node scripts/check-domain-boundaries.mjs && node scripts/check-trusted-filters.mjs",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "sync:indexes": "tsx src/scripts/syncIndexes.ts"
+    "sync:indexes": "tsx src/scripts/syncIndexes.ts",
+    "backfill:pricing": "tsx src/scripts/backfillArtistPricing.ts"
   },
   "dependencies": {
     "@clerk/express": "^2.1.103",

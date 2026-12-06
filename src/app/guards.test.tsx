@@ -5,6 +5,8 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { RouterProvider, useRouter } from "@/lib/router";
 import { createDemoBackend } from "@/services/backend/demoBackend";
 import { createMemoryStore } from "@/services/storage";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { createQueryClient } from "@/lib/queryClient";
 import { MarketplaceProvider } from "@/state/MarketplaceContext";
 import { resolveRoute } from "./routes";
 
@@ -26,9 +28,11 @@ async function visit(path: string, user?: string, prepare?: (backend: ReturnType
   render(
     <RouterProvider>
       <MarketplaceProvider backend={backend}>
+        <QueryClientProvider client={createQueryClient()}>
         <TooltipProvider>
           <Page />
         </TooltipProvider>
+        </QueryClientProvider>
       </MarketplaceProvider>
     </RouterProvider>,
   );
@@ -54,6 +58,10 @@ describe("route guards", () => {
   it("offers a client the artist role instead of the artist workspace", async () => {
     await visit("/artist/services", "demo-client-zoe");
     expect(await screen.findByRole("heading", { name: "Become an artist" })).toBeInTheDocument();
+    // A friendly prompt with a way forward, not an error screen.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Become an artist" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Go to my client workspace" })).toBeInTheDocument();
   });
 
   it("sends an artist who hasn't finished setting up to onboarding, then back", async () => {
