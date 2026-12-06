@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Types } from "mongoose";
 import { z } from "zod";
+import { artistSignals } from "../../../../src/domain/safety";
 import { SHOWN_REVIEW_STATUSES } from "../../../../src/domain/reviews";
 import {
   PROFILE_AVAILABILITY_DAYS,
@@ -157,6 +158,11 @@ async function buildProfile(profile: Awaited<ReturnType<typeof loadProfile>>, no
     ratingCount: profile.ratingCount ?? 0,
     responseLabel: responseSpeedLabel(typeof median === "number" ? median : null),
     completedBookings: profile.completedBookings ?? 0,
+    signals: artistSignals({
+      completedBookings: profile.completedBookings ?? 0,
+      medianReplyMinutes: typeof median === "number" ? median : null,
+      publishedAt: profile.publishedAt ?? null,
+    }),
     languages: [...(profile.languages ?? [])],
     travel: { mode: profile.travel ?? "local", radiusKm: profile.travelRadiusKm ?? 0, cities: [...(profile.serviceCities ?? [])] },
     services: services

@@ -910,6 +910,10 @@ export interface MarketplaceApi {
   reportReview(reviewId: string, reason: string): Promise<void>;
   report(params: { targetType: ReportTargetType; targetId: string; reason: string; details: string }): Promise<void>;
   blockUser(userId: string): Promise<void>;
+  /** Whether to show the first-booking explainer before this client's first payment. */
+  getFirstBookingGuide(): Promise<{ show: boolean }>;
+  /** Dismisses it for good, on the server. */
+  dismissFirstBookingGuide(): Promise<{ show: boolean }>;
   createSupportTicket(ticket: SupportTicketInput): Promise<SupportTicket>;
 
   /** Demo mode only. */

@@ -10,6 +10,7 @@ import {
   type SearchArtistsResult,
   type SearchFacets,
 } from "../../../../src/domain/artistSearch";
+import { artistSignals } from "../../../../src/domain/safety";
 import { ONBOARDING_CATEGORIES, ONBOARDING_QUESTION_OPTIONS, getPublicSpecialtyChips } from "../../../../src/domain/onboardingQuestions";
 import { DomainError } from "../../lib/errors";
 import { trusted } from "../../lib/db";
@@ -191,6 +192,11 @@ export function toCard(row: Record<string, any>, availableOn: boolean | undefine
     ratingAvg: Number(row.ratingAvg ?? 0),
     ratingCount: Number(row.ratingCount ?? 0),
     responseLabel: responseSpeedLabel(typeof median === "number" ? median : null),
+    signals: artistSignals({
+      completedBookings: Number(row.completedBookings ?? 0),
+      medianReplyMinutes: typeof median === "number" ? median : null,
+      publishedAt: row.publishedAt ?? null,
+    }),
     ...(availableOn === undefined ? {} : { isAvailableOnRequestedDate: availableOn }),
   };
 }

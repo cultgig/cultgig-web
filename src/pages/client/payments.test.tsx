@@ -50,6 +50,7 @@ async function open(path: string, setup?: (backend: Backend) => void) {
 
 /** The demo's confirmed booking, made to look like one that is waiting for money. */
 async function awaiting(backend: Backend, over: Partial<BookingDetails> = {}) {
+  vi.spyOn(backend.market, "getFirstBookingGuide").mockResolvedValue({ show: false });
   const real = await backend.market.getBooking("booking-zoe-rohan");
   const booking: BookingDetails = {
     ...real,

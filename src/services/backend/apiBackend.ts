@@ -480,6 +480,8 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     respondToDispute: async (input) => rpc("respondToDispute", input),
     getEarningsSummary: async () => rpc("getEarningsSummary", {}),
     listEarnings: async (filters = {}) => rpc("listEarnings", filters),
+    getFirstBookingGuide: async () => rpc("getFirstBookingGuide", {}),
+    dismissFirstBookingGuide: async () => rpc("dismissFirstBookingGuide", {}),
     getPaymentReceipt: async (bookingId) => rpc("getPaymentReceipt", { bookingId }),
     getCommissionStatement: async (bookingId) => rpc("getCommissionStatement", { bookingId }),
     getPayoutSettings: async () => rpc("getPayoutSettings", {}),

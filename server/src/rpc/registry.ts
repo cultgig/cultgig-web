@@ -146,6 +146,7 @@ import type { MediaCloudinaryAdapter } from "../modules/media/actions";
 import { REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_TEXT_MAX } from "../../../src/domain/reviews";
 import { REPORT_TARGET_TYPES } from "../../../src/domain/safety";
 import { blockConversation, blockUser, createReport } from "../modules/safety/actions";
+import { dismissFirstBookingGuide, getFirstBookingGuide } from "../modules/safety/guide";
 import { exportMyData, setContactPhone } from "../modules/account/actions";
 import { requestDeactivation, updateSettings } from "../modules/account/settings";
 import { createSupportTicket, listSupportTickets, setSupportTicketStatus, supportTicketInput } from "../modules/support/actions";
@@ -1805,8 +1806,25 @@ const actions = [
     write: true,
   }),
   defineAction({
+    name: "getFirstBookingGuide",
+    roles: ["client"],
+    input: emptyInput,
+    async handler(context) {
+      return getFirstBookingGuide(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "dismissFirstBookingGuide",
+    roles: ["client"],
+    input: emptyInput,
+    async handler(context) {
+      return dismissFirstBookingGuide(requireUser(context));
+    },
+    write: true,
+  }),
+  defineAction({
     name: "blockUser",
-    roles: ["artist"],
+    roles: ["artist", "client"],
     input: actionObject({ userId: requiredText(80) }),
     async handler(context, input) {
       return blockUser(requireUser(context), input.userId);

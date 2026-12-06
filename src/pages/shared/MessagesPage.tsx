@@ -10,8 +10,10 @@ import {
   MagnifyingGlass,
   PaperPlaneRight,
   Prohibit,
+  WarningCircle,
   X,
 } from "@phosphor-icons/react";
+import { DIVERSION_FLAG, DIVERSION_WARNING } from "@/domain/safety";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -531,6 +533,14 @@ function ThreadView({ thread, openOfferOnMount = false }: { thread: Conversation
                   <div className={cn("max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:max-w-[70%]", mine ? "rounded-br-md border border-line-subtle bg-brand-subtle text-ink" : "rounded-bl-md border border-line bg-surface text-ink")}>
                     {!mine && <p className="type-label-sm text-ink-secondary">{m.senderName}</p>}
                     <p className="whitespace-pre-wrap break-words type-body">{m.body}</p>
+                    {!mine && role === "client" && m.flags?.reason?.includes(DIVERSION_FLAG) && (
+                      <p data-testid="diversion-warning" className="mt-2 flex items-start gap-1.5 rounded-lg bg-status-warning-soft p-2 type-caption text-ink">
+                        <WarningCircle size={14} className="mt-0.5 shrink-0 text-status-warning" aria-hidden />
+                        <span>
+                          {DIVERSION_WARNING} <Link to="/safety" className="underline underline-offset-2">Staying safe on Cultgig</Link>
+                        </span>
+                      </p>
+                    )}
                     {m.attachments?.map((attachment) => (
                       <img
                         key={attachment.publicId}

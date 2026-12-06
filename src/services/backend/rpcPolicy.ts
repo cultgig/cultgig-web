@@ -34,6 +34,7 @@ export const IDEMPOTENT_RPC_ACTIONS = [
   "listEarnings",
   "getCommissionStatement",
   "getPaymentReceipt",
+  "getFirstBookingGuide",
   "getPayoutSettings",
   "getConversationMessages",
   "cancelMedia",

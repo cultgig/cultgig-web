@@ -482,13 +482,13 @@ export interface Review {
   createdAt: string;
 }
 
-export type ReportTargetType = "user" | "profile" | "gig" | "message" | "review";
+export type ReportTargetType = "user" | "profile" | "gig" | "message" | "review" | "booking";
 
 export interface SafetyReport {
   id: string;
   reporterUserId: string | null;
   /** Booking problems are filed from the booking page, not the report dialog. */
-  targetType: ReportTargetType | "booking";
+  targetType: ReportTargetType;
   targetId: string;
   reason: string;
   details: string;

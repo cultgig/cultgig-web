@@ -3641,6 +3641,17 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
+    async getFirstBookingGuide() {
+      const viewer = requireViewer(load());
+      return { show: !store.read<boolean>(`cultgig-demo-guide:${viewer.id}`) };
+    },
+
+    async dismissFirstBookingGuide() {
+      const viewer = requireViewer(load());
+      store.write(`cultgig-demo-guide:${viewer.id}`, true);
+      return { show: false };
+    },
+
     async blockUser(userId) {
       mutate((db, viewer) => {
         if (userId === viewer.id) throw new DomainError("invalid_input", "You can't block yourself.");

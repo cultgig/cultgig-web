@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ArtistSignals } from "@/components/marketplace/ArtistSignals";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarCheck, ChatCircleText, CheckCircle, Flag, MapPin, Translate, GlobeHemisphereEast, Briefcase } from "@phosphor-icons/react";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
@@ -149,6 +150,7 @@ export function ClientArtistProfile({ slug }: { slug: string }) {
                 <li className="flex items-center gap-1.5"><Briefcase size={16} aria-hidden /> {profile.completedBookings} completed {profile.completedBookings === 1 ? "booking" : "bookings"} on Cultgig</li>
               )}
             </ul>
+            <ArtistSignals signals={profile.signals} />
           </div>
         </header>
 

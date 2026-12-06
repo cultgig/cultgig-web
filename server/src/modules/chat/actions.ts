@@ -18,6 +18,7 @@ import {
   MediaAssetModel,
   MessageModel,
   MessageOriginalModel,
+  ReportModel,
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
 import { notify } from "../notifications";
@@ -315,6 +316,17 @@ export async function sendMessage(
     }], { session });
     if (original) {
       await MessageOriginalModel.create([{ messageId: message!._id, body: original }], { session });
+    }
+    // Staff see every flagged message in the review queue. The reporter is the sender only because a report needs one.
+    if (original && masked.flags.includes("payment_diversion")) {
+      await ReportModel.create([{
+        reporterId: userId,
+        targetType: "message",
+        targetId: message!._id,
+        reason: "payment_diversion_detected",
+        details: "Automatic: the message may ask to pay outside Cultgig.",
+        automatic: true,
+      }], { session });
     }
 
     const recipientId = current.participants.find((participant: Types.ObjectId) => String(participant) !== user.id);

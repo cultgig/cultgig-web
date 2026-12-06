@@ -23,12 +23,12 @@ const ACCESS = {
   artistOrClient: [
     "acceptOffer", "blockConversation", "cancelBooking", "cancelMedia", "confirmMedia", "declineOffer",
     "getApplication", "getBooking", "getConversationMessages", "getMessages", "listConversations",
-    "listMyBookings", "listMyInquiries", "markConversationRead", "openDispute", "reportProblem",
+    "blockUser", "listMyBookings", "listMyInquiries", "markConversationRead", "openDispute", "reportProblem",
     "respondToDispute", "respondToProposal", "sendMessage", "sendOffer", "sendProposal",
     "transitionBooking", "withdrawOffer", "withdrawProposal",
   ],
   artist: [
-    "addPortfolioItem", "applyToGig", "blockDates", "blockUser", "checkSlug", "completeOnboarding",
+    "addPortfolioItem", "applyToGig", "blockDates", "checkSlug", "completeOnboarding",
     "createService", "deleteService", "getArtistDashboard", "getArtistProfile", "getCommissionStatement",
     "getEarningsSummary", "getGig", "getMyArtistProfile", "getMyAvailability", "getOnboarding", "getPayout",
     "getPayoutSettings", "getService", "listEarnings", "listMyApplications",
@@ -40,7 +40,7 @@ const ACCESS = {
     "unsaveGig", "updateArtistProfile", "updatePortfolioItem", "updateService", "withdrawApplication",
   ],
   client: [
-    "confirmCompletion", "createInquiry", "createPaymentOrder", "getPaymentReceipt", "deleteGig", "getClientDashboard", "getClientOnboarding", "getMyGig", "listGigApplicants",
+    "confirmCompletion", "createInquiry", "createPaymentOrder", "getPaymentReceipt", "getFirstBookingGuide", "dismissFirstBookingGuide", "deleteGig", "getClientDashboard", "getClientOnboarding", "getMyGig", "listGigApplicants",
     "listMyClientReviews", "listMyGigs", "listSavedArtists", "openApplicationConversation", "publishGig", "saveClientOnboarding", "saveGig",
     "previewCancellation", "setApplicationStatus", "setGigStatus",
     "submitReview", "toggleSavedArtist",
