@@ -102,61 +102,37 @@ function toMessage(doc: Record<string, unknown>, viewer: AuthenticatedUser): Cha
 
 export async function listConversations(user: AuthenticatedUser): Promise<ChatConversationListItem[]> {
   const userId = new Types.ObjectId(user.id);
-  const conversations = await ConversationModel.find({ participants: userId })
-    .sort({ lastMessageAt: -1, _id: -1 })
-    .limit(100)
-    .select("participants context lastMessageAt lastMessagePreview unread contactsUnlocked")
-    .lean()
-    .exec();
-  const otherIds = conversations.flatMap((conversation) =>
-    conversation.participants.filter((participant: Types.ObjectId) => String(participant) !== user.id),
-  );
-  const users = otherIds.length
-    ? await UserModel.find({ _id: trusted({ $in: otherIds }) }).select("_id name avatarUrl contactPhone").lean().exec()
-    : [];
-  const usersById = new Map(users.map((other) => [String(other._id), other]));
-  const bookingIds = conversations
-    .filter((conversation) => conversation.context.type === "booking")
-    .map((conversation) => conversation.context.refId);
-  const bookings = bookingIds.length
-    ? await BookingModel.find({ _id: trusted({ $in: bookingIds }) }).select("_id gigId inquiryId eventDate").lean().exec()
-    : [];
-  const bookingsById = new Map(bookings.map((booking) => [String(booking._id), booking]));
-  const gigIds = [
-    ...conversations.filter((conversation) => conversation.context.type === "gig").map((conversation) => conversation.context.refId),
-    ...bookings.flatMap((booking) => booking.gigId ? [booking.gigId] : []),
-  ];
-  const inquiryIds = [
-    ...conversations.filter((conversation) => conversation.context.type === "inquiry").map((conversation) => conversation.context.refId),
-    ...bookings.flatMap((booking) => booking.inquiryId ? [booking.inquiryId] : []),
-  ];
-  const [gigs, inquiries] = await Promise.all([
-    gigIds.length ? GigModel.find({ _id: trusted({ $in: gigIds }) }).select("_id title").lean().exec() : [],
-    inquiryIds.length ? InquiryModel.find({ _id: trusted({ $in: inquiryIds }) }).select("_id eventTitle").lean().exec() : [],
-  ]);
-  const gigTitles = new Map(gigs.map((gig) => [String(gig._id), gig.title]));
-  const inquiryTitles = new Map(inquiries.map((inquiry) => [String(inquiry._id), inquiry.eventTitle]));
+  // One command for the list and everything it names: the other person, the booking, the gig or
+  // the inquiry. Separate lookups would cost four database operations on every poll.
+  const conversations = await ConversationModel.aggregate<Record<string, any>>([
+    { $match: { participants: userId } },
+    { $sort: { lastMessageAt: -1, _id: -1 } },
+    { $limit: 100 },
+    { $project: { participants: 1, context: 1, lastMessageAt: 1, lastMessagePreview: 1, unread: 1, contactsUnlocked: 1 } },
+    { $addFields: { otherId: { $first: { $filter: { input: "$participants", cond: { $ne: ["$$this", userId] } } } } } },
+    { $lookup: { from: UserModel.collection.name, localField: "otherId", foreignField: "_id", pipeline: [{ $project: { name: 1, avatarUrl: 1, contactPhone: 1 } }], as: "otherRow" } },
+    { $lookup: { from: BookingModel.collection.name, localField: "context.refId", foreignField: "_id", pipeline: [{ $project: { gigId: 1, inquiryId: 1, eventDate: 1 } }], as: "bookingRow" } },
+    {
+      $addFields: {
+        gigRef: { $cond: [{ $eq: ["$context.type", "gig"] }, "$context.refId", { $first: "$bookingRow.gigId" }] },
+        inquiryRef: { $cond: [{ $eq: ["$context.type", "inquiry"] }, "$context.refId", { $first: "$bookingRow.inquiryId" }] },
+      },
+    },
+    { $lookup: { from: GigModel.collection.name, localField: "gigRef", foreignField: "_id", pipeline: [{ $project: { title: 1 } }], as: "gigRow" } },
+    { $lookup: { from: InquiryModel.collection.name, localField: "inquiryRef", foreignField: "_id", pipeline: [{ $project: { eventTitle: 1 } }], as: "inquiryRow" } },
+  ]).exec();
   return conversations.flatMap((conversation): ChatConversationListItem[] => {
-    const otherId = conversation.participants.find((participant: Types.ObjectId) => String(participant) !== user.id);
+    const otherId = conversation.otherId;
     if (!otherId) return [];
-    const other = usersById.get(String(otherId));
+    const other = conversation.otherRow?.[0];
     const context = conversation.context;
-    const refId = String(context.refId);
-    const booking = context.type === "booking" ? bookingsById.get(refId) : undefined;
-    const subject = context.type === "gig"
-      ? gigTitles.get(refId)
-      : context.type === "inquiry"
-        ? inquiryTitles.get(refId)
-        : booking?.gigId
-          ? gigTitles.get(String(booking.gigId))
-          : booking?.inquiryId
-            ? inquiryTitles.get(String(booking.inquiryId))
-            : booking?.eventDate
-              ? `Event on ${booking.eventDate}`
-              : undefined;
+    const booking = context.type === "booking" ? conversation.bookingRow?.[0] : undefined;
+    const subject = conversation.gigRow?.[0]?.title
+      ?? conversation.inquiryRow?.[0]?.eventTitle
+      ?? (booking?.eventDate ? `Event on ${booking.eventDate}` : undefined);
     return [{
       id: String(conversation._id),
-      context: { type: context.type, refId },
+      context: { type: context.type, refId: String(context.refId) },
       subject: subject || "Conversation",
       lastMessagePreview: conversation.lastMessagePreview,
       lastMessageAt: conversation.lastMessageAt?.toISOString() ?? null,

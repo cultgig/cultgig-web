@@ -8,7 +8,7 @@ let memoryServer: MongoMemoryServer | undefined;
 
 export async function startTestDatabase(): Promise<void> {
   memoryServer = await MongoMemoryServer.create();
-  await mongoose.connect(memoryServer.getUri(), { dbName: "cultgig-tests" });
+  await mongoose.connect(memoryServer.getUri(), { dbName: "cultgig-tests", monitorCommands: true });
 }
 
 export async function stopTestDatabase(): Promise<void> {
@@ -71,4 +71,26 @@ export function createFakeAuthSession() {
       return { Authorization: `Bearer ${token}` };
     },
   };
+}
+
+export const mongoCommandLog: string[] = [];
+const COUNTED = new Set(["find", "aggregate", "count", "distinct", "insert", "update", "delete", "findAndModify", "getMore"]);
+
+/** Database operations run by `work`, the way Atlas counts them (one per command; no handshakes). */
+export async function countMongoOperations(work: () => Promise<unknown>): Promise<{ total: number; byCommand: Record<string, number> }> {
+  const client = mongoose.connection.getClient();
+  const byCommand: Record<string, number> = {};
+  const listener = (event: { commandName: string; command: Record<string, unknown> }) => {
+    if (COUNTED.has(event.commandName)) {
+      byCommand[event.commandName] = (byCommand[event.commandName] ?? 0) + 1;
+      mongoCommandLog.push(`${event.commandName} ${String(event.command[event.commandName])}`);
+    }
+  };
+  client.on("commandStarted", listener);
+  try {
+    await work();
+  } finally {
+    client.off("commandStarted", listener);
+  }
+  return { total: Object.values(byCommand).reduce((sum, count) => sum + count, 0), byCommand };
 }

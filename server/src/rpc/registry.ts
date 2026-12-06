@@ -43,6 +43,7 @@ import {
   blockDates,
   getMyAvailability,
   getPublicAvailability,
+  getPublicAvailabilityMany,
   saveAvailabilityRules,
   unblockDates,
 } from "../modules/availability/actions";
@@ -263,6 +264,13 @@ const availabilityRangeInput = actionObject({
 ) / 86_400_000 <= 365, "Choose a valid date range of up to 366 days.");
 const publicAvailabilityInput = actionObject({
   slug: z.string().trim().min(1).max(40),
+  from: z.string().date(),
+  to: z.string().date(),
+}).refine((value) => value.from <= value.to && (
+  Date.parse(`${value.to}T00:00:00.000Z`) - Date.parse(`${value.from}T00:00:00.000Z`)
+) / 86_400_000 <= 365, "Choose a valid date range of up to 366 days.");
+const publicAvailabilityManyInput = actionObject({
+  slugs: z.array(z.string().trim().min(1).max(40)).min(1).max(4),
   from: z.string().date(),
   to: z.string().date(),
 }).refine((value) => value.from <= value.to && (
@@ -1377,6 +1385,16 @@ const actions = [
     input: publicAvailabilityInput,
     handler(_context, input) {
       return getPublicAvailability(input.slug, input);
+    },
+  }),
+  defineAction({
+    name: "getPublicAvailabilityMany",
+    roles: ["public"],
+    input: publicAvailabilityManyInput,
+    anonymousLimitPerMinute: 30,
+    async handler(_context, input) {
+      const answers = await getPublicAvailabilityMany(input.slugs, input);
+      return { results: [...answers].map(([slug, value]) => ({ slug, dates: value.dates })) };
     },
   }),
   defineAction({

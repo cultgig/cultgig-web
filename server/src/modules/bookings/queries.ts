@@ -1,5 +1,5 @@
 import { trusted } from "../../lib/db";
-import { Types } from "mongoose";
+import { Types, type PipelineStage } from "mongoose";
 import { istDateTimeToDate } from "../../../../src/domain/availability";
 import { bookingActions, canRevealContacts } from "../../../../src/domain/bookings";
 import type {
@@ -21,7 +21,10 @@ import {
   ReportModel,
 } from "../../models/Marketplace";
 import { UserModel } from "../../models/User";
-import { bookingConversationFilter, participantRole, type BookingDoc } from "./lifecycle";
+import { participantRole } from "./lifecycle";
+
+/** A booking as the aggregates below return it: plain fields, plus the related rows they joined in. */
+type BookingRow = Record<string, any> & { _id: Types.ObjectId; artistId: Types.ObjectId; clientId: Types.ObjectId };
 
 const PAGE_SIZE = 20;
 const PAST_STATUSES: readonly BookingLifecycleStatus[] = ["completed", "cancelled"];
@@ -43,47 +46,40 @@ function monthRange(month: string): { $gte: Date; $lt: Date } {
   });
 }
 
-/** Names and titles for a page of bookings, fetched in one batch. */
-async function describeBookings(bookings: BookingDoc[], viewer: AuthenticatedUser): Promise<BookingListItem[]> {
-  const userIds = bookings.flatMap((booking) => [booking.artistId, booking.clientId]);
-  const gigIds = bookings.map((booking) => booking.gigId).filter(Boolean);
-  const inquiryIds = bookings.map((booking) => booking.inquiryId).filter(Boolean);
-  const [users, profiles, gigs, inquiries] = await Promise.all([
-    UserModel.find({ _id: trusted({ $in: userIds }) }).select("name").lean().exec(),
-    ArtistProfileModel.find({ userId: trusted({ $in: userIds }) }).select("userId displayName").lean().exec(),
-    GigModel.find({ _id: trusted({ $in: gigIds }) }).select("title").lean().exec(),
-    InquiryModel.find({ _id: trusted({ $in: inquiryIds }) }).select("eventTitle").lean().exec(),
-  ]);
-  const names = new Map(users.map((user) => [String(user._id), String(user.name)]));
-  const stageNames = new Map(profiles.map((profile) => [String(profile.userId), String(profile.displayName)]));
-  const titles = new Map<string, string>([
-    ...gigs.map((gig) => [String(gig._id), String(gig.title)] as const),
-    ...inquiries.map((inquiry) => [String(inquiry._id), String(inquiry.eventTitle)] as const),
-  ]);
+/**
+ * The names and titles a booking is shown with, joined in the same command as the booking itself.
+ * One aggregate costs one database operation however many collections it reads; four separate
+ * lookups cost four.
+ */
+const joinNames = (): PipelineStage[] => [
+  { $lookup: { from: UserModel.collection.name, localField: "clientId", foreignField: "_id", pipeline: [{ $project: { name: 1, email: 1, contactPhone: 1, status: 1 } }], as: "clientRow" } },
+  { $lookup: { from: UserModel.collection.name, localField: "artistId", foreignField: "_id", pipeline: [{ $project: { name: 1, email: 1, contactPhone: 1, status: 1 } }], as: "artistRow" } },
+  { $lookup: { from: ArtistProfileModel.collection.name, localField: "artistId", foreignField: "userId", pipeline: [{ $project: { displayName: 1, slug: 1 } }], as: "profileRow" } },
+  { $lookup: { from: GigModel.collection.name, localField: "gigId", foreignField: "_id", pipeline: [{ $project: { title: 1, durationHours: 1, deliverables: 1 } }], as: "gigRow" } },
+  { $lookup: { from: InquiryModel.collection.name, localField: "inquiryId", foreignField: "_id", pipeline: [{ $project: { eventTitle: 1, duration: 1 } }], as: "inquiryRow" } },
+];
 
-  return bookings.map((booking) => {
-    const viewerRole: MarketplaceRole = String(booking.artistId) === viewer.id ? "artist" : "client";
-    const artistId = String(booking.artistId);
-    const otherPartyName = viewerRole === "artist"
-      ? names.get(String(booking.clientId))
-      : stageNames.get(artistId) ?? names.get(artistId);
-    const fees = booking.feeSnapshot;
-    return {
-      id: String(booking._id),
-      isSample: false,
-      title: titles.get(String(booking.gigId)) ?? titles.get(String(booking.inquiryId)) ?? "Marketplace booking",
-      status: booking.status as BookingLifecycleStatus,
-      paymentStatus: booking.paymentStatus as PaymentStatus,
-      viewerRole,
-      otherPartyName: otherPartyName ?? "Cultgig member",
-      eventDate: String(booking.eventDate),
-      eventTime: String(booking.eventTime ?? ""),
-      city: String(booking.city),
-      amountPaise: Number((viewerRole === "client" ? fees?.clientTotalPaise : fees?.artistPayoutPaise) ?? 0),
-      paymentDueAt: booking.status === "awaiting_payment" ? iso(booking.awaitingPaymentUntil) : null,
-      completionDueAt: booking.status === "completion_pending" ? iso(booking.completionDueAt) : null,
-    };
-  });
+function describeRow(booking: BookingRow, viewer: AuthenticatedUser): BookingListItem {
+  const viewerRole: MarketplaceRole = String(booking.artistId) === viewer.id ? "artist" : "client";
+  const clientName = booking.clientRow?.[0]?.name;
+  const artistName = booking.profileRow?.[0]?.displayName ?? booking.artistRow?.[0]?.name;
+  const otherPartyName = viewerRole === "artist" ? clientName : artistName;
+  const fees = booking.feeSnapshot;
+  return {
+    id: String(booking._id),
+    isSample: false,
+    title: booking.gigRow?.[0]?.title ?? booking.inquiryRow?.[0]?.eventTitle ?? "Marketplace booking",
+    status: booking.status as BookingLifecycleStatus,
+    paymentStatus: booking.paymentStatus as PaymentStatus,
+    viewerRole,
+    otherPartyName: otherPartyName ? String(otherPartyName) : "Cultgig member",
+    eventDate: String(booking.eventDate),
+    eventTime: String(booking.eventTime ?? ""),
+    city: String(booking.city),
+    amountPaise: Number((viewerRole === "client" ? fees?.clientTotalPaise : fees?.artistPayoutPaise) ?? 0),
+    paymentDueAt: booking.status === "awaiting_payment" ? iso(booking.awaitingPaymentUntil) : null,
+    completionDueAt: booking.status === "completion_pending" ? iso(booking.completionDueAt) : null,
+  };
 }
 
 export async function listMyBookings(
@@ -111,10 +107,12 @@ export async function listMyBookings(
   }
 
   const [found, totals] = await Promise.all([
-    BookingModel.find({ $and: conditions })
-      .sort({ eventStartsAt: direction, _id: direction })
-      .limit(PAGE_SIZE + 1)
-      .exec(),
+    BookingModel.aggregate<BookingRow>([
+      { $match: { $and: conditions } },
+      { $sort: { eventStartsAt: direction, _id: direction } },
+      { $limit: PAGE_SIZE + 1 },
+      ...joinNames(),
+    ]).exec(),
     BookingModel.aggregate<{ _id: BookingLifecycleStatus; count: number }>([
       { $match: ownership },
       { $group: { _id: "$status", count: { $sum: 1 } } },
@@ -123,7 +121,7 @@ export async function listMyBookings(
   const page = found.slice(0, PAGE_SIZE);
   const last = page.at(-1);
   return {
-    items: await describeBookings(page, user),
+    items: page.map((booking) => describeRow(booking, user)),
     nextCursor: found.length > PAGE_SIZE && last ? `${last.eventStartsAt.valueOf()}_${String(last._id)}` : null,
     counts: Object.fromEntries(totals.map((row) => [row._id, row.count])),
   };
@@ -134,48 +132,58 @@ export async function getBooking(
   bookingId: string,
   now = new Date(),
 ): Promise<BookingDetails> {
-  const booking: BookingDoc | null = await BookingModel.findById(new Types.ObjectId(bookingId)).exec();
+  const userId = new Types.ObjectId(user.id);
+  // Everything the page shows, in one command: the booking and the rows around it.
+  const [booking] = await BookingModel.aggregate<BookingRow>([
+    { $match: { _id: new Types.ObjectId(bookingId) } },
+    ...joinNames(),
+    { $lookup: { from: OfferModel.collection.name, localField: "_id", foreignField: "bookingId", pipeline: [{ $match: { status: "accepted" } }, { $project: { version: 1 } }, { $limit: 1 }], as: "offerRow" } },
+    { $lookup: { from: ReportModel.collection.name, localField: "_id", foreignField: "targetId", pipeline: [{ $match: { reporterId: userId, targetType: "booking", status: "open" } }, { $project: { _id: 1 } }, { $limit: 1 }], as: "reportRow" } },
+    {
+      // The pair's threads about this booking, its gig or its inquiry (see bookingConversationFilter).
+      $lookup: {
+        from: ConversationModel.collection.name,
+        localField: "artistId",
+        foreignField: "participants",
+        let: { clientId: "$clientId", refs: [{ $ifNull: ["$_id", null] }, { $ifNull: ["$gigId", null] }, { $ifNull: ["$applicationId", null] }, { $ifNull: ["$inquiryId", null] }] },
+        pipeline: [
+          { $match: { $expr: { $and: [{ $in: ["$$clientId", "$participants"] }, { $in: ["$context.refId", "$$refs"] }] } } },
+          { $project: { context: 1, contactsUnlocked: 1 } },
+        ],
+        as: "conversationRows",
+      },
+    },
+    { $lookup: { from: UserModel.collection.name, localField: "statusHistory.actorId", foreignField: "_id", pipeline: [{ $project: { name: 1, clerkUserId: 1 } }], as: "actorRows" } },
+  ]).exec();
   if (!booking) throw new DomainError("not_found", "Booking not found.");
-  const role = participantRole(user, booking);
-  const otherId = role === "artist" ? booking.clientId : booking.artistId;
+  const role = participantRole(user, booking as never);
+  const other = (role === "artist" ? booking.clientRow : booking.artistRow)?.[0];
   const status = booking.status as BookingLifecycleStatus;
+  const summary = describeRow(booking, user);
+  const gig = booking.gigRow?.[0];
+  const inquiry = booking.inquiryRow?.[0];
+  const offer = booking.offerRow?.[0];
+  const artistProfile = booking.profileRow?.[0];
 
-  const [[summary], conversations, other, artistProfile, gig, inquiry, offer, report] = await Promise.all([
-    describeBookings([booking], user),
-    ConversationModel.find(bookingConversationFilter(booking)).select("context contactsUnlocked").lean().exec(),
-    UserModel.findById(otherId).select("email contactPhone status").lean().exec(),
-    ArtistProfileModel.findOne({ userId: booking.artistId }).select("slug").lean().exec(),
-    booking.gigId ? GigModel.findById(booking.gigId).select("durationHours deliverables").lean().exec() : null,
-    booking.inquiryId ? InquiryModel.findById(booking.inquiryId).select("duration").lean().exec() : null,
-    OfferModel.findOne({ bookingId: booking._id, status: "accepted" }).select("version").lean().exec(),
-    ReportModel.exists({
-      reporterId: new Types.ObjectId(user.id),
-      targetType: "booking",
-      targetId: booking._id,
-      status: "open",
-    }),
-  ]);
+  const history: { status: string; actorId?: Types.ObjectId; note?: string; at: Date }[] = [...(booking.statusHistory ?? [])];
+  const actorsById = new Map<string, { name?: string; clerkUserId?: string }>(
+    (booking.actorRows ?? []).map((actor: { _id: Types.ObjectId; name?: string; clerkUserId?: string }) => [String(actor._id), actor]),
+  );
 
-  const history = [...(booking.statusHistory ?? [])];
-  const actorIds = history.map((entry) => entry.actorId).filter(Boolean);
-  const actors = actorIds.length
-    ? await UserModel.find({ _id: trusted({ $in: actorIds }) }).select("name clerkUserId").lean().exec()
-    : [];
-  const actorsById = new Map(actors.map((actor) => [String(actor._id), actor]));
-
+  const conversations: { _id: Types.ObjectId; context?: { refId?: unknown }; contactsUnlocked?: boolean }[] = booking.conversationRows ?? [];
   const unlocked = conversations.some((conversation) => conversation.contactsUnlocked === true);
   const conversation = conversations.find((entry) => String(entry.context?.refId) === String(booking._id))
     ?? conversations[0];
   const fees = booking.feeSnapshot;
 
   return {
-    ...summary!,
+    ...summary,
     conversationId: conversation ? String(conversation._id) : null,
     artistSlug: artistProfile?.slug ?? "",
     money: {
       agreedPaise: Number(booking.agreedPaise ?? 0),
       feePaise: Number((role === "client" ? fees?.clientFeePaise : fees?.artistCommissionPaise) ?? 0),
-      netPaise: summary!.amountPaise,
+      netPaise: summary.amountPaise,
     },
     offerVersion: offer?.version ?? null,
     duration: gig?.durationHours ? `${gig.durationHours} hours` : String(inquiry?.duration ?? ""),
@@ -198,7 +206,7 @@ export async function getBooking(
     contact: canRevealContacts(status, unlocked) && other && other.status !== "deleted"
       ? { email: other.email, phone: other.contactPhone || null }
       : null,
-    problemReported: Boolean(report),
+    problemReported: Boolean(booking.reportRow?.length),
     actions: bookingActions(
       { status, eventDate: String(booking.eventDate), eventStartsAt: booking.eventStartsAt },
       role,

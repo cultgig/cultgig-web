@@ -2207,6 +2207,18 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
+    async getPublicAvailabilityMany(slugs, from, to) {
+      const answers: Record<string, PublicAvailability> = {};
+      for (const slug of new Set(slugs)) {
+        try {
+          answers[slug] = await this.getPublicAvailability(slug, from, to);
+        } catch (error) {
+          if (!(isDomainError(error) && error.code === "not_found")) throw error;
+        }
+      }
+      return answers;
+    },
+
     async getPublicAvailability(slug, from, to): Promise<PublicAvailability> {
       const db = load();
       const profile = db.artistProfiles.find((artist) => artist.slug === slug && artist.published);

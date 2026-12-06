@@ -806,6 +806,8 @@ export interface MarketplaceApi {
   blockDates(dates: string[], reason?: string): Promise<void>;
   unblockDates(dates: string[]): Promise<void>;
   getPublicAvailability(slug: string, from: string, to: string): Promise<PublicAvailability>;
+  /** Up to four artists in one request. An artist who isn't published is missing from the answer. */
+  getPublicAvailabilityMany(slugs: string[], from: string, to: string): Promise<Record<string, PublicAvailability>>;
 
   // Client
   /** Pass the state you want to end in, so a retry can't flip it back. Omit to flip. */

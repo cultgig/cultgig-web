@@ -66,6 +66,15 @@ export async function availabilityData(profileId: Types.ObjectId, userId: Types.
     }).select("_id eventDate status gigId serviceId").lean().exec() as Promise<BookingRecord[]>,
   ]);
   const rules = rulesFromRecord(ruleRecord);
+  return { rules, blockedRecords, bookings, ...computeAvailability(rules, blockedRecords, bookings, range) };
+}
+
+function computeAvailability(
+  rules: ReturnType<typeof rulesFromRecord>,
+  blockedRecords: BlockedRecord[],
+  bookings: { eventDate: string }[],
+  range: DateRange,
+) {
   const countByDate = new Map<string, number>();
   for (const booking of bookings) countByDate.set(booking.eventDate, (countByDate.get(booking.eventDate) ?? 0) + 1);
   const allDates = Array.from({ length: calendarDayDistance(range.from, range.to) + 1 }, (_, index) => addCalendarDays(range.from, index));
@@ -79,7 +88,7 @@ export async function availabilityData(profileId: Types.ObjectId, userId: Types.
     });
     return result.ok ? { date, available: true } : { date, available: false, reason: result.reason };
   });
-  return { rules, blockedRecords, bookings, dates };
+  return { dates };
 }
 
 export async function getMyAvailability(user: AuthenticatedUser, range: DateRange) {
@@ -177,18 +186,70 @@ export async function unblockDates(user: AuthenticatedUser, dates: string[]) {
   return { unblocked: uniqueDates };
 }
 
-export async function getPublicAvailability(slug: string, range: DateRange, now = new Date()) {
+/** Calendars are public and change slowly: a minute is long enough to save the database and short enough to trust. */
+const PUBLIC_AVAILABILITY_TTL_MS = 60_000;
+const PUBLIC_AVAILABILITY_MAX = 500;
+const publicAvailabilityCache = new Map<string, { at: number; value: { dates: { date: string; available: boolean }[] } }>();
+
+/** Any change anyone makes may move a date, so every write empties it. Reads refill it at once. */
+export function clearPublicAvailabilityCache(): void {
+  publicAvailabilityCache.clear();
+}
+
+type PublicDates = { dates: { date: string; available: boolean }[] };
+
+/**
+ * Several artists' calendars for one range, with the profile, owner, rules, blocked dates and
+ * bookings of all of them read in one command (one operation, however many artists). Artists who
+ * are not published are left out of the answer. Each answer is kept for a minute.
+ */
+export async function getPublicAvailabilityMany(
+  slugs: string[],
+  range: DateRange,
+  now = new Date(),
+): Promise<Map<string, PublicDates>> {
   assertRange(range);
-  const profile = await ArtistProfileModel.findOne({ slug }).select("_id userId status").lean().exec();
-  if (!profile || profile.status !== "published" || !(await UserModel.exists({ _id: profile.userId, status: "active" }))) {
-    throw new DomainError("not_found", "This artist profile isn't available.");
+  const answers = new Map<string, PublicDates>();
+  const keyOf = (slug: string) => `${slug}:${range.from}:${range.to}:${istDateOnly(now)}`;
+  const missing: string[] = [];
+  for (const slug of new Set(slugs)) {
+    const hit = publicAvailabilityCache.get(keyOf(slug));
+    if (hit && now.valueOf() - hit.at < PUBLIC_AVAILABILITY_TTL_MS && now.valueOf() >= hit.at) answers.set(slug, hit.value);
+    else missing.push(slug);
   }
-  const data = await availabilityData(profile._id, profile.userId, range);
+  if (!missing.length) return answers;
+
+  const rows = await ArtistProfileModel.aggregate<{
+    slug: string;
+    status: string;
+    userRow: { status: string }[];
+    ruleRow: Parameters<typeof rulesFromRecord>[0][];
+    blockedRows: BlockedRecord[];
+    bookingRows: BookingRecord[];
+  }>([
+    { $match: { slug: { $in: missing } } },
+    { $project: { slug: 1, userId: 1, status: 1 } },
+    { $lookup: { from: UserModel.collection.name, localField: "userId", foreignField: "_id", pipeline: [{ $project: { status: 1 } }], as: "userRow" } },
+    { $lookup: { from: AvailabilityRuleModel.collection.name, localField: "_id", foreignField: "artistId", pipeline: [{ $project: { weekly: 1, leadTimeDays: 1, maxBookingsPerDay: 1 } }, { $limit: 1 }], as: "ruleRow" } },
+    { $lookup: { from: BlockedDateModel.collection.name, localField: "_id", foreignField: "artistId", pipeline: [{ $match: { date: { $gte: range.from, $lte: range.to } } }, { $project: { date: 1, reason: 1, note: 1 } }], as: "blockedRows" } },
+    { $lookup: { from: BookingModel.collection.name, localField: "userId", foreignField: "artistId", pipeline: [{ $match: { eventDate: { $gte: range.from, $lte: range.to }, status: { $in: [...LIVE_BOOKING_STATUSES] } } }, { $project: { eventDate: 1 } }], as: "bookingRows" } },
+  ]).exec();
   const today = istDateOnly(now);
-  return {
-    dates: data.dates.map((item) => {
-      if (item.date < today) return { date: item.date, available: false };
-      return { date: item.date, available: item.available };
-    }),
-  };
+  for (const row of rows) {
+    if (row.status !== "published" || row.userRow[0]?.status !== "active") continue;
+    const data = computeAvailability(rulesFromRecord(row.ruleRow[0] ?? null), row.blockedRows, row.bookingRows, range);
+    const value: PublicDates = {
+      dates: data.dates.map((item) => item.date < today ? { date: item.date, available: false } : { date: item.date, available: item.available }),
+    };
+    if (publicAvailabilityCache.size >= PUBLIC_AVAILABILITY_MAX) publicAvailabilityCache.delete(publicAvailabilityCache.keys().next().value as string);
+    publicAvailabilityCache.set(keyOf(row.slug), { at: now.valueOf(), value });
+    answers.set(row.slug, value);
+  }
+  return answers;
+}
+
+export async function getPublicAvailability(slug: string, range: DateRange, now = new Date()): Promise<PublicDates> {
+  const answer = (await getPublicAvailabilityMany([slug], range, now)).get(slug);
+  if (!answer) throw new DomainError("not_found", "This artist profile isn't available.");
+  return answer;
 }

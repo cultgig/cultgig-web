@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQueries } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { fromPriceLabel } from "@/components/marketplace/ArtistCard";
@@ -12,21 +12,22 @@ import { formatDate, todayDateOnly } from "@/utils/format";
 export function ComparisonPanel({ artists }: { artists: ArtistCardDto[] }) {
   const { backend } = useMarketplace();
   const [date, setDate] = useState("");
-  const checks = useQueries({
-    queries: artists.map((artist) => ({
-      queryKey: ["marketplace", "compare-availability", artist.slug, date],
-      queryFn: () => backend.market.getPublicAvailability(artist.slug, date, date),
-      enabled: Boolean(date),
-      staleTime: 60_000,
-    })),
+  // One request for every artist being compared, not one each.
+  const slugs = artists.map((artist) => artist.slug);
+  const check = useQuery({
+    queryKey: ["marketplace", "compare-availability", slugs, date],
+    queryFn: () => backend.market.getPublicAvailabilityMany(slugs, date, date),
+    enabled: Boolean(date) && slugs.length > 0,
+    staleTime: 60_000,
   });
 
   const availabilityCell = (index: number): string => {
     if (!date) return "Choose a date";
-    const check = checks[index];
     if (check.isPending) return "Checking…";
     if (check.isError) return "Couldn't check";
-    return check.data?.dates.find((day) => day.date === date)?.available ? "Available" : "Not available";
+    const dates = check.data?.[artists[index]!.slug];
+    if (!dates) return "Couldn't check";
+    return dates.dates.find((day) => day.date === date)?.available ? "Available" : "Not available";
   };
 
   const rows: { label: string; cell: (artist: ArtistCardDto, index: number) => string }[] = [
