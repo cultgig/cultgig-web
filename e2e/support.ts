@@ -27,6 +27,7 @@ export const SCREENS: Screen[] = [
   { name: "client-settings-billing", path: "/client/settings/billing", user: "demo-client-zoe" },
   { name: "client-inbox", path: "/client/applications", user: "demo-client-zoe" },
   { name: "client-offer-thread", path: "/messages/conv-zoe-rhea", user: "demo-client-zoe" },
+  { name: "safety", path: "/safety" },
   { name: "client-payments", path: "/client/payments", user: "demo-client-zoe" },
   { name: "client-receipt-unavailable", path: "/client/payments/booking-zoe-rohan/receipt", user: "demo-client-zoe" },
   { name: "client-checkout", path: "/checkout/booking-zoe-rohan", user: "demo-client-zoe" },
