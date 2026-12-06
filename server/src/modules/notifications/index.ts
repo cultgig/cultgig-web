@@ -376,7 +376,7 @@ export async function queueDailyGigMatchDigests(now = new Date()): Promise<numbe
       { publishedAt: trusted({ $gte: new Date(now.valueOf() - 24 * 60 * 60 * 1_000) }) },
       { publishedAt: null, createdAt: trusted({ $gte: new Date(now.valueOf() - 24 * 60 * 60 * 1_000) }) },
     ],
-  }).select("clientId category city budgetMinPaise budgetMaxPaise").sort({ publishedAt: -1, createdAt: -1 }).limit(1_000).lean().exec();
+  }).select("clientId category secondaryCategories city budgetMinPaise budgetMaxPaise").sort({ publishedAt: -1, createdAt: -1 }).limit(1_000).lean().exec();
   if (!gigs.length) return 0;
   const profiles = await ArtistProfileModel.find({ status: "published" })
     .select("_id userId primaryCategory secondaryCategories city serviceCities quickAnswers")
@@ -406,13 +406,16 @@ export async function queueDailyGigMatchDigests(now = new Date()): Promise<numbe
       quickAnswers: answers,
       typicalPriceBand,
     };
-    const matches = gigs.filter((gig) => String(gig.clientId) !== userId && scoreGigMatch({
-      category: gig.category,
+    const matches = gigs.filter((gig) => String(gig.clientId) !== userId && [
+      gig.category,
+      ...(gig.secondaryCategories ?? []),
+    ].some((category) => scoreGigMatch({
+      category,
       city: gig.city,
-      eventType: gig.category,
+      eventType: category,
       budgetMinPaise: gig.budgetMinPaise ?? null,
       budgetMaxPaise: gig.budgetMaxPaise ?? null,
-    }, artist).score > 0).length;
+    }, artist).score > 0)).length;
     if (!matches) continue;
     const result = await notify({
       userId,

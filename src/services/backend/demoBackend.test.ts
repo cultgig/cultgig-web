@@ -234,6 +234,30 @@ describe("booking lifecycle", () => {
 });
 
 describe("gigs and applications", () => {
+  it("validates and publishes client drafts through the gig posting schema", async () => {
+    const b = makeBackend();
+    await b.auth.signInAsDemoUser!("demo-client-zoe");
+    const patch = {
+      title: "Four-piece band for a product launch",
+      description: "An upbeat live set for our product launch, with a short soundcheck before guests arrive.",
+      category: "music-and-bands",
+      city: "Mumbai",
+      venueType: "indoor",
+      eventDate: day(20),
+      startTime: "19:00",
+      durationHours: 3,
+      budgetMinPaise: 3_000_000,
+      budgetMaxPaise: 5_000_000,
+    } as const;
+
+    await expect(b.market.saveGigDraft({ ...patch, description: "Contact us at hello@example.com for details about the event." }))
+      .rejects.toMatchObject({ code: "invalid_input" });
+    const saved = await b.market.saveGigDraft(patch);
+    expect((await b.market.snapshot()).gigs.find((gig) => gig.id === saved.id)?.status).toBe("draft");
+    await b.market.publishGig(saved.id);
+    expect((await b.market.snapshot()).gigs.find((gig) => gig.id === saved.id)?.status).toBe("open");
+  });
+
   it("validates before publishing and supports the gig status lifecycle", async () => {
     const b = makeBackend();
     await b.auth.signInAsDemoUser!("demo-client-zoe");

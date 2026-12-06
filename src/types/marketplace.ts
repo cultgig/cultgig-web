@@ -210,6 +210,7 @@ export interface EventGig {
   clientType: ClientAccountType;
   title: string;
   category: CategorySlug;
+  secondaryCategories?: CategorySlug[];
   eventType: string;
   description: string;
   eventDate: string;

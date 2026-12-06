@@ -58,6 +58,7 @@ interface RawGig {
   clientId: Types.ObjectId;
   title: string;
   category: string;
+  secondaryCategories?: string[];
   description: string;
   city: string;
   venueType: string;
@@ -134,6 +135,7 @@ function toPublicGig(
     clientId: Types.ObjectId;
     title: string;
     category: string;
+    secondaryCategories?: string[];
     description: string;
     city: string;
     venueType: string;
@@ -172,6 +174,7 @@ function toPublicGig(
     isSample: false as const,
     title: gig.title,
     category: gig.category as CategorySlug,
+    secondaryCategories: (gig.secondaryCategories ?? []) as CategorySlug[],
     eventType: gig.venueType,
     description: gig.description,
     eventDate: gig.eventDate,
@@ -351,7 +354,7 @@ export async function listOpenGigs(user: AuthenticatedUser, filters: GigFilters 
   const sort = filters.sort ?? "best_match";
   const cursor = decodeCursor(filters.cursor);
   const gigs = await GigModel.find(query)
-    .select("clientId title category description city venueType venueArea eventDate startTime endTime durationHours durationSummary artistsNeeded requirements deliverables specialInstructions references equipmentAndSpaceNotes budgetMode budgetMinPaise budgetMaxPaise travelCovered experiencePreference locationPreference workingMode expiresAt createdAt status")
+    .select("clientId title category secondaryCategories description city venueType venueArea eventDate startTime endTime durationHours durationSummary artistsNeeded requirements deliverables specialInstructions references equipmentAndSpaceNotes budgetMode budgetMinPaise budgetMaxPaise travelCovered experiencePreference locationPreference workingMode expiresAt createdAt status")
     .sort({ createdAt: -1, _id: -1 })
     .lean()
     .exec();
@@ -389,7 +392,7 @@ export async function topGigMatches(user: AuthenticatedUser, count: number) {
     applications.map((application) => application.gigId as Types.ObjectId),
   );
   const gigs = await GigModel.find(query)
-    .select("clientId title category city venueType eventDate startTime endTime durationHours budgetMinPaise budgetMaxPaise expiresAt createdAt status")
+    .select("clientId title category secondaryCategories city venueType eventDate startTime endTime durationHours budgetMinPaise budgetMaxPaise expiresAt createdAt status")
     .sort({ createdAt: -1, _id: -1 })
     .limit(100)
     .lean()
@@ -415,7 +418,7 @@ export async function getGig(user: AuthenticatedUser, gigId: string) {
     status: "open",
     expiresAt: trusted({ $gt: new Date() }),
     clientId: trusted({ $ne: new Types.ObjectId(user.id) }),
-  }).select("clientId title category description city venueType venueArea eventDate startTime endTime durationHours durationSummary artistsNeeded requirements deliverables specialInstructions references equipmentAndSpaceNotes budgetMode budgetMinPaise budgetMaxPaise travelCovered experiencePreference locationPreference workingMode expiresAt createdAt status").lean().exec();
+  }).select("clientId title category secondaryCategories description city venueType venueArea eventDate startTime endTime durationHours durationSummary artistsNeeded requirements deliverables specialInstructions references equipmentAndSpaceNotes budgetMode budgetMinPaise budgetMaxPaise travelCovered experiencePreference locationPreference workingMode expiresAt createdAt status").lean().exec();
   if (!gig) throw new DomainError("not_found", "This gig isn't available.");
   const { profile, rules, blockedDates } = await loadArtistContext(user);
   const [projected] = await projectGigs([gig], user, profile, rules, blockedDates);
@@ -464,7 +467,7 @@ export async function listSavedGigs(user: AuthenticatedUser) {
     status: "open",
     expiresAt: trusted({ $gt: new Date() }),
     clientId: trusted({ $ne: new Types.ObjectId(user.id) }),
-  }).select("clientId title category description city venueType venueArea eventDate startTime endTime durationHours durationSummary artistsNeeded requirements deliverables specialInstructions references equipmentAndSpaceNotes budgetMode budgetMinPaise budgetMaxPaise travelCovered experiencePreference locationPreference workingMode expiresAt createdAt status").lean().exec();
+  }).select("clientId title category secondaryCategories description city venueType venueArea eventDate startTime endTime durationHours durationSummary artistsNeeded requirements deliverables specialInstructions references equipmentAndSpaceNotes budgetMode budgetMinPaise budgetMaxPaise travelCovered experiencePreference locationPreference workingMode expiresAt createdAt status").lean().exec();
   const savedOrder = new Map(saved.map((entry, index) => [String(entry.gigId), index]));
   const ordered = [...gigs].sort((a, b) => (savedOrder.get(String(a._id)) ?? 0) - (savedOrder.get(String(b._id)) ?? 0));
   return projectGigs(ordered, user, profile, rules, blockedDates);

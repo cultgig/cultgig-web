@@ -30,6 +30,11 @@ export function GigCard({ gig, to, footer, showStatus = false }: { gig: Omit<Eve
     <article className="relative flex flex-col gap-4 rounded-xl border border-line bg-surface p-5 transition-colors hover:border-line-strong has-[a:focus-visible]:outline has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-line-focus">
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-md bg-surface-low px-2 py-0.5 type-label-sm text-ink-secondary">{category?.label ?? gig.category}</span>
+        {gig.secondaryCategories?.slice(0, 2).map((slug) => (
+          <span key={slug} className="rounded-md bg-surface-low px-2 py-0.5 type-label-sm text-ink-secondary">
+            {getCategory(slug)?.label ?? slug}
+          </span>
+        ))}
         {showStatus && <GigStatusBadge status={gig.status} />}
         {gig.isSample && <DemoBadge />}
         <span className={`ml-auto type-caption ${deadline.urgent ? "font-medium text-status-warning" : "text-ink-secondary"}`}>{deadline.text}</span>
