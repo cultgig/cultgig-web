@@ -1,268 +1,484 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm, useWatch } from "react-hook-form";
 import { ArrowLeft, ArrowRight, FloppyDisk } from "@phosphor-icons/react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { budgetLabel } from "@/components/marketplace/GigCard";
-import { DatePicker, DefinitionList, Field, PageHeader, StepProgress } from "@/components/shared/primitives";
+import { Field, PageHeader, StepProgress } from "@/components/shared/primitives";
 import { NotFoundState } from "@/components/shared/states";
-import { categoryLabel, creativeCategories, eventTypes, indianCities } from "@/data/categories";
-import { validateGigForPublish, type GigDraftInput } from "@/domain/gigs";
+import { categoryLabel, creativeCategories, indianCities } from "@/data/categories";
+import { addCalendarDays, istDateOnly } from "@/domain/availability";
+import { FEES } from "@/domain/fees";
+import { findContactDetails } from "@/domain/masking";
+import { createGigPatchSchema, createGigPublishSchema, type GigPostingPatch } from "@/domain/gigPosting";
+import { indianCities as bundledCities } from "@/domain/locations";
 import { gigDraftPrefill, prefillCategory, useClientPrefill } from "@/features/onboarding/clientPrefill";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { useRouter } from "@/lib/router";
 import { useMarketplace } from "@/state/MarketplaceContext";
-import type { CategorySlug, EventGig, GigBudgetMode } from "@/types/marketplace";
-import { addDays, formatDate, formatTime24, todayDateOnly } from "@/utils/format";
+import type { CategorySlug, EventGig } from "@/types/marketplace";
 
-const STEPS = ["Basics", "Event details", "Requirements", "Budget", "Application preferences", "Review & publish"];
+const STEPS = ["What", "When and where", "Budget", "Review"];
+const PATCH_SCHEMA = createGigPatchSchema();
 
-function toDraft(g?: EventGig, category?: string | null): GigDraftInput {
-  const today = todayDateOnly();
+function initialValues(gig?: EventGig, category?: string | null): GigPostingPatch {
+  const parsedCategory = creativeCategories.find((item) => item.slug === category)?.slug;
   return {
-    title: g?.title ?? "",
-    category: (g?.category ?? (creativeCategories.some((c) => c.slug === category) ? category : "music-and-bands")) as CategorySlug,
-    eventType: g?.eventType ?? "",
-    description: g?.description ?? "",
-    eventDate: g?.eventDate ?? "",
-    startTime: g?.startTime ?? "19:00",
-    endTime: g?.endTime ?? "21:00",
-    city: g?.city ?? "",
-    venueArea: g?.venueArea ?? "",
-    workingMode: g?.workingMode ?? "on_site",
-    artistsNeeded: g?.artistsNeeded ?? 1,
-    durationSummary: g?.durationSummary ?? "",
-    requirements: g?.requirements ?? "",
-    deliverables: g?.deliverables ?? "",
-    specialInstructions: g?.specialInstructions ?? "",
-    references: g?.references ?? "",
-    equipmentAndSpaceNotes: g?.equipmentAndSpaceNotes ?? "",
-    budgetMode: g?.budgetMode ?? "range",
-    budgetMinInr: g?.budgetMinInr ?? null,
-    budgetMaxInr: g?.budgetMaxInr ?? null,
-    travelCovered: g?.travelCovered ?? false,
-    applicationDeadline: g?.applicationDeadline ?? addDays(today, 7),
-    experiencePreference: g?.experiencePreference ?? "",
-    locationPreference: g?.locationPreference ?? "",
-    status: g?.status ?? "draft",
+    title: gig?.title ?? "",
+    description: gig?.description ?? "",
+    category: gig?.category ?? parsedCategory,
+    secondaryCategories: [],
+    city: bundledCities.find((city) => city === gig?.city),
+    venueType: gig?.venueType ?? "indoor",
+    eventDate: gig?.eventDate ?? "",
+    startTime: gig?.startTime ?? "19:00",
+    durationHours: Number.parseInt(gig?.durationSummary ?? "", 10) || undefined,
+    budgetMinPaise: gig?.budgetMinInr == null ? undefined : Math.round(gig.budgetMinInr * 100),
+    budgetMaxPaise: gig?.budgetMaxInr == null ? undefined : Math.round(gig.budgetMaxInr * 100),
+    headcount: gig?.headcount ?? gig?.artistsNeeded ?? 1,
   };
 }
 
+function rupees(paise: number | undefined): string {
+  return paise === undefined ? "—" : `₹${(paise / 100).toLocaleString("en-IN")}`;
+}
+
+function restoredDraft(key: string): { gigId?: string; values: GigPostingPatch } | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const saved: unknown = JSON.parse(raw);
+    if (!saved || typeof saved !== "object") return null;
+    const record = saved as Record<string, unknown>;
+    if (!record.values || typeof record.values !== "object") return null;
+    const parsedValues = PATCH_SCHEMA.safeParse(record.values);
+    if (!parsedValues.success) return null;
+    return {
+      ...(typeof record.gigId === "string" ? { gigId: record.gigId } : {}),
+      values: parsedValues.data,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default function ClientGigEditorPage({ gigId }: { gigId?: string }) {
-  const { gigs, viewer, run } = useMarketplace();
+  const { gigs, viewer, backend, refresh } = useMarketplace();
   const { navigate, query } = useRouter();
-  const existing = gigId ? gigs.find((g) => g.id === gigId && g.clientId === viewer?.id) : undefined;
-  usePageMeta(gigId ? "Edit gig" : "Post a gig");
-  const initial = useMemo(() => toDraft(existing, query.get("category")), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [d, setD] = useState<GigDraftInput>(initial);
+  const existing = gigId ? gigs.find((gig) => gig.id === gigId && gig.clientId === viewer?.id) : undefined;
+  const storageKey = `cultgig:gig-draft:${viewer?.id ?? "guest"}:${gigId ?? "new"}`;
+  const restored = useMemo(() => restoredDraft(storageKey), [storageKey]);
+  const baseValues = useMemo(() => initialValues(existing, query.get("category")), [existing, query]);
+  const [persistedGigId, setPersistedGigId] = useState(gigId ?? restored?.gigId);
   const [step, setStep] = useState(0);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const today = todayDateOnly();
+  const [savedLabel, setSavedLabel] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [facetRange, setFacetRange] = useState<{ minPaise: number; maxPaise: number; p25Paise?: number } | null>(null);
+  const [facetError, setFacetError] = useState("");
   const prefill = useClientPrefill();
   const prefilled = useRef(false);
-  // New gigs start from the client's onboarding answers. Fields they already filled in are left alone.
+  const lastStep = useRef(0);
+  const today = istDateOnly(new Date());
+  const minimumEventDate = addCalendarDays(today, 2);
+  const isLive = Boolean(existing && existing.status !== "draft");
+  const form = useForm<GigPostingPatch>({
+    resolver: zodResolver(PATCH_SCHEMA),
+    defaultValues: restored?.values ?? baseValues,
+    mode: "onBlur",
+  });
+  const values = useWatch({ control: form.control });
+
+  usePageMeta(gigId ? "Edit gig" : "Post a gig");
+
   useEffect(() => {
-    if (gigId || !prefill || prefilled.current) return;
+    if (gigId || !prefill || prefilled.current || restored) return;
     prefilled.current = true;
-    setD((x) => {
-      const patch = gigDraftPrefill(prefill, x);
-      const category = prefillCategory(prefill);
-      return { ...x, ...patch, ...(category && !query.get("category") ? { category } : {}) };
+    const onboarding = gigDraftPrefill(prefill, {
+      city: form.getValues("city") ?? "",
+      eventType: "",
+      budgetMode: "range",
+      budgetMinInr: null,
+      budgetMaxInr: null,
     });
-  }, [gigId, prefill]); // eslint-disable-line react-hooks/exhaustive-deps
+    const category = prefillCategory(prefill);
+    const city = bundledCities.find((candidate) => candidate === onboarding.city);
+    if (city) form.setValue("city", city, { shouldDirty: false });
+    if (category && !query.get("category")) form.setValue("category", category, { shouldDirty: false });
+    if (typeof onboarding.budgetMinInr === "number") {
+      form.setValue("budgetMinPaise", Math.round(onboarding.budgetMinInr * 100), { shouldDirty: false });
+    }
+    if (typeof onboarding.budgetMaxInr === "number") {
+      form.setValue("budgetMaxPaise", Math.round(onboarding.budgetMaxInr * 100), { shouldDirty: false });
+    }
+  }, [form, gigId, prefill, query, restored]);
 
-  if (gigId && !existing) return <NotFoundState title="Gig not found" description="It may have been deleted, or it belongs to another account." backTo="/client/gigs" backLabel="My gigs" />;
-  const set = <K extends keyof GigDraftInput>(k: K, v: GigDraftInput[K]) => setD((x) => ({ ...x, [k]: v }));
-  const isLive = existing && existing.status !== "draft";
+  useEffect(() => {
+    if (!values) return;
+    localStorage.setItem(storageKey, JSON.stringify({ gigId: persistedGigId, values }));
+  }, [persistedGigId, storageKey, values]);
 
-  const validate = (i: number): Record<string, string> => {
-    const e: Record<string, string> = {};
-    if (i === 0) {
-      if (d.title.trim().length < 6) e.title = "Use a descriptive title (at least 6 characters).";
-      if (!d.eventType) e.eventType = "Choose the event type.";
-      if (d.description.trim().length < 20) e.description = "Describe the gig in at least 20 characters.";
-    }
-    if (i === 1) {
-      if (!d.eventDate) e.eventDate = "Choose the event date.";
-      else if (d.eventDate < today) e.eventDate = "The date can't be in the past.";
-      if (d.workingMode === "on_site" && !d.city.trim()) e.city = "Add the city.";
-      if (d.startTime && d.endTime && d.endTime <= d.startTime) e.endTime = "End time should be after the start time (use the duration field for overnight events).";
-      if (d.artistsNeeded < 1) e.artistsNeeded = "At least one.";
-    }
-    if (i === 3) {
-      if (d.budgetMode === "fixed" && !(d.budgetMaxInr && d.budgetMaxInr > 0)) e.budget = "Add the fixed budget.";
-      if (d.budgetMode === "range") {
-        if (!(d.budgetMinInr && d.budgetMaxInr)) e.budget = "Add both ends of the range.";
-        else if (d.budgetMinInr > d.budgetMaxInr) e.budget = "The minimum can't be above the maximum.";
-      }
-    }
-    if (i === 4) {
-      if (!d.applicationDeadline) e.deadline = "Choose a deadline.";
-      else if (d.eventDate && d.applicationDeadline > d.eventDate) e.deadline = "The deadline must be on or before the event date.";
-      else if (d.applicationDeadline < today) e.deadline = "The deadline can't be in the past.";
-    }
-    return e;
-  };
-
-  const next = () => {
-    const e = validate(step);
-    setErrors(e);
-    if (Object.keys(e).length) {
-      toast.error(Object.values(e)[0]);
+  useEffect(() => {
+    const category = form.getValues("category");
+    const city = form.getValues("city");
+    if (!category || !city) {
+      setFacetRange(null);
+      setFacetError("");
       return;
     }
-    setStep((s) => Math.min(STEPS.length - 1, s + 1));
+    let active = true;
+    void backend.market.getSearchFacets({ category, city })
+      .then((facets) => {
+        if (!active) return;
+        setFacetRange(facets.priceRange);
+        setFacetError("");
+      })
+      .catch(() => {
+        if (!active) return;
+        setFacetRange(null);
+        setFacetError("Artist price guidance is temporarily unavailable.");
+      });
+    return () => { active = false; };
+  }, [backend, values?.category, values?.city]);
+
+  const saveDraft = useCallback(async () => {
+    const full = form.getValues();
+    const changed = form.formState.dirtyFields;
+    const patch: GigPostingPatch = isLive ? {
+      ...(changed.description ? { description: full.description } : {}),
+      ...(changed.budgetMinPaise ? { budgetMinPaise: full.budgetMinPaise } : {}),
+      ...(changed.budgetMaxPaise ? { budgetMaxPaise: full.budgetMaxPaise } : {}),
+      ...(changed.durationHours ? { durationHours: full.durationHours } : {}),
+      ...(changed.category ? { category: full.category } : {}),
+      ...(changed.secondaryCategories ? { secondaryCategories: full.secondaryCategories } : {}),
+      ...(changed.eventDate ? { eventDate: full.eventDate } : {}),
+    } : full;
+    if (Object.keys(patch).length === 0) return;
+    const badTitle = patch.title && findContactDetails(patch.title).length > 0;
+    const badDescription = patch.description && findContactDetails(patch.description).length > 0;
+    if (badTitle || badDescription) {
+      const message = "Please keep contact details out of your gig — they unlock after the booking is confirmed";
+      if (badTitle) form.setError("title", { type: "server", message });
+      if (badDescription) form.setError("description", { type: "server", message });
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await backend.market.saveGigDraft(patch, persistedGigId);
+      setPersistedGigId(result.id);
+      localStorage.setItem(storageKey, JSON.stringify({ gigId: result.id, values: patch }));
+      await refresh();
+      setSavedLabel("Draft saved");
+      window.setTimeout(() => setSavedLabel(""), 3_000);
+      form.clearErrors(["title", "description"]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The draft could not be saved.";
+      if (message.toLowerCase().includes("contact")) {
+        const titleHasContact = Boolean(patch.title && findContactDetails(patch.title).length);
+        form.setError(titleHasContact ? "title" : "description", { type: "server", message });
+      } else {
+        setSavedLabel("Draft save failed. Your typing is stored on this device.");
+      }
+    } finally {
+      setSaving(false);
+    }
+  }, [backend.market, form, isLive, persistedGigId, refresh, storageKey]);
+
+  useEffect(() => {
+    const interval = window.setInterval(() => void saveDraft(), 20_000);
+    return () => window.clearInterval(interval);
+  }, [saveDraft]);
+
+  useEffect(() => {
+    if (lastStep.current === step) return;
+    lastStep.current = step;
+    void saveDraft();
+  }, [saveDraft, step]);
+
+  if (gigId && !existing) {
+    return <NotFoundState title="Gig not found" description="It may have been deleted, or it belongs to another account." backTo="/client/gigs" backLabel="My gigs" />;
+  }
+
+  const stepFields: Array<Array<keyof GigPostingPatch>> = [
+    ["title", "description", "category"],
+    ["city", "venueType", "eventDate", "startTime", "durationHours", "headcount"],
+    ["budgetMinPaise", "budgetMaxPaise"],
+    [],
+  ];
+
+  const stepProblems = (index: number): string[] => {
+    const current = form.getValues();
+    if (index === 0) {
+      return [
+        ...(String(current.title ?? "").trim().length < 10 ? ["Use a title of at least 10 characters."] : []),
+        ...(String(current.description ?? "").trim().length < 40 ? ["Describe the event in at least 40 characters."] : []),
+        ...(!current.category ? ["Choose a category."] : []),
+      ];
+    }
+    if (index === 1) {
+      return [
+        ...(!current.city ? ["Choose a city."] : []),
+        ...(!current.eventDate ? ["Choose the event date."] : []),
+        ...(!current.durationHours ? ["Add the event duration."] : []),
+      ];
+    }
+    if (index === 2) {
+      return [
+        ...(current.budgetMinPaise === undefined || current.budgetMaxPaise === undefined ? ["Add both ends of your budget range."] : []),
+        ...(current.budgetMinPaise !== undefined && current.budgetMaxPaise !== undefined && current.budgetMinPaise > current.budgetMaxPaise ? ["The minimum budget can't be above the maximum."] : []),
+      ];
+    }
+    return [];
+  };
+
+  const next = async () => {
+    const fields = stepFields[step] ?? [];
+    const valid = await form.trigger(fields);
+    if (!valid) {
+      const error = Object.values(form.formState.errors)[0]?.message;
+      if (typeof error === "string") setSavedLabel(error);
+      return;
+    }
+    const problems = stepProblems(step);
+    if (problems.length) {
+      setSavedLabel(problems[0]!);
+      return;
+    }
+    setSavedLabel("");
+    setStep((current) => Math.min(STEPS.length - 1, current + 1));
     window.scrollTo({ top: 0 });
   };
 
-  const save = async (publish: boolean) => {
-    if (publish) {
-      const problems = validateGigForPublish(d, today);
-      if (problems.length) {
-        toast.error(problems[0]);
-        return;
+  const publish = async () => {
+    if (isLive) {
+      const full = form.getValues();
+      const changed = form.formState.dirtyFields;
+      const patch: GigPostingPatch = {
+        ...(changed.description ? { description: full.description } : {}),
+        ...(changed.budgetMinPaise ? { budgetMinPaise: full.budgetMinPaise } : {}),
+        ...(changed.budgetMaxPaise ? { budgetMaxPaise: full.budgetMaxPaise } : {}),
+        ...(changed.durationHours ? { durationHours: full.durationHours } : {}),
+        ...(changed.category ? { category: full.category } : {}),
+        ...(changed.secondaryCategories ? { secondaryCategories: full.secondaryCategories } : {}),
+        ...(changed.eventDate ? { eventDate: full.eventDate } : {}),
+      };
+      setSaving(true);
+      try {
+        await backend.market.saveGigDraft(patch, persistedGigId);
+        const refreshed = await refresh();
+        if (!refreshed) {
+          setSavedLabel("Changes were saved, but the gig list couldn't refresh. Reload before leaving this page.");
+          return;
+        }
+        localStorage.removeItem(storageKey);
+        navigate(`/client/gigs/${persistedGigId}`, { replace: true });
+      } catch (error) {
+        setSavedLabel(error instanceof Error ? error.message : "The gig could not be updated.");
+      } finally {
+        setSaving(false);
       }
-    } else if (!d.title.trim()) {
-      toast.error("Add a title before saving a draft.");
+      return;
+    }
+    const parsed = createGigPublishSchema().safeParse(form.getValues());
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      if (issue?.path[0]) {
+        form.setError(issue.path[0] as keyof GigPostingPatch, { type: "schema", message: issue.message });
+      }
+      setSavedLabel(issue?.message ?? "Complete the required fields before publishing.");
+      const field = issue?.path[0];
+      const firstStep = field === "title" || field === "description" || field === "category"
+        ? 0
+        : field === "city" || field === "venueType" || field === "eventDate" || field === "startTime" || field === "durationHours" || field === "headcount"
+          ? 1
+          : 2;
+      setStep(firstStep);
+      return;
+    }
+    const hasContact = [parsed.data.title, parsed.data.description].some((text) => findContactDetails(text).length > 0);
+    if (hasContact) {
+      const message = "Please keep contact details out of your gig — they unlock after the booking is confirmed";
+      if (findContactDetails(parsed.data.title).length) form.setError("title", { type: "masking", message });
+      if (findContactDetails(parsed.data.description).length) form.setError("description", { type: "masking", message });
       setStep(0);
       return;
     }
-    setBusy(true);
-    const payload = d.budgetMode === "fixed" ? { ...d, budgetMinInr: d.budgetMaxInr } : d.budgetMode === "open_to_quotes" ? { ...d, budgetMinInr: null, budgetMaxInr: null } : d;
-    const saved = await run((b) => b.market.saveGig(payload, { gigId, publish }), { success: publish ? (isLive ? "Gig updated" : "Gig published, artists can now apply") : "Draft saved" });
-    setBusy(false);
-    if (saved) navigate(`/client/gigs/${saved.id}`, { replace: true });
+    setSaving(true);
+    try {
+      const saved = await backend.market.saveGigDraft(parsed.data, persistedGigId);
+      const result = await backend.market.publishGig(saved.id);
+      const refreshed = await refresh();
+      if (!refreshed) {
+        setPersistedGigId(result.id);
+        setSavedLabel("Your gig was published, but the list couldn't refresh. Reload to view it.");
+        return;
+      }
+      localStorage.removeItem(storageKey);
+      navigate(`/client/gigs/${result.id}`, { replace: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The gig could not be published.";
+      setSavedLabel(message);
+      if (message.toLowerCase().includes("contact")) {
+        const titleHasContact = findContactDetails(parsed.data.title).length > 0;
+        form.setError(titleHasContact ? "title" : "description", { type: "server", message });
+        setStep(0);
+      }
+    } finally {
+      setSaving(false);
+    }
   };
+
+  const titleError = form.formState.errors.title?.message;
+  const descriptionError = form.formState.errors.description?.message;
+  const budgetIsLow = Boolean(
+    facetRange?.p25Paise !== undefined
+    && values?.budgetMaxPaise !== undefined
+    && values.budgetMaxPaise < facetRange.p25Paise,
+  );
+  const durationText = values?.durationHours ? `${values.durationHours} hour${values.durationHours === 1 ? "" : "s"}` : "Duration not set";
+  const previewCategories = [values?.category, ...(values?.secondaryCategories ?? [])]
+    .filter((category): category is CategorySlug => Boolean(category));
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <PageHeader title={gigId ? `Edit: ${existing?.title}` : "Post a gig"} description="Clear briefs get better, faster quotes. You can save a draft at any step." />
+      <PageHeader title={gigId ? `Edit: ${existing?.title}` : "Post a gig"} description="Write a clear brief to help artists decide if your event is right for them." />
       <StepProgress steps={STEPS} current={step} />
       <div className="space-y-5 rounded-2xl border border-line bg-surface p-5 shadow-xs sm:p-7">
         {step === 0 && (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="gg-title" label="Gig title" required error={errors.title} hint="e.g. “Live acoustic duo for a 120-guest sangeet”" className="sm:col-span-2">
-              <Input id="gg-title" maxLength={140} value={d.title} onChange={(e) => set("title", e.target.value)} />
+          <div className="grid gap-4">
+            <Field id="gig-title" label="Gig title" required error={titleError} hint="10–80 characters.">
+              <Input id="gig-title" maxLength={80} {...form.register("title")} />
             </Field>
-            <Field id="gg-cat" label="Category" required>
-              <Select value={d.category} onValueChange={(v) => set("category", v as CategorySlug)}>
-                <SelectTrigger id="gg-cat"><SelectValue /></SelectTrigger>
-                <SelectContent>{creativeCategories.map((c) => <SelectItem key={c.slug} value={c.slug}>{c.label}</SelectItem>)}</SelectContent>
+            <Field id="gig-category" label="Category" required error={form.formState.errors.category?.message}>
+              <Select value={values?.category ?? ""} onValueChange={(value) => {
+                form.setValue("category", value as CategorySlug, { shouldDirty: true, shouldValidate: true });
+                form.setValue("secondaryCategories", (values?.secondaryCategories ?? []).filter((category) => category !== value), { shouldDirty: true });
+              }} disabled={isLive}>
+                <SelectTrigger id="gig-category"><SelectValue placeholder="Choose a category" /></SelectTrigger>
+                <SelectContent>{creativeCategories.map((item) => <SelectItem key={item.slug} value={item.slug}>{item.label}</SelectItem>)}</SelectContent>
               </Select>
             </Field>
-            <Field id="gg-type" label="Event type" required error={errors.eventType}>
-              <Select value={d.eventType} onValueChange={(v) => set("eventType", v)}>
-                <SelectTrigger id="gg-type"><SelectValue placeholder="Choose type" /></SelectTrigger>
-                <SelectContent>{eventTypes.map((t) => <SelectItem key={t} value={t}>{t}</SelectItem>)}</SelectContent>
-              </Select>
+            <Field id="gig-secondary-categories" label="Other relevant categories" hint="Optional. Choose up to 2.">
+              <div className="grid gap-2 sm:grid-cols-2">
+                {creativeCategories.filter((item) => item.slug !== values?.category).map((item) => {
+                  const selected = values?.secondaryCategories ?? [];
+                  const checked = selected.includes(item.slug);
+                  return (
+                    <label key={item.slug} className="flex items-center gap-2 type-body-sm text-ink">
+                      <Checkbox
+                        checked={checked}
+                        disabled={isLive || (!checked && selected.length >= 2)}
+                        onCheckedChange={(nextChecked) => {
+                          const next = nextChecked
+                            ? [...selected, item.slug]
+                            : selected.filter((category) => category !== item.slug);
+                          form.setValue("secondaryCategories", next, { shouldDirty: true, shouldValidate: true });
+                        }}
+                      />
+                      {item.label}
+                    </label>
+                  );
+                })}
+              </div>
             </Field>
-            <Field id="gg-desc" label="Description" required error={errors.description} hint="The occasion, audience, mood and anything that makes it special." className="sm:col-span-2">
-              <Textarea id="gg-desc" rows={5} value={d.description} onChange={(e) => set("description", e.target.value)} />
+            <Field id="gig-description" label="Description" required error={descriptionError} hint="40–2,000 characters. Include the occasion, audience, mood and expectations.">
+              <Textarea id="gig-description" rows={7} maxLength={2_000} {...form.register("description")} />
             </Field>
           </div>
         )}
+
         {step === 1 && (
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="gg-date" label="Event date" required error={errors.eventDate}>
-              <DatePicker id="gg-date" value={d.eventDate} onChange={(v) => set("eventDate", v)} minDate={today} invalid={Boolean(errors.eventDate)} />
-            </Field>
-            <Field id="gg-mode" label="On-site or remote">
-              <Select value={d.workingMode} onValueChange={(v) => set("workingMode", v as "on_site" | "remote")}>
-                <SelectTrigger id="gg-mode"><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="on_site">On-site</SelectItem><SelectItem value="remote">Remote</SelectItem></SelectContent>
+            <Field id="gig-city" label="City" required error={form.formState.errors.city?.message}>
+              <Select value={values?.city ?? ""} onValueChange={(value) => {
+                const city = bundledCities.find((candidate) => candidate === value);
+                if (city) form.setValue("city", city, { shouldDirty: true, shouldValidate: true });
+              }} disabled={isLive}>
+                <SelectTrigger id="gig-city"><SelectValue placeholder="Choose a city" /></SelectTrigger>
+                <SelectContent>{indianCities.map((city) => <SelectItem key={city} value={city}>{city}</SelectItem>)}</SelectContent>
               </Select>
             </Field>
-            <Field id="gg-start" label="Start time"><Input id="gg-start" type="time" value={d.startTime} onChange={(e) => set("startTime", e.target.value)} /></Field>
-            <Field id="gg-end" label="End time" error={errors.endTime}><Input id="gg-end" type="time" value={d.endTime} onChange={(e) => set("endTime", e.target.value)} /></Field>
-            <Field id="gg-city" label="City" required={d.workingMode === "on_site"} error={errors.city}>
-              <Input id="gg-city" list="gg-cities" value={d.city} onChange={(e) => set("city", e.target.value)} />
-              <datalist id="gg-cities">{indianCities.map((c) => <option key={c} value={c} />)}</datalist>
+            <Field id="gig-venue" label="Venue type" required error={form.formState.errors.venueType?.message}>
+              <Select value={values?.venueType ?? "indoor"} onValueChange={(value) => form.setValue("venueType", value as NonNullable<GigPostingPatch["venueType"]>, { shouldDirty: true })} disabled={isLive}>
+                <SelectTrigger id="gig-venue"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="indoor">Indoor</SelectItem><SelectItem value="outdoor">Outdoor</SelectItem>
+                  <SelectItem value="both">Indoor and outdoor</SelectItem><SelectItem value="online">Online</SelectItem>
+                </SelectContent>
+              </Select>
             </Field>
-            <Field id="gg-venue" label="Venue or area" hint="Share the exact address in Messages later.">
-              <Input id="gg-venue" value={d.venueArea} onChange={(e) => set("venueArea", e.target.value)} />
+            <Field id="gig-date" label="Event date" required error={form.formState.errors.eventDate?.message} hint="At least 2 days from today and within the next 18 months.">
+              <Input id="gig-date" type="date" min={minimumEventDate} disabled={isLive} {...form.register("eventDate")} />
             </Field>
-            <Field id="gg-duration" label="Duration"><Input id="gg-duration" value={d.durationSummary} onChange={(e) => set("durationSummary", e.target.value)} placeholder="e.g. 2 hours, two sets" /></Field>
-            <Field id="gg-count" label="Artists needed" error={errors.artistsNeeded}><Input id="gg-count" type="number" min={1} max={50} value={d.artistsNeeded} onChange={(e) => set("artistsNeeded", Number(e.target.value) || 1)} /></Field>
+            <Field id="gig-time" label="Start time (IST)" required error={form.formState.errors.startTime?.message}>
+              <Input id="gig-time" type="time" disabled={isLive} {...form.register("startTime")} />
+            </Field>
+            <Field id="gig-duration" label="Duration (hours)" required error={form.formState.errors.durationHours?.message}>
+              <Input id="gig-duration" type="number" min={1} max={24} step={1} {...form.register("durationHours", { setValueAs: (value: string) => value === "" ? undefined : Number(value) })} />
+            </Field>
+            <Field id="gig-headcount" label="Artists needed" error={form.formState.errors.headcount?.message}>
+              <Input id="gig-headcount" type="number" min={1} max={50} step={1} disabled={isLive} {...form.register("headcount", { setValueAs: (value: string) => value === "" ? undefined : Number(value) })} />
+            </Field>
           </div>
         )}
+
         {step === 2 && (
-          <div className="grid gap-4">
-            <Field id="gg-req" label="Brief and requirements" hint="Style, repertoire, languages, dress code…"><Textarea id="gg-req" rows={4} value={d.requirements} onChange={(e) => set("requirements", e.target.value)} /></Field>
-            <Field id="gg-deliv" label="Deliverables" hint="What exactly should the artist deliver?"><Textarea id="gg-deliv" rows={3} value={d.deliverables} onChange={(e) => set("deliverables", e.target.value)} /></Field>
-            <Field id="gg-equip" label="Equipment and space"><Textarea id="gg-equip" rows={2} value={d.equipmentAndSpaceNotes} onChange={(e) => set("equipmentAndSpaceNotes", e.target.value)} placeholder="e.g. PA system and two mics provided; 3×4 m stage" /></Field>
-            <Field id="gg-special" label="Special instructions"><Textarea id="gg-special" rows={2} value={d.specialInstructions} onChange={(e) => set("specialInstructions", e.target.value)} /></Field>
-            <Field id="gg-refs" label="References" hint="Links or descriptions of the vibe you want."><Textarea id="gg-refs" rows={2} value={d.references} onChange={(e) => set("references", e.target.value)} /></Field>
+          <div className="space-y-4">
+            <p className="type-body-sm text-ink-secondary">Set the amount you want artists to quote. You can compare their proposals before booking.</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="gig-budget-min" label="Minimum budget (₹)" required error={form.formState.errors.budgetMinPaise?.message}>
+                <Input id="gig-budget-min" type="number" min={500} step={1} disabled={isLive} {...form.register("budgetMinPaise", { setValueAs: (value: string) => value === "" ? undefined : Math.round(Number(value) * 100) })} />
+              </Field>
+              <Field id="gig-budget-max" label="Maximum budget (₹)" required error={form.formState.errors.budgetMaxPaise?.message}>
+                <Input id="gig-budget-max" type="number" min={500} step={1} {...form.register("budgetMaxPaise", { setValueAs: (value: string) => value === "" ? undefined : Math.round(Number(value) * 100) })} />
+              </Field>
+            </div>
+            {facetRange && <p className="rounded-lg bg-surface-low p-3 type-body-sm text-ink-secondary">Artists in {values?.city} charging in {categoryLabel(values?.category ?? "music-and-bands")}: {rupees(facetRange.minPaise)}–{rupees(facetRange.maxPaise)}.</p>}
+            {budgetIsLow && <p className="rounded-lg bg-status-warning-soft p-3 type-body-sm text-status-warning">This is below the 25th percentile for artists in this category and city. You may receive fewer applications.</p>}
+            {facetError && <p className="type-body-sm text-ink-secondary">{facetError}</p>}
+            <p className="rounded-lg border border-line p-3 type-body-sm text-ink-secondary">
+              Artists quote the amount they want. Cultgig adds a {FEES.clientFeeRate * 100}% service fee (minimum ₹{FEES.clientFeeMinPaise / 100}) at checkout.
+            </p>
           </div>
         )}
+
         {step === 3 && (
-          <div className="space-y-4">
-            <RadioGroup value={d.budgetMode} onValueChange={(v) => set("budgetMode", v as GigBudgetMode)} className="grid gap-2 sm:grid-cols-3" aria-label="Budget type">
-              {([["fixed", "Fixed budget"], ["range", "Budget range"], ["open_to_quotes", "Open to quotes"]] as const).map(([value, label]) => (
-                <Label key={value} className="flex cursor-pointer items-center gap-2 rounded-lg border border-line p-3 font-normal has-[:checked]:border-line-selected has-[:checked]:bg-brand-subtle">
-                  <RadioGroupItem value={value} /> {label}
-                </Label>
+          <div className="space-y-5">
+            <article className="space-y-3 rounded-xl border border-line bg-surface p-5" aria-label="Artist preview">
+              <p className="type-label text-ink-secondary">
+                {previewCategories.map(categoryLabel).join(" · ") || "Category"}
+              </p>
+              <h2 className="type-h3 text-ink">{values?.title || "Your gig title"}</h2>
+              <p className="whitespace-pre-line type-body text-ink-secondary">{values?.description || "Your event description will appear here."}</p>
+              <p className="type-body-sm text-ink-secondary">
+                {[values?.city, values?.eventDate, values?.startTime, durationText].filter(Boolean).join(" · ")}
+              </p>
+              <p className="type-body-sm text-ink-secondary">{rupees(values?.budgetMinPaise)}–{rupees(values?.budgetMaxPaise)} · {values?.headcount ?? 1} artist{(values?.headcount ?? 1) === 1 ? "" : "s"}</p>
+            </article>
+            <dl className="divide-y divide-line rounded-xl border border-line px-4">
+              {[
+                ["What", [values?.title, ...previewCategories.map(categoryLabel), values?.description].filter(Boolean).join(" · "), 0],
+                ["When and where", [values?.eventDate, values?.startTime, values?.city, values?.venueType, durationText].filter(Boolean).join(" · "), 1],
+                ["Budget", `${rupees(values?.budgetMinPaise)}–${rupees(values?.budgetMaxPaise)}`, 2],
+              ].map(([label, detail, editStep]) => (
+                <div key={String(label)} className="flex items-start justify-between gap-4 py-3">
+                  <div><dt className="type-label text-ink">{label}</dt><dd className="mt-1 type-body-sm text-ink-secondary">{detail}</dd></div>
+                  <Button variant="ghost" size="sm" onClick={() => setStep(Number(editStep))}>Edit</Button>
+                </div>
               ))}
-            </RadioGroup>
-            {d.budgetMode === "fixed" && (
-              <Field id="gg-fixed" label="Budget (₹)" error={errors.budget}><Input id="gg-fixed" type="number" min={1} value={d.budgetMaxInr ?? ""} onChange={(e) => set("budgetMaxInr", e.target.value === "" ? null : Number(e.target.value))} /></Field>
-            )}
-            {d.budgetMode === "range" && (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field id="gg-min" label="From (₹)" error={errors.budget}><Input id="gg-min" type="number" min={1} value={d.budgetMinInr ?? ""} onChange={(e) => set("budgetMinInr", e.target.value === "" ? null : Number(e.target.value))} /></Field>
-                <Field id="gg-max" label="To (₹)"><Input id="gg-max" type="number" min={1} value={d.budgetMaxInr ?? ""} onChange={(e) => set("budgetMaxInr", e.target.value === "" ? null : Number(e.target.value))} /></Field>
-              </div>
-            )}
-            {d.budgetMode === "open_to_quotes" && <p className="type-body-sm text-ink-secondary">Artists will quote based on your brief. You can compare quotes side by side.</p>}
-            <label className="flex items-center gap-3 type-body-sm text-ink"><Switch checked={d.travelCovered} onCheckedChange={(v) => set("travelCovered", v)} /> I'll cover the artist's travel costs</label>
-          </div>
-        )}
-        {step === 4 && (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field id="gg-deadline" label="Application deadline" required error={errors.deadline}>
-              <DatePicker id="gg-deadline" value={d.applicationDeadline} onChange={(v) => set("applicationDeadline", v)} minDate={today} invalid={Boolean(errors.deadline)} />
-            </Field>
-            <Field id="gg-exp" label="Experience preferred"><Input id="gg-exp" value={d.experiencePreference} onChange={(e) => set("experiencePreference", e.target.value)} placeholder="e.g. 3+ years at weddings" /></Field>
-            <Field id="gg-loc" label="Location preference" className="sm:col-span-2"><Input id="gg-loc" value={d.locationPreference} onChange={(e) => set("locationPreference", e.target.value)} placeholder="e.g. Artists based in Mumbai or Pune preferred" /></Field>
-          </div>
-        )}
-        {step === 5 && (
-          <div className="space-y-4">
-            <h2 className="type-h3 text-ink">{d.title || "Untitled gig"}</h2>
-            <p className="whitespace-pre-line type-body text-ink-secondary">{d.description}</p>
-            <DefinitionList
-              items={[
-                { label: "Category", value: categoryLabel(d.category) },
-                { label: "Event type", value: d.eventType },
-                { label: "Date and time", value: d.eventDate ? `${formatDate(d.eventDate)}, ${formatTime24(d.startTime)}–${formatTime24(d.endTime)}` : "" },
-                { label: "Location", value: d.workingMode === "remote" ? "Remote" : [d.venueArea, d.city].filter(Boolean).join(", ") },
-                { label: "Artists needed", value: String(d.artistsNeeded) },
-                { label: "Budget", value: `${budgetLabel(d)}${d.travelCovered ? ", travel covered" : ""}` },
-                { label: "Apply by", value: formatDate(d.applicationDeadline) },
-                { label: "Deliverables", value: d.deliverables },
-              ]}
-            />
-            {validateGigForPublish(d, today).length > 0 && (
-              <ul className="rounded-lg bg-status-warning-soft p-3 type-body-sm text-status-warning">
-                {validateGigForPublish(d, today).map((p) => <li key={p}>• {p}</li>)}
-              </ul>
-            )}
+            </dl>
           </div>
         )}
       </div>
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" onClick={() => setStep((s) => Math.max(0, s - 1))} disabled={step === 0 || busy}><ArrowLeft aria-hidden /> Back</Button>
-        {!isLive && <Button variant="outline" className="ml-auto" disabled={busy} loading={busy} onClick={() => void save(false)}><FloppyDisk aria-hidden /> Save draft</Button>}
-        {step < STEPS.length - 1 ? (
-          <Button className={isLive ? "ml-auto" : undefined} onClick={next}>Next <ArrowRight aria-hidden /></Button>
-        ) : (
-          <Button className={isLive ? "ml-auto" : undefined} disabled={busy} loading={busy} onClick={() => void save(true)}>{isLive ? "Save changes" : "Publish gig"}</Button>
-        )}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="ghost" onClick={() => setStep((current) => Math.max(0, current - 1))} disabled={step === 0 || saving}><ArrowLeft aria-hidden /> Back</Button>
+        {!isLive && <Button variant="outline" className="ml-auto" disabled={saving} onClick={() => void saveDraft()}><FloppyDisk aria-hidden /> Save draft</Button>}
+        {step < STEPS.length - 1
+          ? <Button className={isLive ? "ml-auto" : undefined} onClick={() => void next()}>Next <ArrowRight aria-hidden /></Button>
+          : <Button className={isLive ? "ml-auto" : undefined} disabled={saving} onClick={() => void publish()}>{isLive ? "Save changes" : "Publish gig"}</Button>}
+        <span className="w-full text-right type-caption text-ink-secondary" aria-live="polite">{saving ? "Saving draft…" : savedLabel}</span>
       </div>
     </div>
   );

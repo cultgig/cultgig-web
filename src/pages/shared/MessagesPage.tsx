@@ -16,7 +16,8 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { ProposalCard } from "@/components/messaging/ProposalCard";
+import { OfferTimeline } from "@/components/marketplace/OfferTimeline";
+import { AcceptOfferDialog } from "@/components/marketplace/AcceptOfferDialog";
 import { ProposalComposer } from "@/components/messaging/ProposalComposer";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { ReportDialog } from "@/components/shared/ReportDialog";
@@ -117,7 +118,7 @@ function ConversationList({ threads, activeId, viewerId }: { threads: Conversati
   );
 }
 
-function ThreadView({ thread }: { thread: ConversationThread }) {
+function ThreadView({ thread, openOfferOnMount = false }: { thread: ConversationThread; openOfferOnMount?: boolean }) {
   const { viewer, run, bookings, backend } = useMarketplace();
   const { navigate } = useRouter();
   const [body, setBody] = useState("");
@@ -147,6 +148,11 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
   const history = sorted.filter((p) => p.id !== pending?.id);
   const today = todayDateOnly();
   const roundsExhausted = thread.proposals.length >= MAX_PROPOSAL_ROUNDS;
+  useEffect(() => {
+    if (!openOfferOnMount) return;
+    setComposer({ open: true, basis: latest });
+    navigate(`/messages/${thread.id}`, { replace: true });
+  }, [latest, navigate, openOfferOnMount, thread.id]);
   const dateUnavailable = Boolean(
     pending
     && proposalDateAvailable?.date === pending.eventDate
@@ -271,16 +277,70 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
     await sendText(text, pendingAttachments);
   };
 
-  const respond = async (p: ProposalVersion, response: "accept" | "reject") => {
-    const result = await run((b) => b.market.respondToProposal(thread.id, p.id, p.version, response), {
+  const respond = async (p: ProposalVersion, response: "accept" | "reject", reason?: string) => {
+    const result = await run((b) => b.market.respondToProposal(thread.id, p.id, p.version, response, reason), {
       success: response === "accept" ? `Proposal v${p.version} accepted, booking created` : `Proposal v${p.version} declined`,
     });
-    if (response === "accept" && result) navigate(`/bookings/${result}`);
+    // The client's next step is paying; the artist's is the booking.
+    if (response === "accept" && result) navigate(role === "client" ? `/checkout/${result}` : `/bookings/${result}`);
   };
 
   const pendingIsMine = pending?.proposedByUserId === viewerId;
   const pendingExpired = pending ? isProposalExpired(pending, today, new Date()) : false;
   const previousOf = (p: ProposalVersion) => thread.proposals.find((x) => x.version === p.version - 1) ?? null;
+
+  const pendingActions = pending ? (
+                pendingIsMine ? (
+                  <>
+                    <p className="mr-auto self-center type-body-sm text-ink-secondary">Waiting for {otherName} to respond.</p>
+                    {!roundsExhausted && (
+                      <ConfirmDialog
+                        trigger={<Button variant="outline" size="sm">Withdraw</Button>}
+                        title={`Withdraw Proposal v${pending.version}?`}
+                        description="It stays in the history as withdrawn. You can send a new version afterwards."
+                        confirmLabel="Withdraw offer"
+                        onConfirm={() => run((b) => b.market.withdrawProposal(thread.id, pending.id), { success: "Offer withdrawn" })}
+                      />
+                    )}
+                  </>
+                ) : pendingExpired ? (
+                  <>
+                    <p className="mr-auto self-center type-body-sm text-status-warning">
+                      This offer expired on {formatDate(pending.validUntil)}.
+                      {roundsExhausted ? " The final offer can't be renewed." : " Ask for a renewed offer."}
+                    </p>
+                    {!roundsExhausted && <Button size="sm" onClick={() => setComposer({ open: true, basis: pending })}>Counter-offer</Button>}
+                  </>
+                ) : (
+                  <>
+                    {dateUnavailable && (
+                      <p role="alert" className="mr-auto self-center type-body-sm text-status-error">
+                        This date is no longer available. Ask for another date before accepting.
+                      </p>
+                    )}
+                    <AcceptOfferDialog
+                      proposal={pending}
+                      viewerRole={role}
+                      trigger={<Button size="sm" disabled={dateUnavailable}>Accept v{pending.version}</Button>}
+                      onAccept={() => respond(pending, "accept")}
+                    />
+                    {!roundsExhausted && (
+                      <Button size="sm" variant="outline" onClick={() => setComposer({ open: true, basis: pending })}>
+                        Counter-offer
+                      </Button>
+                    )}
+                    <ConfirmDialog
+                      trigger={<Button size="sm" variant="ghost">Decline</Button>}
+                      title={`Decline Proposal v${pending.version}?`}
+                      description="It stays in the history as declined, with your reason. Either of you can send a new offer afterwards."
+                      confirmLabel="Decline offer"
+                      destructive
+                      requireReason={{ label: "Why are you declining?", placeholder: "For example: the price is above my budget.", hint: "The other person will see this. Keep phone numbers and emails out until you've booked.", maxLength: 300 }}
+                      onConfirm={(reason) => respond(pending, "reject", reason)}
+                    />
+                  </>
+                )
+  ) : null;
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -386,76 +446,6 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
           </details>
         )}
 
-        {/* Current offer */}
-        {pending && (
-          <section aria-label="Current offer" className="space-y-2">
-            <p className="type-label-sm text-ink-secondary">Current offer</p>
-            <ProposalCard
-              proposal={pending}
-              viewerId={viewerId}
-              artistUserId={thread.artistUserId}
-              previous={previousOf(pending)}
-              actions={
-                pendingIsMine ? (
-                  <>
-                    <p className="mr-auto self-center type-body-sm text-ink-secondary">Waiting for {otherName} to respond.</p>
-                    {!roundsExhausted && (
-                      <ConfirmDialog
-                        trigger={<Button variant="outline" size="sm">Withdraw</Button>}
-                        title={`Withdraw Proposal v${pending.version}?`}
-                        description="It stays in the history as withdrawn. You can send a new version afterwards."
-                        confirmLabel="Withdraw offer"
-                        onConfirm={() => run((b) => b.market.withdrawProposal(thread.id, pending.id), { success: "Offer withdrawn" })}
-                      />
-                    )}
-                  </>
-                ) : pendingExpired ? (
-                  <>
-                    <p className="mr-auto self-center type-body-sm text-status-warning">
-                      This offer expired on {formatDate(pending.validUntil)}.
-                      {roundsExhausted ? " The final offer can't be renewed." : " Ask for a renewed offer."}
-                    </p>
-                    {!roundsExhausted && <Button size="sm" onClick={() => setComposer({ open: true, basis: pending })}>Counter-offer</Button>}
-                  </>
-                ) : (
-                  <>
-                    {dateUnavailable && (
-                      <p role="alert" className="mr-auto self-center type-body-sm text-status-error">
-                        This date is no longer available. Ask for another date before accepting.
-                      </p>
-                    )}
-                    <ConfirmDialog
-                      trigger={<Button size="sm" disabled={dateUnavailable}>Accept v{pending.version}</Button>}
-                      title={`Accept Proposal v${pending.version} for ${formatPaise(pending.amountPaise)}?`}
-                      description={
-                        <>
-                          <p>You're agreeing to exactly this version: {pending.duration} on {formatDate(pending.eventDate)}, with the inclusions, exclusions and cancellation terms shown.</p>
-                          <p>A booking will be created for both of you. Online payment isn't available yet, so no money changes hands through Cultgig.</p>
-                        </>
-                      }
-                      confirmLabel={`Accept v${pending.version}`}
-                      onConfirm={() => respond(pending, "accept")}
-                    />
-                    {!roundsExhausted && (
-                      <Button size="sm" variant="outline" onClick={() => setComposer({ open: true, basis: pending })}>
-                        Counter-offer
-                      </Button>
-                    )}
-                    <ConfirmDialog
-                      trigger={<Button size="sm" variant="ghost">Decline</Button>}
-                      title={`Decline Proposal v${pending.version}?`}
-                      description="It stays in the history as declined. Either of you can send a new offer afterwards."
-                      confirmLabel="Decline offer"
-                      destructive
-                      onConfirm={() => respond(pending, "reject")}
-                    />
-                  </>
-                )
-              }
-            />
-          </section>
-        )}
-
         {/* Accepted / booking */}
         {booking && (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-success-border bg-status-success-soft p-4">
@@ -468,19 +458,7 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
           </div>
         )}
 
-        {/* History */}
-        {history.length > 0 && (
-          <section aria-label="Offer timeline">
-            <p className="type-label-sm text-ink-secondary">Offer timeline</p>
-            <ol className="mt-2 space-y-2">
-              {history.map((p) => (
-                <li key={p.id}>
-                  <ProposalCard proposal={p} viewerId={viewerId} artistUserId={thread.artistUserId} previous={previousOf(p)} />
-                </li>
-              ))}
-            </ol>
-          </section>
-        )}
+        <OfferTimeline proposals={thread.proposals} viewerId={viewerId} artistUserId={thread.artistUserId} actionsFor={(p) => (p.id === pending?.id ? pendingActions : undefined)} />
 
         {pollFailed && (
           <p role="alert" className="mb-3 rounded-lg bg-status-warning-soft px-3 py-2 type-body-sm text-status-warning">
@@ -647,12 +625,14 @@ function ThreadView({ thread }: { thread: ConversationThread }) {
 
 export default function MessagesPage({ conversationId }: { conversationId?: string }) {
   usePageMeta("Messages");
+  const { query } = useRouter();
   const { viewer, conversations, refresh } = useMarketplace();
   const poll = useCallback(async () => {
     if (!await refresh()) throw new Error("The message refresh failed.");
   }, [refresh]);
   usePollQuery(["conversation-list", viewer?.id ?? null], poll, 30_000, { enabled: Boolean(viewer) });
   const active = useMemo(() => conversations.find((c) => c.id === conversationId), [conversations, conversationId]);
+  const openOfferOnMount = query.get("compose") === "offer";
   if (!viewer) return null;
 
   if (conversationId && !active) {
@@ -682,7 +662,7 @@ export default function MessagesPage({ conversationId }: { conversationId?: stri
         </div>
         <div className={cn("min-h-0 min-w-0", !active && "hidden lg:flex lg:items-center lg:justify-center")}>
           {active ? (
-            <ThreadView key={active.id} thread={active} />
+            <ThreadView key={active.id} thread={active} openOfferOnMount={openOfferOnMount} />
           ) : (
             <div className="p-8 text-center">
               <ChatCircleText size={36} className="mx-auto text-ink-muted" aria-hidden />

@@ -12,11 +12,11 @@ export const GIG_STATUS_LABELS: Record<GigStatus, string> = {
 };
 
 const GIG_TRANSITIONS: Record<GigStatus, GigStatus[]> = {
-  draft: ["open", "closed"],
-  open: ["paused", "filled", "closed"],
+  draft: ["closed"],
+  open: ["paused", "closed"],
   paused: ["open", "closed"],
-  filled: ["open", "closed"],
-  closed: ["open"],
+  filled: [],
+  closed: [],
 };
 
 export function canTransitionGig(from: GigStatus, to: GigStatus): boolean {
@@ -156,6 +156,16 @@ export const APPLICATION_STATUS_LABELS: Record<ApplicationStatus, string> = {
   accepted: "Accepted",
   declined: "Declined",
   withdrawn: "Withdrawn",
+};
+
+export const APPLICATION_DECLINE_REASON_KEYS = ["budget", "style", "availability", "chose_someone_else", "other"] as const;
+export type ApplicationDeclineReason = (typeof APPLICATION_DECLINE_REASON_KEYS)[number];
+export const APPLICATION_DECLINE_REASONS: Record<ApplicationDeclineReason, string> = {
+  budget: "Budget",
+  style: "Style",
+  availability: "Availability",
+  chose_someone_else: "Chose someone else",
+  other: "Other",
 };
 
 /** Who may move an application where. Clients act on applications to their gigs; artists withdraw their own. */

@@ -430,7 +430,9 @@ export async function declineOffer(
     booking.version += 1;
     await booking.save({ session });
     const recipientId = role === "artist" ? booking.clientId : booking.artistId;
-    const body = `Offer v${offer.version} was declined.${input.reason?.trim() ? ` ${input.reason.trim()}` : ""}`;
+    // A reason is free text between two people who haven't booked yet: contact details stay masked.
+    const reason = input.reason?.trim() ? maskPreBookingMessage(input.reason.trim()).body : "";
+    const body = `Offer v${offer.version} was declined.${reason ? ` ${reason}` : ""}`;
     const [message] = await MessageModel.create([{
       conversationId: conversation._id,
       kind: "system",

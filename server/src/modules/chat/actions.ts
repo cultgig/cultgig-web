@@ -9,6 +9,7 @@ import type { ChatMessage, MarketplaceRole } from "../../../../src/types/marketp
 import { DomainError } from "../../lib/errors";
 import type { AuthenticatedUser } from "../../middleware/auth";
 import {
+  ApplicationModel,
   BookingModel,
   ChatAbuseQueueModel,
   ConversationModel,
@@ -217,7 +218,7 @@ export async function sendMessage(
   const conversation = await ConversationModel.findOne({
     _id: new Types.ObjectId(input.conversationId),
     participants: userId,
-  }).select("_id contactsUnlocked sendCooldowns participants").lean().exec();
+  }).select("_id contactsUnlocked sendCooldowns participants context").lean().exec();
   if (!conversation) throw new DomainError("not_found", "Conversation not found.");
   const otherId = conversation.participants.find((participant: Types.ObjectId) => String(participant) !== user.id);
   if (otherId) await assertNotBlocked(userId, otherId);
@@ -302,6 +303,20 @@ export async function sendMessage(
       },
       { session },
     ).exec();
+
+    if (current.context.type === "booking") {
+      const booking = await BookingModel.findOne({
+        _id: current.context.refId,
+        clientId: userId,
+      }).select("applicationId").session(session).lean().exec();
+      if (booking?.applicationId) {
+        await ApplicationModel.updateOne(
+          { _id: booking.applicationId, status: trusted({ $in: ["submitted", "shortlisted"] }) },
+          { $set: { status: "in_negotiation" } },
+          { session },
+        ).exec();
+      }
+    }
 
     if (shouldCooldown) {
       await ChatAbuseQueueModel.create([{

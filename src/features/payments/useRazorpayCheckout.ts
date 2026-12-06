@@ -5,6 +5,7 @@ import type { MarketplaceApi } from "@/services/backend/types";
 const SCRIPT_SRC = "https://checkout.razorpay.com/v1/checkout.js";
 export const POLL_EVERY_MS = 2_000;
 export const POLL_FOR_MS = 60_000;
+export const UNCONFIRMED_MESSAGE = "Your payment is being confirmed — we'll email you within a few minutes.";
 
 interface CheckoutResponse {
   razorpay_payment_id: string;
@@ -80,7 +81,7 @@ export function useRazorpayCheckout(options: {
   /** Called once the booking has moved on, so other data can be reloaded. */
   onSettled?: () => void;
 }) {
-  const [state, setState] = useState<{ phase: CheckoutPhase; message: string }>({ phase: "idle", message: "" });
+  const [state, setState] = useState<{ phase: CheckoutPhase; message: string; failure: string }>({ phase: "idle", message: "", failure: "" });
   const latest = useRef(options);
   latest.current = options;
   const mounted = useRef(true);
@@ -91,8 +92,9 @@ export function useRazorpayCheckout(options: {
     return () => { mounted.current = false; };
   }, []);
 
-  const show = useCallback((phase: CheckoutPhase, message = "") => {
-    if (mounted.current) setState({ phase, message });
+  /** `failure` is Razorpay's own reason for the last declined attempt; it outlives the modal. */
+  const show = useCallback((phase: CheckoutPhase, message = "", failure = "") => {
+    if (mounted.current) setState({ phase, message, failure });
   }, []);
 
   const waitForConfirmation = useCallback(async () => {
@@ -114,7 +116,8 @@ export function useRazorpayCheckout(options: {
         return;
       }
     }
-    show("unconfirmed", "We're still confirming your payment. Please don't pay again. We'll notify you when it's done.");
+    // Never "failed": the payment can still land after the minute is up.
+    show("unconfirmed", UNCONFIRMED_MESSAGE);
   }, [show]);
 
   const pay = useCallback(async () => {
@@ -149,14 +152,14 @@ export function useRazorpayCheckout(options: {
           ondismiss: () => {
             if (paid) return;
             inFlight.current = false;
-            show("dismissed", failure || "Payment wasn't completed. You can try again.");
+            show("dismissed", failure || "Payment wasn't completed. You can try again.", failure);
           },
         },
       });
       // Checkout stays open after a failed attempt, so the person can try another way.
       checkout.on("payment.failed", (response) => {
         failure = response.error?.description || "That payment didn't go through.";
-        show("open", failure);
+        show("open", failure, failure);
       });
       show("open");
       checkout.open();
@@ -166,10 +169,12 @@ export function useRazorpayCheckout(options: {
     }
   }, [show, waitForConfirmation]);
 
-  const { phase, message } = state;
+  const { phase, message, failure } = state;
   return {
     phase,
     message,
+    /** Razorpay's reason when the last attempt was declined, otherwise empty. */
+    failure,
     pay,
     busy: phase === "starting" || phase === "open" || phase === "confirming",
     canRetry: phase === "dismissed" || phase === "error",

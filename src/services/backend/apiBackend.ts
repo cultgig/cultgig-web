@@ -1,4 +1,5 @@
 import { DomainError } from "../../domain/errors";
+import type { ApplicationDeclineReason } from "../../domain/gigs";
 import { MAINTENANCE_MESSAGE, UPLOADS_PAUSED_MESSAGE } from "../../domain/freeLimits";
 import { serviceStatus } from "../../lib/serviceStatus";
 import { currentLegalConsent } from "../../domain/legalVersions";
@@ -26,10 +27,14 @@ import type {
   BookingPage,
   ChatConversationListItem,
   ChatMessagePage,
+  ClientGigDetail,
+  ClientGigPage,
   ClientOnboardingInput,
   ClientOnboardingProgress,
   MarketplaceApi,
   MarketplaceSnapshot,
+  GigApplicantPage,
+  GigApplicantSort,
   OnboardingCompletion,
   OnboardingProgress,
   OpenGigFilters,
@@ -42,7 +47,7 @@ import type {
   SlugAvailability,
   UploadedMedia,
 } from "./types";
-import type { ChatMessage, MarketplaceRole, OnboardingState, UserSettings } from "../../types/marketplace";
+import type { ApplicationStatus, ChatMessage, MarketplaceRole, OnboardingState, UserSettings } from "../../types/marketplace";
 import { createApiAdmin } from "./adminApi";
 import { createRpcClient, postApi } from "./serverClient";
 
@@ -189,11 +194,6 @@ function toServerProfilePatch(patch: ArtistProfilePatch): Record<string, unknown
   return result;
 }
 
-function toServerGigInput(input: Parameters<MarketplaceApi["saveGig"]>[0]): Record<string, unknown> {
-  const { status: _status, ...draft } = input;
-  return draft;
-}
-
 export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBackendOptions): Backend {
   const rpc = createRpcClient({ baseUrl, getToken, fetch: fetcher });
   const fetcherImpl = fetcher ?? globalThis.fetch.bind(globalThis);
@@ -301,7 +301,7 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     saveArtistProfile: async (patch) => rpc("saveArtistProfile", toServerProfilePatch(patch)),
     checkSlug: async (slug) => rpc<SlugAvailability>("checkSlug", { slug }),
     searchArtists: async (input) => rpc("searchArtists", input),
-    getSearchFacets: async () => rpc("getSearchFacets", {}),
+    getSearchFacets: async (filters) => rpc("getSearchFacets", filters ?? {}),
     getPublicArtistProfile: (async (slug: string, more?: object) => rpc("getPublicArtistProfile", { slug, ...more })) as MarketplaceApi["getPublicArtistProfile"],
     getPublicArtist: async (slug, cursor) => {
       // Signed-out visitors take the cacheable address; the RPC action covers everything else.
@@ -358,13 +358,51 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc<{ saved: boolean }>("toggleSavedArtist", { artistProfileId, ...(saved === undefined ? {} : { saved }) })
     ).saved,
     listSavedArtists: async (cursor) => rpc("listSavedArtists", cursor ? { cursor } : {}),
-    saveGig: async (input, options) => rpc("saveGig", {
-      input: toServerGigInput(input),
-      options,
+    saveGig: async (input, options) => {
+      const duration = Number.parseFloat(input.durationSummary);
+      const patch = {
+        title: input.title,
+        description: input.description,
+        category: input.category,
+        city: input.city,
+        venueType: input.venueType ?? "indoor",
+        eventDate: input.eventDate,
+        startTime: input.startTime,
+        ...(Number.isFinite(duration) ? { durationHours: Math.max(1, Math.min(24, Math.round(duration))) } : {}),
+        ...(input.budgetMinInr == null ? {} : { budgetMinPaise: Math.round(input.budgetMinInr * 100) }),
+        ...(input.budgetMaxInr == null ? {} : { budgetMaxPaise: Math.round(input.budgetMaxInr * 100) }),
+        headcount: input.headcount ?? input.artistsNeeded,
+      };
+      const saved = await rpc<{ id: string }>("saveGig", {
+        ...(options.gigId ? { gigId: options.gigId } : {}),
+        patch,
+      });
+      if (options.publish) await rpc("publishGig", { gigId: saved.id });
+      const viewer = latestSnapshot?.viewer;
+      const timestamp = new Date().toISOString();
+      return {
+        ...input,
+        id: saved.id,
+        isSample: false,
+        clientId: viewer?.id ?? "",
+        clientDisplayName: viewer?.displayName ?? "Client",
+        clientType: latestSnapshot?.myClientProfile?.accountType ?? "individual",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+    },
+    saveGigDraft: async (patch, gigId) => rpc("saveGig", {
+      ...(gigId ? { gigId } : {}),
+      patch,
     }),
+    publishGig: async (gigId) => rpc("publishGig", { gigId }),
     setGigStatus: async (gigId, status) => {
       await rpc("setGigStatus", { gigId, status });
     },
+    listMyGigs: async (filters = {}) => rpc<ClientGigPage>("listMyGigs", filters),
+    getMyGig: async (gigId) => rpc<ClientGigDetail>("getMyGig", { gigId }),
+    listGigApplicants: async (filters: { gigId: string; status?: ApplicationStatus; sort?: GigApplicantSort; cursor?: string }) =>
+      rpc<GigApplicantPage>("listGigApplicants", filters),
     listOpenGigs: async (filters: OpenGigFilters = {}) => rpc<OpenGigPage>("listOpenGigs", filters),
     getGig: async (gigId) => rpc<ArtistGig>("getGig", { gigId }),
     saveOpenGig: async (gigId) => rpc("saveOpenGig", { gigId }),
@@ -375,8 +413,8 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     withdrawApplication: async (applicationId) => {
       await rpc("withdrawApplication", { applicationId });
     },
-    setApplicationStatus: async (applicationId, status) => {
-      await rpc("setApplicationStatus", { applicationId, status });
+    setApplicationStatus: async (applicationId, status, reason?: ApplicationDeclineReason) => {
+      await rpc("setApplicationStatus", { applicationId, status, ...(reason ? { reason } : {}) });
     },
     openApplicationConversation: async (applicationId) => rpc("openApplicationConversation", { applicationId }),
     listConversations: async () => rpc<ChatConversationListItem[]>("listConversations", {}),
@@ -385,7 +423,7 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       ...(afterCursor ? { afterCursor } : {}),
       ...(limit ? { limit } : {}),
     }),
-    listMyInquiries: async () => rpc<ArtistInquiry[]>("listMyInquiries", {}),
+    listMyInquiries: (async (as?: "client") => rpc("listMyInquiries", as ? { as } : { as: "artist" })) as MarketplaceApi["listMyInquiries"],
     respondToInquiry: async (input: InquiryResponseInput) => rpc<InquiryResponseResult>("respondToInquiry", input),
     createInquiry: async (params) => rpc("createInquiry", params),
     sendMessage: async (conversationId, body, attachments = []) => rpc<ChatMessage>("sendMessage", {
@@ -407,11 +445,11 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
         validityHours: draft.validityHours ?? 72,
       });
     },
-    respondToProposal: async (_conversationId, proposalId, expectedVersion, response) => {
+    respondToProposal: async (_conversationId, proposalId, expectedVersion, response, reason) => {
       if (response === "accept") {
         return rpc<string>("acceptOffer", { offerId: proposalId, version: expectedVersion });
       }
-      await rpc("declineOffer", { offerId: proposalId, version: expectedVersion });
+      await rpc("declineOffer", { offerId: proposalId, version: expectedVersion, ...(reason?.trim() ? { reason: reason.trim() } : {}) });
       return null;
     },
     withdrawProposal: async (_conversationId, proposalId) => {
@@ -437,6 +475,7 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     respondToDispute: async (input) => rpc("respondToDispute", input),
     getEarningsSummary: async () => rpc("getEarningsSummary", {}),
     listEarnings: async (filters = {}) => rpc("listEarnings", filters),
+    getPaymentReceipt: async (bookingId) => rpc("getPaymentReceipt", { bookingId }),
     getCommissionStatement: async (bookingId) => rpc("getCommissionStatement", { bookingId }),
     getPayoutSettings: async () => rpc("getPayoutSettings", {}),
     savePayoutMethod: async (method) => rpc("savePayoutMethod", { method }),

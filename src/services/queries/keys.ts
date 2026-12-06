@@ -4,6 +4,7 @@ export const queryKeys = {
   searchArtists: (input: SearchArtistsInput) => ["marketplace", "search-artists", input] as const,
   artistProfile: (slug: string) => ["marketplace", "artist-profile", slug] as const,
   savedArtists: (userId: string | null) => ["marketplace", "saved-artists", userId] as const,
+  clientInbox: (userId: string | null) => ["marketplace", "client-inbox", userId] as const,
   artist: (slug: string) => ["marketplace", "artist", slug] as const,
   snapshot: (userId: string | null) => ["marketplace", "snapshot", userId] as const,
   booking: (userId: string | null, bookingId: string) => ["marketplace", "booking", userId, bookingId] as const,

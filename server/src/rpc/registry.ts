@@ -3,14 +3,23 @@ import { listSavedArtists, listSavedArtistsInput, toggleSavedArtist, toggleSaved
 import { Types } from "mongoose";
 import { z } from "zod";
 import { ONBOARDING_CATEGORIES } from "../../../src/domain/onboardingQuestions";
+import { createGigPatchSchema } from "../../../src/domain/gigPosting";
 import { INQUIRY_DECLINE_REASON_KEYS } from "../../../src/domain/inquiries";
+import { APPLICATION_DECLINE_REASON_KEYS } from "../../../src/domain/gigs";
 import { DomainError } from "../lib/errors";
-import { applyToGig, listMyApplications, withdrawApplication } from "../modules/applications/actions";
-import { createInquiry, listMyInquiries, respondToInquiry } from "../modules/inquiries/actions";
+import {
+  applyToGig,
+  listMyApplications,
+  openApplicationConversation as openClientApplicationConversation,
+  setApplicationStatus as updateApplicationStatus,
+  withdrawApplication,
+} from "../modules/applications/actions";
+import { createInquiry, listMyInquiries, listMyInquiriesAsClient, respondToInquiry } from "../modules/inquiries/actions";
 import { markEventCompleted, markEventStarted, reportProblem, transitionBooking } from "../modules/bookings/actions";
 import { getBooking, listMyBookings } from "../modules/bookings/queries";
 import type { RazorpayGateway } from "../modules/payments/gateway";
 import { createPaymentOrder } from "../modules/payments/orders";
+import { getPaymentReceipt } from "../modules/payments/receipt";
 import {
   acceptOffer,
   declineOffer,
@@ -39,9 +48,16 @@ import {
 } from "../modules/availability/actions";
 import {
   getGig,
+  getMyGig,
   listOpenGigs,
+  listMyGigs,
+  listGigApplicants,
   listSavedGigs,
+  deleteClientGig,
+  publishGig,
+  saveClientGig,
   saveGig as saveGigForArtist,
+  setClientGigStatus,
   unsaveGig,
 } from "../modules/gigs/actions";
 import {
@@ -210,6 +226,7 @@ const createInquiryInput = actionObject({
     duration: text(80).default(""),
     requirements: text(1_000).default(""),
     estimatedBudgetInr: z.number().int().min(0).max(10_000_000).nullable().default(null),
+    budgetMinInr: z.number().int().min(0).max(10_000_000).nullable().default(null),
   }),
   message: requiredText(2_000),
 });
@@ -304,39 +321,10 @@ const getMessagesInput = actionObject({
   limit: z.number().int().min(1).max(50).default(50),
 });
 
-const gigDraftInput = actionObject({
-  title: text(160),
-  category: text(80),
-  eventType: text(80),
-  description: text(4_000),
-  eventDate: z.string().date(),
-  startTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
-  endTime: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/),
-  city: text(80),
-  venueArea: text(120),
-  workingMode: z.enum(["on_site", "remote"]),
-  artistsNeeded: z.number().int().min(1).max(100),
-  durationSummary: text(160),
-  requirements: text(2_000),
-  deliverables: text(2_000),
-  specialInstructions: text(2_000),
-  references: text(2_000),
-  equipmentAndSpaceNotes: text(2_000),
-  budgetMode: z.enum(["fixed", "range", "open_to_quotes"]),
-  budgetMinInr: z.number().min(0).max(10_000_000).nullable(),
-  budgetMaxInr: z.number().min(0).max(10_000_000).nullable(),
-  travelCovered: z.boolean(),
-  applicationDeadline: text(40),
-  experiencePreference: text(120),
-  locationPreference: text(120),
+const saveGigInput = actionObject({
+  gigId: objectId.optional(),
+  patch: createGigPatchSchema(new Date(), true),
 });
-const saveGigInput = z.union([
-  actionObject({ gigId: objectId }),
-  actionObject({
-    input: gigDraftInput,
-    options: actionObject({ gigId: objectId.optional(), publish: z.boolean() }),
-  }),
-]);
 
 const applicationInput = actionObject({
   gigId: objectId,
@@ -572,10 +560,13 @@ const actions = [
   defineAction({
     name: "getSearchFacets",
     roles: ["public"],
-    input: emptyInput,
+    input: actionObject({
+      category: z.enum(ONBOARDING_CATEGORIES).optional(),
+      city: text(80).optional(),
+    }),
     anonymousLimitPerMinute: 30,
-    async handler() {
-      return getSearchFacets();
+    async handler(_context, input) {
+      return getSearchFacets(input);
     },
   }),
   defineAction({
@@ -611,6 +602,38 @@ const actions = [
     input: actionObject({ gigId: objectId }),
     async handler(context, input) {
       return getGig(requireUser(context), input.gigId);
+    },
+  }),
+  defineAction({
+    name: "listMyGigs",
+    roles: ["client"],
+    input: actionObject({
+      status: z.enum(["draft", "open", "paused", "filled", "closed"]).optional(),
+      cursor: z.string().max(200).optional(),
+    }),
+    async handler(context, input) {
+      return listMyGigs(requireUser(context), input);
+    },
+  }),
+  defineAction({
+    name: "getMyGig",
+    roles: ["client"],
+    input: actionObject({ gigId: objectId }),
+    async handler(context, input) {
+      return getMyGig(requireUser(context), input.gigId);
+    },
+  }),
+  defineAction({
+    name: "listGigApplicants",
+    roles: ["client"],
+    input: actionObject({
+      gigId: objectId,
+      status: applicationStatus.optional(),
+      sort: z.enum(["best_match", "lowest_quote", "highest_rating", "newest"]).optional(),
+      cursor: z.string().max(200).optional(),
+    }),
+    async handler(context, input) {
+      return listGigApplicants(requireUser(context), input);
     },
   }),
   defineAction({
@@ -1368,23 +1391,37 @@ const actions = [
   }),
   defineAction({
     name: "saveGig",
-    roles: ["artist", "client"],
+    roles: ["client"],
     input: saveGigInput,
     async handler(context, input) {
-      const user = requireUser(context);
-      if ("gigId" in input) return saveGigForArtist(user, input.gigId);
-      if (input.options.gigId) await assertOwnsGig(input.options.gigId, user);
-      return unavailable();
+      return saveClientGig(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "publishGig",
+    roles: ["client"],
+    input: actionObject({ gigId: objectId }),
+    async handler(context, input) {
+      return publishGig(requireUser(context), input.gigId);
     },
     write: true,
   }),
   defineAction({
     name: "setGigStatus",
     roles: ["client"],
-    input: actionObject({ gigId: objectId, status: z.enum(["draft", "open", "paused", "filled", "closed"]) }),
+    input: actionObject({ gigId: objectId, status: z.enum(["paused", "open", "closed"]) }),
     async handler(context, input) {
-      await assertOwnsGig(input.gigId, requireUser(context));
-      return unavailable();
+      return setClientGigStatus(requireUser(context), input.gigId, input.status);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "deleteGig",
+    roles: ["client"],
+    input: actionObject({ gigId: objectId }),
+    async handler(context, input) {
+      return deleteClientGig(requireUser(context), input.gigId);
     },
     write: true,
   }),
@@ -1417,25 +1454,26 @@ const actions = [
   defineAction({
     name: "setApplicationStatus",
     roles: ["client"],
-    input: actionObject({ applicationId: objectId, status: z.enum(["shortlisted", "declined"]) }),
+    input: actionObject({
+      applicationId: objectId,
+      status: z.enum(["shortlisted", "declined"]),
+      reason: z.enum(APPLICATION_DECLINE_REASON_KEYS).optional(),
+    }).superRefine((input, context) => {
+      if (input.status === "declined" && !input.reason) {
+        context.addIssue({ code: "custom", path: ["reason"], message: "Choose a reason before declining." });
+      }
+    }),
     async handler(context, input) {
-      const user = requireUser(context);
-      const application = await ApplicationModel.findById(input.applicationId).lean().exec();
-      if (!application) notFound();
-      const gig = await GigModel.findById(application.gigId).lean().exec();
-      if (!gig) notFound();
-      assertOwns({ ownerUserId: gig.clientId }, user);
-      return unavailable();
+      return updateApplicationStatus(requireUser(context), input.applicationId, input.status, input.reason);
     },
     write: true,
   }),
   defineAction({
     name: "openApplicationConversation",
-    roles: ["artist", "client"],
+    roles: ["client"],
     input: actionObject({ applicationId: objectId }),
     async handler(context, input) {
-      await assertOwnsApplication(input.applicationId, requireUser(context));
-      return unavailable();
+      return openClientApplicationConversation(requireUser(context), input.applicationId);
     },
     write: true,
   }),
@@ -1450,10 +1488,14 @@ const actions = [
   }),
   defineAction({
     name: "listMyInquiries",
-    roles: ["artist"],
-    input: emptyInput,
-    async handler(context) {
-      return listMyInquiries(requireUser(context));
+    roles: ["artist", "client"],
+    // One name for both roles. `as` picks the side; without it the active role does.
+    input: actionObject({ as: z.enum(["artist", "client"]).optional() }),
+    async handler(context, input) {
+      const user = requireUser(context);
+      const side = input.as ?? (user.activeRole === "client" && user.roles.includes("client") ? "client" : user.roles.includes("artist") ? "artist" : "client");
+      if (!user.roles.includes(side)) throw new DomainError("forbidden", "Your account doesn't have access to this view.");
+      return side === "client" ? listMyInquiriesAsClient(user) : listMyInquiries(user);
     },
   }),
   defineAction({
@@ -1615,6 +1657,14 @@ const actions = [
       return createPaymentOrder(requireUser(context), input.bookingId, context.paymentGateway);
     },
     write: true,
+  }),
+  defineAction({
+    name: "getPaymentReceipt",
+    roles: ["client"],
+    input: actionObject({ bookingId: objectId }),
+    async handler(context, input) {
+      return getPaymentReceipt(requireUser(context), input.bookingId);
+    },
   }),
   defineAction({
     name: "listNotifications",
@@ -1780,6 +1830,8 @@ export const explicitlyDeferred = [
   "verifyPayment",
   "resetDemoData",
   "subscribe",
+  // Frontend convenience adapter that calls the `saveGig` RPC action.
+  "saveGigDraft",
 ] as const;
 
 export function isActionAllowed(action: RpcAction, user: AuthenticatedUser | null): boolean {

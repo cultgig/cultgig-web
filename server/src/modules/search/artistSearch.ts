@@ -268,7 +268,47 @@ async function loadFacets(): Promise<SearchFacets> {
 }
 
 /** Counts change slowly and a screen asks on every visit, so one read serves everyone for ten minutes. */
-export function getSearchFacets(now = Date.now()): Promise<SearchFacets> {
+export async function getSearchFacets(
+  filters: { category?: SearchFacets["categories"][number]["slug"]; city?: string } = {},
+  now = Date.now(),
+): Promise<SearchFacets> {
+  if (filters.category || filters.city) {
+    const match: Record<string, unknown> = { status: "published", minServicePricePaise: trusted({ $gte: 0 }) };
+    if (filters.category) match.$or = [
+      { primaryCategory: filters.category },
+      { secondaryCategories: filters.category },
+    ];
+    if (filters.city) {
+      match.$and = [
+        ...(Array.isArray(match.$or) ? [{ $or: match.$or as Record<string, unknown>[] }] : []),
+        { $or: [{ city: filters.city }, { serviceCities: filters.city }] },
+      ];
+      delete match.$or;
+    }
+    const prices = await ArtistProfileModel.find(match)
+      .select("minServicePricePaise maxServicePricePaise")
+      .limit(5_000)
+      .lean()
+      .exec();
+    const values = prices
+      .map((artist) => artist.minServicePricePaise)
+      .filter((price): price is number => typeof price === "number")
+      .sort((left, right) => left - right);
+    const p25Paise = values.length ? values[Math.floor((values.length - 1) * 0.25)]! : undefined;
+    const minPaise = values[0];
+    const maxPaise = prices.reduce((maximum, artist) =>
+      typeof artist.maxServicePricePaise === "number" ? Math.max(maximum, artist.maxServicePricePaise) : maximum,
+    0);
+    const general = await getSearchFacets({}, now);
+    return {
+      ...general,
+      priceRange: minPaise === undefined ? null : { minPaise, maxPaise, ...(p25Paise === undefined ? {} : { p25Paise }) },
+      priceRangeScope: {
+        ...(filters.category ? { category: filters.category } : {}),
+        ...(filters.city ? { city: filters.city } : {}),
+      },
+    };
+  }
   if (!facetsCache || facetsCache.expiresAt <= now) {
     const value = loadFacets();
     facetsCache = { value, expiresAt: now + FACETS_TTL_MS };

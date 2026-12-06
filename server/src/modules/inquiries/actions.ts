@@ -39,6 +39,9 @@ const DATE_PROBLEMS = {
   fully_booked: "The artist is fully booked on this date.",
 } as const;
 
+import { CARD_PROJECTION, toCard } from "../search/artistSearch";
+import type { ClientInquiry } from "../../../../src/domain/inquiries";
+
 interface CreateInquiryInput {
   artistProfileId: string;
   inquiry: InquiryDetails;
@@ -155,6 +158,12 @@ export async function createInquiry(user: AuthenticatedUser, input: CreateInquir
     && (!Number.isFinite(content.estimatedBudgetInr) || content.estimatedBudgetInr < 0 || content.estimatedBudgetInr > 10_000_000)) {
     throw new DomainError("invalid_input", "Enter a valid estimated budget.");
   }
+  const budgetMinInr = (content as { budgetMinInr?: number | null }).budgetMinInr ?? null;
+  if (budgetMinInr !== null
+    && (!Number.isFinite(budgetMinInr) || budgetMinInr < 0 || budgetMinInr > 10_000_000
+      || (content.estimatedBudgetInr !== null && budgetMinInr > content.estimatedBudgetInr))) {
+    throw new DomainError("invalid_input", "The lowest budget can't be above the highest.");
+  }
   if (content.eventTime && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(content.eventTime)) {
     throw new DomainError("invalid_input", "Choose a valid event start time.");
   }
@@ -217,6 +226,7 @@ export async function createInquiry(user: AuthenticatedUser, input: CreateInquir
         duration: content.duration.trim(),
         requirements: content.requirements.trim(),
         ...(budgetPaise === undefined ? {} : { budgetPaise }),
+        ...(budgetMinInr === null ? {} : { budgetMinPaise: Math.round(budgetMinInr * 100) }),
         message: maskedMessage.body,
         status: "open",
         expiresAt,
@@ -292,6 +302,46 @@ export async function listMyInquiries(user: AuthenticatedUser, now = new Date())
       message: inquiry.message,
       createdAt: inquiry.createdAt.toISOString(),
       expiresAt: inquiry.expiresAt.toISOString(),
+    }];
+  });
+}
+
+/** The caller's own inquiries, newest first, each with the artist's public card. */
+export async function listMyInquiriesAsClient(user: AuthenticatedUser, now = new Date()): Promise<ClientInquiry[]> {
+  const inquiries = await InquiryModel.find({ clientId: new Types.ObjectId(user.id) })
+    .sort({ createdAt: -1, _id: -1 })
+    .limit(100)
+    .lean()
+    .exec();
+  if (!inquiries.length) return [];
+  const [profiles, bookings] = await Promise.all([
+    ArtistProfileModel.find({ _id: trusted({ $in: [...new Set(inquiries.map((inquiry) => String(inquiry.artistId)))].map((id) => new Types.ObjectId(id)) }) })
+      .select(CARD_PROJECTION)
+      .lean()
+      .exec(),
+    BookingModel.find({ inquiryId: trusted({ $in: inquiries.map((inquiry) => inquiry._id) }) }).select("_id inquiryId").lean().exec(),
+  ]);
+  // An inquiry's conversation moves to its booking once the artist sends an offer.
+  const bookingByInquiry = new Map(bookings.map((booking) => [String(booking.inquiryId), booking._id]));
+  const refs = inquiries.map((inquiry) => bookingByInquiry.get(String(inquiry._id)) ?? inquiry._id);
+  const conversations = await ConversationModel.find({ "context.refId": trusted({ $in: refs }) }).select("_id context.refId").lean().exec();
+  const cards = new Map(profiles.map((profile: Record<string, any>) => [String(profile._id), toCard(profile, undefined)]));
+  const byRef = new Map(conversations.map((conversation) => [String(conversation.context.refId), String(conversation._id)]));
+  const conversationIds = new Map(inquiries.map((inquiry) => [String(inquiry._id), byRef.get(String(bookingByInquiry.get(String(inquiry._id)) ?? inquiry._id))]));
+  return inquiries.flatMap((inquiry): ClientInquiry[] => {
+    const artist = cards.get(String(inquiry.artistId));
+    const conversationId = conversationIds.get(String(inquiry._id));
+    if (!artist || !conversationId) return [];
+    return [{
+      id: String(inquiry._id),
+      conversationId,
+      status: inquiry.status === "open" && inquiry.expiresAt.valueOf() <= now.valueOf() ? "expired" : inquiry.status,
+      eventTitle: inquiry.eventTitle,
+      eventDate: inquiry.eventDate,
+      city: inquiry.city,
+      createdAt: inquiry.createdAt.toISOString(),
+      expiresAt: inquiry.expiresAt.toISOString(),
+      artist,
     }];
   });
 }

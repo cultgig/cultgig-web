@@ -61,7 +61,7 @@ describe("dashboard and account", () => {
       await ReviewModel.create({ bookingId: offered._id, artistId: pair.artist._id, clientId: pair.client._id, rating: 5, text: "Great" });
       await GigModel.create({
         clientId: pair.client._id, title: `Gig ${index}`, category: "music-and-bands", description: "A live set for a family function.",
-        city: "Mumbai", venueType: "private", eventDate: soon(24 * 30).toISOString().slice(0, 10), startTime: "18:00", durationHours: 2,
+        city: "Mumbai", venueType: "indoor", eventDate: soon(24 * 30).toISOString().slice(0, 10), startTime: "18:00", durationHours: 2,
         budgetMinPaise: 100_000, budgetMaxPaise: 200_000, status: "open", expiresAt: soon(24 * 10),
       });
     }

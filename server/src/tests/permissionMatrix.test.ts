@@ -23,15 +23,15 @@ const ACCESS = {
   artistOrClient: [
     "acceptOffer", "blockConversation", "cancelBooking", "cancelMedia", "confirmMedia", "declineOffer",
     "getApplication", "getBooking", "getConversationMessages", "getMessages", "listConversations",
-    "listMyBookings", "markConversationRead", "openApplicationConversation", "openDispute", "reportProblem",
-    "respondToDispute", "respondToProposal", "saveGig", "sendMessage", "sendOffer", "sendProposal",
+    "listMyBookings", "listMyInquiries", "markConversationRead", "openDispute", "reportProblem",
+    "respondToDispute", "respondToProposal", "sendMessage", "sendOffer", "sendProposal",
     "transitionBooking", "withdrawOffer", "withdrawProposal",
   ],
   artist: [
     "addPortfolioItem", "applyToGig", "blockDates", "blockUser", "checkSlug", "completeOnboarding",
     "createService", "deleteService", "getArtistDashboard", "getArtistProfile", "getCommissionStatement",
     "getEarningsSummary", "getGig", "getMyArtistProfile", "getMyAvailability", "getOnboarding", "getPayout",
-    "getPayoutSettings", "getService", "listEarnings", "listMyApplications", "listMyInquiries",
+    "getPayoutSettings", "getService", "listEarnings", "listMyApplications",
     "listMyPortfolio", "listMyReviews", "listMyServices", "listOpenGigs", "listSavedGigs",
     "markEventCompleted", "markEventStarted", "publishProfile", "removePortfolioItem", "reorderPortfolio",
     "replyToReview", "reportReview", "respondToInquiry", "saveArtistOnboarding", "saveArtistProfile",
@@ -40,7 +40,9 @@ const ACCESS = {
     "unsaveGig", "updateArtistProfile", "updatePortfolioItem", "updateService", "withdrawApplication",
   ],
   client: [
-    "createInquiry", "createPaymentOrder", "getClientOnboarding", "listSavedArtists", "saveClientOnboarding", "setApplicationStatus", "setGigStatus",
+    "createInquiry", "createPaymentOrder", "getPaymentReceipt", "deleteGig", "getClientOnboarding", "getMyGig", "listGigApplicants",
+    "listMyGigs", "listSavedArtists", "openApplicationConversation", "publishGig", "saveClientOnboarding", "saveGig",
+    "setApplicationStatus", "setGigStatus",
     "submitReview", "toggleSavedArtist",
   ],
   admin: [

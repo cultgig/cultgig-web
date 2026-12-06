@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeRefund } from "./cancellation";
+import { computeRefund, CANCELLATION_SUMMARY } from "./cancellation";
 import { computeBookingFees } from "./fees";
 
 const fees = computeBookingFees(1_000_000);
@@ -38,5 +38,16 @@ describe("computeRefund", () => {
       clientFeeRefundPaise: fees.clientFeePaise,
       artistStrike: true,
     });
+  });
+});
+
+describe("computeRefund input checks", () => {
+  it("rejects dates it can't read", () => {
+    expect(() => computeRefund({ cancelledBy: "client", eventStartsAt: "nope", now, fees })).toThrow();
+    expect(() => computeRefund({ cancelledBy: "client", eventStartsAt: now, now: "nope", fees })).toThrow();
+  });
+
+  it("describes the same three tiers that checkout shows", () => {
+    expect(CANCELLATION_SUMMARY).toMatch(/7 or more days.*full refund/);
   });
 });

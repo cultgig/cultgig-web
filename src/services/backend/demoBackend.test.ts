@@ -234,6 +234,30 @@ describe("booking lifecycle", () => {
 });
 
 describe("gigs and applications", () => {
+  it("validates and publishes client drafts through the gig posting schema", async () => {
+    const b = makeBackend();
+    await b.auth.signInAsDemoUser!("demo-client-zoe");
+    const patch = {
+      title: "Four-piece band for a product launch",
+      description: "An upbeat live set for our product launch, with a short soundcheck before guests arrive.",
+      category: "music-and-bands",
+      city: "Mumbai",
+      venueType: "indoor",
+      eventDate: day(20),
+      startTime: "19:00",
+      durationHours: 3,
+      budgetMinPaise: 3_000_000,
+      budgetMaxPaise: 5_000_000,
+    } as const;
+
+    await expect(b.market.saveGigDraft({ ...patch, description: "Contact us at hello@example.com for details about the event." }))
+      .rejects.toMatchObject({ code: "invalid_input" });
+    const saved = await b.market.saveGigDraft(patch);
+    expect((await b.market.snapshot()).gigs.find((gig) => gig.id === saved.id)?.status).toBe("draft");
+    await b.market.publishGig(saved.id);
+    expect((await b.market.snapshot()).gigs.find((gig) => gig.id === saved.id)?.status).toBe("open");
+  });
+
   it("validates before publishing and supports the gig status lifecycle", async () => {
     const b = makeBackend();
     await b.auth.signInAsDemoUser!("demo-client-zoe");
@@ -243,7 +267,6 @@ describe("gigs and applications", () => {
     const gig = await b.market.saveGig(gigInput(), { gigId: draftGig.id, publish: true });
     expect(gig.status).toBe("open");
     await b.market.setGigStatus(gig.id, "paused");
-    await expect(b.market.setGigStatus(gig.id, "filled")).rejects.toMatchObject({ code: "invalid_transition" });
     await b.market.setGigStatus(gig.id, "open");
     await b.market.setGigStatus(gig.id, "closed");
   });
@@ -266,7 +289,9 @@ describe("gigs and applications", () => {
     const thread = snap.conversations.find((c) => c.id === conversationId)!;
     expect(thread.proposals).toHaveLength(1);
     expect(thread.proposals[0]).toMatchObject({ version: 1, amountPaise: 4_000_000, proposedByUserId: "demo-artist-rhea" });
-    expect(snap.applications.find((a) => a.id === app.id)?.status).toBe("in_negotiation");
+    await b.market.sendMessage(conversationId, "Thanks for applying. Could you share a revised quote?");
+    const updated = await b.market.snapshot();
+    expect(updated.applications.find((a) => a.id === app.id)?.status).toBe("in_negotiation");
   });
 
   it("opens a thread on apply, lists the application and closes the offer on withdrawal", async () => {

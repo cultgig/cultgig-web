@@ -1,7 +1,11 @@
 import type { ChecklistItem, NextAction } from "../../domain/dashboard";
 import type { AdminApi } from "./adminTypes";
+import type { ClientInquiry } from "../../domain/inquiries";
 import type { Page as ProfilePage, PortfolioCursor, PublicArtistProfileDto, PublicPortfolioItem, PublicReview, SavedArtistsPage } from "../../domain/publicProfile";
 import type { SearchArtistsInput, SearchArtistsResult, SearchFacets } from "../../domain/artistSearch";
+import type { ArtistCardDto } from "../../domain/artistSearch";
+import type { ApplicationDeclineReason } from "../../domain/gigs";
+import type { GigPostingPatch } from "../../domain/gigPosting";
 import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
 import type { BookingActionFlags } from "../../domain/bookings";
@@ -419,6 +423,52 @@ export interface ApplicationPage {
   counts: Record<ApplicationStatus, number>;
 }
 
+export interface ClientGigCounts {
+  draft: number;
+  open: number;
+  paused: number;
+  filled: number;
+  closed: number;
+}
+
+export interface ClientGigListItem {
+  gig: EventGig;
+  applicationCount: number;
+  newApplicationCount: number;
+  shortlistedCount: number;
+}
+
+export interface ClientGigPage {
+  items: ClientGigListItem[];
+  counts: ClientGigCounts;
+  nextCursor: string | null;
+}
+
+export interface ClientGigDetail {
+  gig: EventGig;
+  applicantSummary: {
+    total: number;
+    byStatus: Record<ApplicationStatus, number>;
+  };
+}
+
+export type GigApplicantSort = "best_match" | "lowest_quote" | "highest_rating" | "newest";
+export interface GigApplicant {
+  applicationId: string;
+  status: ApplicationStatus;
+  quotePaise: number;
+  coverNote: string;
+  submittedAt: string;
+  artist: ArtistCardDto;
+  portfolioPreview: { publicId: string; title: string } | null;
+  matchReasons: string[];
+}
+
+export interface GigApplicantPage {
+  items: GigApplicant[];
+  nextCursor: string | null;
+}
+
 export interface ArtistInquiry {
   id: string;
   conversationId: string;
@@ -536,6 +586,23 @@ export interface PaymentOrder {
   currency: "INR";
   /** Razorpay's public key id. */
   keyId: string;
+}
+
+export interface PaymentReceipt {
+  receiptNumber: string;
+  bookingId: string;
+  /** When the money was captured (ISO). */
+  paidAt: string;
+  clientName: string;
+  artistName: string;
+  eventTitle: string;
+  eventDate: string;
+  city: string;
+  agreedPaise: number;
+  serviceFeePaise: number;
+  totalPaise: number;
+  razorpayPaymentId: string;
+  refunds: Array<{ amountPaise: number; status: "pending" | "processed" | "failed"; reason: string; at: string }>;
 }
 
 export interface PaymentVerification {
@@ -659,7 +726,7 @@ export interface MarketplaceApi {
   /** Server-side, cursor-paginated artist discovery. Returns public cards only. */
   searchArtists(input: SearchArtistsInput): Promise<SearchArtistsResult>;
   /** Category counts, top cities and the price range for the filters. Cached on the server. */
-  getSearchFacets(): Promise<SearchFacets>;
+  getSearchFacets(filters?: { category?: CategorySlug; city?: string }): Promise<SearchFacets>;
   listMyServices(): Promise<ManagedService[]>;
   createService(input: ServiceInput): Promise<ManagedService>;
   updateService(serviceId: string, patch: Partial<ServiceInput>): Promise<ManagedService>;
@@ -686,7 +753,17 @@ export interface MarketplaceApi {
 
   // Gigs
   saveGig(input: GigDraftInput, options: { gigId?: string; publish: boolean }): Promise<EventGig>;
-  setGigStatus(gigId: string, status: GigStatus): Promise<void>;
+  saveGigDraft(patch: GigPostingPatch, gigId?: string): Promise<{ id: string }>;
+  publishGig(gigId: string): Promise<{ id: string }>;
+  setGigStatus(gigId: string, status: Extract<GigStatus, "paused" | "open" | "closed">): Promise<void>;
+  listMyGigs(filters?: { status?: GigStatus; cursor?: string }): Promise<ClientGigPage>;
+  getMyGig(gigId: string): Promise<ClientGigDetail>;
+  listGigApplicants(filters: {
+    gigId: string;
+    status?: ApplicationStatus;
+    sort?: GigApplicantSort;
+    cursor?: string;
+  }): Promise<GigApplicantPage>;
   listOpenGigs(filters?: OpenGigFilters): Promise<OpenGigPage>;
   getGig(gigId: string): Promise<ArtistGig>;
   saveOpenGig(gigId: string): Promise<{ saved: true }>;
@@ -697,13 +774,19 @@ export interface MarketplaceApi {
   applyToGig(input: ApplicationInput): Promise<GigApplication>;
   withdrawApplication(applicationId: string): Promise<void>;
   listMyApplications(filters?: { status?: ApplicationStatus; cursor?: string }): Promise<ApplicationPage>;
-  setApplicationStatus(applicationId: string, status: Extract<ApplicationStatus, "shortlisted" | "declined">): Promise<void>;
+  setApplicationStatus(
+    applicationId: string,
+    status: Extract<ApplicationStatus, "shortlisted" | "declined">,
+    reason?: ApplicationDeclineReason,
+  ): Promise<void>;
   openApplicationConversation(applicationId: string): Promise<string>;
 
   // Conversations & proposals
   listConversations(): Promise<ChatConversationListItem[]>;
   getMessages(conversationId: string, afterCursor?: string, limit?: number): Promise<ChatMessagePage>;
+  /** The inquiries sent to the artist. Pass `"client"` for the ones the client sent. */
   listMyInquiries(): Promise<ArtistInquiry[]>;
+  listMyInquiries(as: "client"): Promise<ClientInquiry[]>;
   respondToInquiry(input: InquiryResponseInput): Promise<InquiryResponseResult>;
   createInquiry(params: { artistProfileId: string; inquiry: InquiryDetails; message: string }): Promise<string>;
   sendMessage(
@@ -714,7 +797,7 @@ export interface MarketplaceApi {
   markConversationRead(conversationId: string): Promise<void>;
   blockConversation(conversationId: string): Promise<void>;
   sendProposal(conversationId: string, draft: ProposalDraft): Promise<void>;
-  respondToProposal(conversationId: string, proposalId: string, expectedVersion: number, response: ProposalResponse): Promise<string | null>;
+  respondToProposal(conversationId: string, proposalId: string, expectedVersion: number, response: ProposalResponse, reason?: string): Promise<string | null>;
   withdrawProposal(conversationId: string, proposalId: string): Promise<void>;
 
   // Bookings & payments
@@ -734,6 +817,8 @@ export interface MarketplaceApi {
   confirmBookingWithoutPayment(bookingId: string): Promise<void>;
   /** The server works out the amount; production confirmation then arrives by webhook. */
   createPaymentOrder(bookingId: string): Promise<PaymentOrder>;
+  /** The signed-in client's own receipt; amounts come from the booking's fee snapshot. */
+  getPaymentReceipt(bookingId: string): Promise<PaymentReceipt>;
   /** Checks a checkout response and reports where the booking stands. Changes nothing. */
   verifyPayment(response: { orderId: string; paymentId: string; signature: string }): Promise<PaymentVerification>;
 

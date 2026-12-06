@@ -16,6 +16,7 @@ import { demoDashboard } from "./demoDashboard";
 import { normaliseContactPhone } from "@/domain/phone";
 import { assertRating, canWriteReply, publicReviewText, REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_PAGE_SIZE, REVIEW_TEXT_MAX } from "@/domain/reviews";
 import type { MyReview, ReviewCursor } from "./types";
+import type { ClientInquiry } from "@/domain/inquiries";
 import type { PortfolioItem, Review } from "@/types/marketplace";
 import {
   MAX_SAVED_ARTISTS,
@@ -40,7 +41,6 @@ import {
   isOfferStage,
   type BookingActor,
 } from "../../domain/bookings";
-import { scoreGigMatch } from "../../domain/gigs";
 import { canPublish } from "../../domain/canPublish";
 import { addCalendarDays, calendarDayDistance, isDateBookable, istDateOnly } from "../../domain/availability";
 import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
@@ -52,9 +52,17 @@ import {
 } from "../../domain/clientOnboardingQuestions";
 import { ONBOARDING_CATEGORIES } from "../../domain/onboardingQuestions";
 import { SUPPORT_CATEGORIES } from "../../types/marketplace";
-import { assertApplicationTransition, assertCanApply, assertGigTransition, validateGigForPublish } from "../../domain/gigs";
+import {
+  assertApplicationTransition,
+  assertCanApply,
+  assertGigTransition,
+  scoreGigMatch,
+  validateGigForPublish,
+  type ApplicationDeclineReason,
+} from "../../domain/gigs";
+import { CLIENT_GIG_CONTACT_MESSAGE, createGigPatchSchema, gigPublishMissingFields } from "../../domain/gigPosting";
 import { INQUIRY_DECLINE_REASONS, INQUIRY_EXPIRY_DAYS, DAILY_INQUIRY_LIMIT, recordReplySample } from "../../domain/inquiries";
-import { maskMessage, maskPreBookingMessage } from "../../domain/masking";
+import { findContactDetails, maskMessage, maskPreBookingMessage } from "../../domain/masking";
 import { formatPaise } from "../../domain/money";
 import { maskPayoutMethod, normalisePayoutMethod } from "../../domain/payouts";
 import { MEDIA_LIMITS } from "../../domain/mediaLimits";
@@ -69,9 +77,9 @@ import {
 import type {
   ArtistProfile,
   CategorySlug,
+  EventGig,
   BookingLifecycleStatus,
   BookingRecord,
-  EventGig,
   GigApplication,
   ChatMessage,
   ConversationThread,
@@ -103,6 +111,10 @@ import type {
   ArtistInquiry,
   ChatConversationListItem,
   ChatMessagePage,
+  ClientGigDetail,
+  ClientGigPage,
+  GigApplicantPage,
+  GigApplicantSort,
   ManagedService,
   PublicArtistResult,
   PublicAvailability,
@@ -112,6 +124,7 @@ import type {
   UploadedMedia,
   InquiryResponseInput,
   InquiryResponseResult,
+  ClientGigCounts,
 } from "./types";
 
 export const DEMO_DB_KEY = "cultgig.demo.db";
@@ -1020,6 +1033,63 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       return { items, nextCursor: from + items.length < all.length ? { createdAt: items[items.length - 1].createdAt, id: items[items.length - 1].id } : null };
   };
 
+  const demoArtistInquiries = async (): Promise<ArtistInquiry[]> => {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      const currentTime = clock().valueOf();
+      return db.conversations.flatMap((thread): ArtistInquiry[] => {
+        if (thread.artistUserId !== viewer.id || !thread.inquiry
+          || (thread.inquiryStatus !== undefined && thread.inquiryStatus !== "open")) return [];
+        const expiryMs = Date.parse(thread.createdAt) + INQUIRY_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+        if (!Number.isFinite(expiryMs) || expiryMs <= currentTime) return [];
+        const firstClientMessage = thread.messages.find((item) => item.senderRole === "client");
+        return [{
+          id: thread.id,
+          conversationId: thread.id,
+          clientDisplayName: thread.clientName,
+          eventTitle: thread.inquiry.eventTitle,
+          eventType: thread.inquiry.eventType,
+          eventDate: thread.inquiry.eventDate,
+          eventTime: thread.inquiry.eventTime,
+          city: thread.inquiry.city,
+          venue: thread.inquiry.venue,
+          duration: thread.inquiry.duration,
+          requirements: thread.inquiry.requirements,
+          budgetPaise: thread.inquiry.estimatedBudgetInr === null ? null : Math.round(thread.inquiry.estimatedBudgetInr * 100),
+          message: firstClientMessage?.body ?? "",
+          createdAt: thread.createdAt,
+          expiresAt: new Date(expiryMs).toISOString(),
+        }];
+      });
+    };
+
+  const demoClientInquiries = async (): Promise<ClientInquiry[]> => {
+    const db = load();
+    const viewer = viewerFrom(db);
+    if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+    const snapshot = buildSnapshot(db);
+    const currentTime = clock().valueOf();
+    return db.conversations.flatMap((thread): ClientInquiry[] => {
+      if (thread.clientUserId !== viewer.id || !thread.inquiry) return [];
+      const artist = snapshot.artists.find((candidate) => candidate.id === thread.artistProfileId);
+      if (!artist) return [];
+      const expiryMs = Date.parse(thread.createdAt) + INQUIRY_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+      const status = thread.inquiryStatus ?? "open";
+      return [{
+        id: thread.id,
+        conversationId: thread.id,
+        status: status === "open" && expiryMs <= currentTime ? "expired" : status,
+        eventTitle: thread.inquiry.eventTitle,
+        eventDate: thread.inquiry.eventDate,
+        city: thread.inquiry.city,
+        createdAt: thread.createdAt,
+        expiresAt: new Date(expiryMs).toISOString(),
+        artist: artistToCard(artist, snapshot.reviews),
+      }];
+    });
+  };
+
   const market: MarketplaceApi = {
     provider: "demo",
 
@@ -1521,14 +1591,22 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       };
     },
 
-    async getSearchFacets(): Promise<SearchFacets> {
+    async getSearchFacets(filters): Promise<SearchFacets> {
       const artists = buildSnapshot(load()).artists.filter((artist) => artist.published);
       const tally = <T extends string>(values: T[]) => [...values.reduce((map, value) => map.set(value, (map.get(value) ?? 0) + 1), new Map<T, number>())];
-      const prices = artists.flatMap((artist) => (artist.startingPriceInr === null ? [] : [artist.startingPriceInr * 100]));
+      const scoped = artists.filter((artist) =>
+        (!filters?.category || artist.primaryCategory === filters.category || artist.secondaryCategories.includes(filters.category))
+        && (!filters?.city || artist.city.toLowerCase() === filters.city.toLowerCase() || artist.travelCities.includes(filters.city)),
+      );
+      const prices = scoped.flatMap((artist) => (artist.startingPriceInr === null ? [] : [artist.startingPriceInr * 100])).sort((a, b) => a - b);
       return {
         categories: tally(artists.map((artist) => artist.primaryCategory)).map(([slug, count]) => ({ slug, count })),
         cities: tally(artists.map((artist) => artist.city)).sort((a, b) => b[1] - a[1]).slice(0, 20).map(([city, count]) => ({ city, count })),
-        priceRange: prices.length ? { minPaise: Math.min(...prices), maxPaise: Math.max(...prices) } : null,
+        priceRange: prices.length ? { minPaise: prices[0]!, maxPaise: prices.at(-1)!, p25Paise: prices[Math.floor((prices.length - 1) * 0.25)]! } : null,
+        priceRangeScope: {
+          ...(filters?.category ? { category: filters.category } : {}),
+          ...(filters?.city ? { city: filters.city } : {}),
+        },
       };
     },
 
@@ -2084,19 +2162,300 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
+    async saveGigDraft(patch, gigId) {
+      const parsed = createGigPatchSchema(new Date(now())).safeParse(patch);
+      if (!parsed.success) throw new DomainError("invalid_input", parsed.error.issues[0]?.message ?? "Check the gig details.");
+      const cleanPatch = parsed.data;
+      if ([cleanPatch.title, cleanPatch.description].some((value) => value && findContactDetails(value).length > 0)) {
+        throw new DomainError("invalid_input", CLIENT_GIG_CONTACT_MESSAGE);
+      }
+      return mutate((db, viewer) => {
+        ensureRole(viewer, "client");
+        const existing = gigId ? db.gigs.find((gig) => gig.id === gigId && gig.clientId === viewer.id) : undefined;
+        if (gigId && !existing) throw new DomainError("not_found", "Gig not found.");
+        if (!existing) {
+          const todayIst = istDateOnly(new Date(now()));
+          const createdToday = db.gigs.filter((gig) =>
+            gig.clientId === viewer.id && istDateOnly(new Date(gig.createdAt)) === todayIst,
+          ).length;
+          if (createdToday >= 10) throw new DomainError("rate_limited", "You can create up to 10 gigs per day.");
+          if (db.gigs.filter((gig) => gig.clientId === viewer.id && gig.status === "draft").length >= 20) {
+            throw new DomainError("rate_limited", "You can keep up to 20 gig drafts.");
+          }
+        }
+        if (existing && existing.status !== "draft") {
+          const hasApplications = db.applications.some((application) => application.gigId === existing.id);
+          if (hasApplications && (
+            (cleanPatch.category !== undefined && cleanPatch.category !== existing.category)
+            || (cleanPatch.secondaryCategories !== undefined
+              && JSON.stringify(cleanPatch.secondaryCategories) !== JSON.stringify(existing.secondaryCategories ?? []))
+            || (cleanPatch.eventDate !== undefined && cleanPatch.eventDate !== existing.eventDate)
+          )) {
+            throw new DomainError("invalid_transition", "You can't change the category or event date after an artist has applied. Close this gig and post a new one instead.");
+          }
+          const safeFields = new Set(["description", "budgetMinPaise", "budgetMaxPaise", "durationHours", "category", "secondaryCategories", "eventDate"]);
+          const forbidden = Object.keys(cleanPatch).find((key) => !safeFields.has(key));
+          if (forbidden) throw new DomainError("invalid_transition", "Published gigs can only update the description, increase the budget, or change duration.");
+          if (
+            (cleanPatch.budgetMinPaise !== undefined && cleanPatch.budgetMinPaise < (existing.budgetMinInr ?? 0) * 100)
+            || (cleanPatch.budgetMaxPaise !== undefined && cleanPatch.budgetMaxPaise < (existing.budgetMaxInr ?? 0) * 100)
+          ) throw new DomainError("invalid_transition", "You can increase, but not lower, a published gig's budget.");
+        }
+        const client = db.clientProfiles.find((profile) => profile.userId === viewer.id);
+        const minBudget = cleanPatch.budgetMinPaise === undefined ? existing?.budgetMinInr : cleanPatch.budgetMinPaise / 100;
+        const maxBudget = cleanPatch.budgetMaxPaise === undefined ? existing?.budgetMaxInr : cleanPatch.budgetMaxPaise / 100;
+        if (minBudget != null && maxBudget != null && maxBudget < minBudget) {
+          throw new DomainError("invalid_input", "The maximum budget must be at least the minimum.");
+        }
+        if (minBudget != null && maxBudget != null && maxBudget > minBudget * 10) {
+          throw new DomainError("invalid_input", "The maximum budget can't be more than 10 times the minimum.");
+        }
+        const values = {
+          id: existing?.id ?? id("gig"),
+          isSample: false,
+          clientId: viewer.id,
+          clientDisplayName: client?.organisationName || viewer.displayName,
+          clientType: client?.accountType ?? "individual",
+          title: cleanPatch.title ?? existing?.title ?? "",
+          category: cleanPatch.category ?? existing?.category ?? "music-and-bands",
+          secondaryCategories: cleanPatch.secondaryCategories ?? existing?.secondaryCategories ?? [],
+          eventType: cleanPatch.venueType ?? existing?.eventType ?? "indoor",
+          description: cleanPatch.description ?? existing?.description ?? "",
+          eventDate: cleanPatch.eventDate ?? existing?.eventDate ?? "",
+          startTime: cleanPatch.startTime ?? existing?.startTime ?? "19:00",
+          endTime: existing?.endTime ?? "",
+          city: cleanPatch.city ?? existing?.city ?? "",
+          venueType: cleanPatch.venueType ?? existing?.venueType ?? "indoor",
+          headcount: cleanPatch.headcount ?? existing?.headcount,
+          venueArea: existing?.venueArea ?? "",
+          workingMode: existing?.workingMode ?? "on_site" as const,
+          artistsNeeded: cleanPatch.headcount ?? existing?.artistsNeeded ?? 1,
+          durationSummary: cleanPatch.durationHours ? `${cleanPatch.durationHours} hours` : existing?.durationSummary ?? "",
+          requirements: existing?.requirements ?? "",
+          deliverables: existing?.deliverables ?? "",
+          specialInstructions: existing?.specialInstructions ?? "",
+          references: existing?.references ?? "",
+          equipmentAndSpaceNotes: existing?.equipmentAndSpaceNotes ?? "",
+          budgetMode: "range" as const,
+          budgetMinInr: minBudget ?? null,
+          budgetMaxInr: maxBudget ?? null,
+          travelCovered: existing?.travelCovered ?? false,
+          applicationDeadline: existing?.applicationDeadline ?? "",
+          experiencePreference: existing?.experiencePreference ?? "",
+          locationPreference: existing?.locationPreference ?? "",
+          status: existing?.status ?? "draft" as const,
+          urgent: existing?.urgent ?? false,
+          createdAt: existing?.createdAt ?? now(),
+          updatedAt: now(),
+        };
+        const gig = values satisfies EventGig;
+        if (existing) Object.assign(existing, gig);
+        else db.gigs.unshift(gig);
+        return { id: gig.id };
+      });
+    },
+
+    async publishGig(gigId) {
+      return mutate((db, viewer) => {
+        ensureRole(viewer, "client");
+        const gig = db.gigs.find((candidate) => candidate.id === gigId && candidate.clientId === viewer.id);
+        if (!gig) throw new DomainError("not_found", "Gig not found.");
+        if (gig.status === "closed" || gig.status === "filled") throw new DomainError("invalid_transition", "This gig can no longer be published.");
+        const missing = gigPublishMissingFields({
+          ...gig,
+          venueType: gig.venueType || "indoor",
+          durationHours: Number.parseFloat(gig.durationSummary),
+          budgetMinPaise: gig.budgetMinInr === null ? undefined : Math.round(gig.budgetMinInr * 100),
+          budgetMaxPaise: gig.budgetMaxInr === null ? undefined : Math.round(gig.budgetMaxInr * 100),
+        }, new Date(now()));
+        if (missing.length) throw new DomainError("invalid_input", missing[0]!);
+        if (viewer.onboarding.client !== "complete") {
+          throw new DomainError("invalid_transition", "Complete client onboarding before publishing.");
+        }
+        if (gig.status !== "open" && db.gigs.filter((candidate) =>
+          candidate.clientId === viewer.id && candidate.status === "open" && candidate.id !== gig.id,
+        ).length >= 5) {
+          throw new DomainError("rate_limited", "You can have up to 5 open gigs at a time.");
+        }
+        const publishedAt = new Date(now());
+        const dayBefore = addCalendarDays(gig.eventDate, -1);
+        const eventEnd = new Date(`${dayBefore}T23:59:00+05:30`);
+        const thirtyDays = new Date(publishedAt.valueOf() + 30 * 24 * 60 * 60 * 1_000);
+        gig.status = "open";
+        gig.applicationDeadline = new Date(Math.min(eventEnd.valueOf(), thirtyDays.valueOf())).toISOString();
+        gig.urgent = gig.eventDate <= addCalendarDays(istDateOnly(publishedAt), 7);
+        gig.updatedAt = now();
+        return { id: gig.id };
+      });
+    },
+
     async setGigStatus(gigId, status) {
       mutate((db, viewer) => {
+        ensureRole(viewer, "client");
         const gig = db.gigs.find((g) => g.id === gigId);
         if (!gig || gig.clientId !== viewer.id) throw new DomainError("not_found", "Gig not found.");
+        if (gig.status === "closed" || gig.status === "filled" || (status === "open" && gig.status === "draft")) {
+          throw new DomainError("invalid_transition", "This gig can't transition to that status.");
+        }
         assertGigTransition(gig.status, status);
         if (status === "open") {
-          const problems = validateGigForPublish(gig, today());
-          if (problems.length) throw new DomainError("invalid_input", problems[0]);
+          const missing = gigPublishMissingFields({
+            ...gig,
+            venueType: gig.venueType || "indoor",
+            durationHours: Number.parseFloat(gig.durationSummary),
+            budgetMinPaise: gig.budgetMinInr === null ? undefined : Math.round(gig.budgetMinInr * 100),
+            budgetMaxPaise: gig.budgetMaxInr === null ? undefined : Math.round(gig.budgetMaxInr * 100),
+          }, new Date(now()));
+          if (missing.length) throw new DomainError("invalid_input", missing[0]!);
+          if (db.gigs.filter((candidate) =>
+            candidate.clientId === viewer.id && candidate.status === "open" && candidate.id !== gig.id,
+          ).length >= 5) throw new DomainError("rate_limited", "You can have up to 5 open gigs at a time.");
+        }
+        if (status === "closed") {
+          for (const application of db.applications.filter((item) => item.gigId === gig.id && item.status === "submitted")) {
+            const thread = application.conversationId
+              ? db.conversations.find((conversation) => conversation.id === application.conversationId)
+              : undefined;
+            if (!thread) continue;
+            const body = `The client has closed "${gig.title}" and is no longer reviewing applications. Thank you for your interest.`;
+            thread.messages.push({
+              id: id("msg"),
+              conversationId: thread.id,
+              senderUserId: null,
+              senderRole: "system",
+              senderName: "Cultgig",
+              body,
+              kind: "system",
+              proposalId: null,
+              createdAt: now(),
+            });
+            thread.unreadCountByUser = {
+              ...thread.unreadCountByUser,
+              [application.artistUserId]: (thread.unreadCountByUser?.[application.artistUserId] ?? 0) + 1,
+            };
+            notify(db, application.artistUserId, "system", "Gig application update", `The client closed "${gig.title}". Thank you for applying.`, `/messages/${thread.id}`);
+          }
         }
         gig.status = status;
+        if (status === "open") {
+          const nowDate = new Date(now());
+          const eventEnd = new Date(`${addCalendarDays(gig.eventDate, -1)}T23:59:00+05:30`);
+          const thirtyDays = new Date(nowDate.valueOf() + 30 * 24 * 60 * 60 * 1_000);
+          gig.applicationDeadline = new Date(Math.min(eventEnd.valueOf(), thirtyDays.valueOf())).toISOString();
+          gig.urgent = gig.eventDate <= addCalendarDays(istDateOnly(nowDate), 7);
+        }
         gig.updatedAt = now();
         audit(db, viewer.id, `gig.${status}`, "gig", gig.id);
       });
+    },
+
+    async listMyGigs(filters = {}): Promise<ClientGigPage> {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view your gigs.");
+      ensureRole(viewer, "client");
+      const owned = db.gigs
+        .filter((gig) => gig.clientId === viewer.id)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+      const counts: ClientGigCounts = { draft: 0, open: 0, paused: 0, filled: 0, closed: 0 };
+      for (const gig of owned) counts[gig.status] += 1;
+      const filtered = owned.filter((gig) => !filters.status || gig.status === filters.status);
+      const cursorId = filters.cursor ? decodeURIComponent(atob(filters.cursor)) : null;
+      const cursorIndex = cursorId ? filtered.findIndex((gig) => gig.id === cursorId) : -1;
+      const start = cursorId && cursorIndex >= 0 ? cursorIndex + 1 : 0;
+      const selected = filtered.slice(start, start + 21);
+      return {
+        items: selected.slice(0, 20).map((gig) => {
+          const applications = db.applications.filter((application) =>
+            application.gigId === gig.id && application.status !== "withdrawn",
+          );
+          return {
+            gig,
+            applicationCount: applications.length,
+            newApplicationCount: applications.filter((application) => application.status === "submitted").length,
+            shortlistedCount: applications.filter((application) => application.status === "shortlisted").length,
+          };
+        }),
+        counts,
+        nextCursor: selected.length > 20 ? btoa(encodeURIComponent(selected[19]!.id)) : null,
+      };
+    },
+
+    async getMyGig(gigId): Promise<ClientGigDetail> {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view this gig.");
+      ensureRole(viewer, "client");
+      const gig = db.gigs.find((item) => item.id === gigId && item.clientId === viewer.id);
+      if (!gig) throw new DomainError("not_found", "Gig not found.");
+      const byStatus: ClientGigDetail["applicantSummary"]["byStatus"] = {
+        submitted: 0, shortlisted: 0, in_negotiation: 0, accepted: 0, declined: 0, withdrawn: 0,
+      };
+      for (const application of db.applications.filter((item) => item.gigId === gig.id)) byStatus[application.status] += 1;
+      return {
+        gig,
+        applicantSummary: {
+          total: Object.values(byStatus).reduce((sum, count) => sum + count, 0) - byStatus.withdrawn,
+          byStatus,
+        },
+      };
+    },
+
+    async listGigApplicants(filters): Promise<GigApplicantPage> {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to view applicants.");
+      ensureRole(viewer, "client");
+      const gig = db.gigs.find((item) => item.id === filters.gigId && item.clientId === viewer.id);
+      if (!gig) throw new DomainError("not_found", "Gig not found.");
+      const sort = filters.sort ?? "best_match";
+      const applicants = db.applications
+        .filter((application) => application.gigId === gig.id && (!filters.status || application.status === filters.status))
+        .flatMap((application) => {
+          const artist = db.artistProfiles.find((profile) => profile.id === application.artistProfileId);
+          if (!artist) return [];
+          const portfolioImage = artist.portfolio.find((item) => item.type === "image" && item.publicId);
+          const match = scoreGigMatch({
+            category: gig.category,
+            city: gig.city,
+            eventType: gig.title,
+            budgetMinPaise: gig.budgetMinInr == null ? null : gig.budgetMinInr * 100,
+            budgetMaxPaise: gig.budgetMaxInr == null ? null : gig.budgetMaxInr * 100,
+          }, {
+            primaryCategory: artist.primaryCategory,
+            secondaryCategories: artist.secondaryCategories,
+            city: artist.city,
+            serviceCities: artist.travelCities,
+            quickAnswers: {},
+          });
+          return [{
+            applicationId: application.id,
+            status: application.status,
+            quotePaise: application.quotedAmountPaise + application.travelCostPaise,
+            coverNote: application.message,
+            submittedAt: application.createdAt,
+            artist: artistToCard(artist, db.reviews),
+            portfolioPreview: portfolioImage?.publicId
+              ? { publicId: portfolioImage.publicId, title: portfolioImage.title }
+              : null,
+            matchReasons: match.reasons,
+            score: match.score,
+          }];
+        });
+      applicants.sort((a, b) => {
+        if (sort === "lowest_quote") return a.quotePaise - b.quotePaise || b.submittedAt.localeCompare(a.submittedAt) || a.applicationId.localeCompare(b.applicationId);
+        if (sort === "highest_rating") return b.artist.ratingAvg - a.artist.ratingAvg || b.submittedAt.localeCompare(a.submittedAt) || a.applicationId.localeCompare(b.applicationId);
+        if (sort === "newest") return b.submittedAt.localeCompare(a.submittedAt) || a.applicationId.localeCompare(b.applicationId);
+        return b.score - a.score || b.artist.ratingAvg - a.artist.ratingAvg || b.submittedAt.localeCompare(a.submittedAt) || a.applicationId.localeCompare(b.applicationId);
+      });
+      const cursorId = filters.cursor ? decodeURIComponent(atob(filters.cursor)) : null;
+      const cursorIndex = cursorId ? applicants.findIndex((applicant) => applicant.applicationId === cursorId) : -1;
+      const start = cursorId && cursorIndex >= 0 ? cursorIndex + 1 : 0;
+      const selected = applicants.slice(start, start + 21);
+      return {
+        items: selected.slice(0, 20).map(({ score: _score, ...applicant }) => applicant),
+        nextCursor: selected.length > 20 ? btoa(encodeURIComponent(selected[19]!.applicationId)) : null,
+      };
     },
 
     async listOpenGigs(filters: OpenGigFilters = {}): Promise<OpenGigPage> {
@@ -2280,20 +2639,32 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       };
     },
 
-    async setApplicationStatus(applicationId, status) {
+    async setApplicationStatus(applicationId, status, reason?: ApplicationDeclineReason) {
       mutate((db, viewer) => {
         const app = db.applications.find((a) => a.id === applicationId);
         const gig = app ? db.gigs.find((g) => g.id === app.gigId) : undefined;
         if (!app || !gig || gig.clientId !== viewer.id) throw new DomainError("not_found", "Application not found.");
+        if (status === "declined" && !reason) throw new DomainError("invalid_input", "Choose a reason before declining this application.");
+        if (!["submitted", "shortlisted"].includes(app.status)) {
+          throw new DomainError("invalid_transition", "Only submitted or shortlisted applications can be changed here.");
+        }
+        if (app.status === status) return;
         assertApplicationTransition(app.status, status, "client");
         app.status = status;
         app.updatedAt = now();
+        const declineNotice: Record<ApplicationDeclineReason, string> = {
+          budget: "The client decided the budget wasn't the right fit this time.",
+          style: "The client decided this event wasn't the right style fit this time.",
+          availability: "The client chose an artist whose availability better matched the event.",
+          chose_someone_else: "The client has chosen another artist for this event.",
+          other: "The client decided not to move forward with this application.",
+        };
         notify(
           db,
           app.artistUserId,
           status === "shortlisted" ? "shortlist" : "application",
-          status === "shortlisted" ? "You were shortlisted" : "Application not selected",
-          gig.title,
+          status === "shortlisted" ? "You've been shortlisted" : "Application update",
+          status === "shortlisted" ? `The client shortlisted you for "${gig.title}".` : declineNotice[reason!],
           "/artist/applications",
         );
         audit(db, viewer.id, `application.${status}`, "application", app.id);
@@ -2305,23 +2676,12 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         const app = db.applications.find((a) => a.id === applicationId);
         const gig = app ? db.gigs.find((g) => g.id === app.gigId) : undefined;
         if (!app || !gig) throw new DomainError("not_found", "Application not found.");
-        const isClient = gig.clientId === viewer.id;
-        const isArtist = app.artistUserId === viewer.id;
-        if (!isClient && !isArtist) throw new DomainError("not_found", "Application not found.");
-        if (app.conversationId) {
-          if (isClient && (app.status === "submitted" || app.status === "shortlisted")) {
-            assertApplicationTransition(app.status, "in_negotiation", "system");
-            app.status = "in_negotiation";
-            app.updatedAt = now();
-          }
-          return app.conversationId;
-        }
-        if (!isClient) throw new DomainError("forbidden", "The client starts the conversation once they've reviewed your application.");
+        ensureRole(viewer, "client");
+        if (gig.clientId !== viewer.id) throw new DomainError("not_found", "Application not found.");
         if (["declined", "withdrawn"].includes(app.status)) throw new DomainError("invalid_transition", "This application is closed.");
+        if (app.conversationId && db.conversations.some((thread) => thread.id === app.conversationId)) return app.conversationId;
         const thread = openApplicationThread(db, gig, app, `${viewer.displayName} opened a conversation. The application quote is recorded as Proposal v1.`);
-        assertApplicationTransition(app.status, "in_negotiation", "system");
-        app.status = "in_negotiation";
-        app.updatedAt = now();
+        app.conversationId = thread.id;
         notify(db, app.artistUserId, "message", `${viewer.displayName} wants to discuss your application`, gig.title, `/messages/${thread.id}`);
         return thread.id;
       });
@@ -2401,36 +2761,10 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
-    async listMyInquiries() {
-      const db = load();
-      const viewer = viewerFrom(db);
-      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
-      const currentTime = clock().valueOf();
-      return db.conversations.flatMap((thread): ArtistInquiry[] => {
-        if (thread.artistUserId !== viewer.id || !thread.inquiry
-          || (thread.inquiryStatus !== undefined && thread.inquiryStatus !== "open")) return [];
-        const expiryMs = Date.parse(thread.createdAt) + INQUIRY_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
-        if (!Number.isFinite(expiryMs) || expiryMs <= currentTime) return [];
-        const firstClientMessage = thread.messages.find((item) => item.senderRole === "client");
-        return [{
-          id: thread.id,
-          conversationId: thread.id,
-          clientDisplayName: thread.clientName,
-          eventTitle: thread.inquiry.eventTitle,
-          eventType: thread.inquiry.eventType,
-          eventDate: thread.inquiry.eventDate,
-          eventTime: thread.inquiry.eventTime,
-          city: thread.inquiry.city,
-          venue: thread.inquiry.venue,
-          duration: thread.inquiry.duration,
-          requirements: thread.inquiry.requirements,
-          budgetPaise: thread.inquiry.estimatedBudgetInr === null ? null : Math.round(thread.inquiry.estimatedBudgetInr * 100),
-          message: firstClientMessage?.body ?? "",
-          createdAt: thread.createdAt,
-          expiresAt: new Date(expiryMs).toISOString(),
-        }];
-      });
-    },
+    listMyInquiries: (async (as?: "client") => {
+      if (as === "client") return demoClientInquiries();
+      return demoArtistInquiries();
+    }) as MarketplaceApi["listMyInquiries"],
 
     async respondToInquiry(input: InquiryResponseInput): Promise<InquiryResponseResult> {
       return mutate((db, viewer) => {
@@ -2533,6 +2867,8 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         if (isBlocked(db, other, viewer.id)) throw new DomainError("forbidden", READ_ONLY_MESSAGE);
         const role = participantRole(thread, viewer.id)!;
         const ts = now();
+        const isFirstClientMessage = role === "client"
+          && !thread.messages.some((message) => message.senderRole === "client" && message.kind === "user");
         const masked = text ? maskMessage(text, { contactsUnlocked: thread.contactsUnlocked === true }) : null;
         const result: ChatMessage = {
           id: id("msg"),
@@ -2548,6 +2884,13 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           createdAt: ts,
         };
         thread.messages.push(result);
+        if (isFirstClientMessage && thread.applicationId) {
+          const application = db.applications.find((item) => item.id === thread.applicationId);
+          if (application && ["submitted", "shortlisted"].includes(application.status)) {
+            application.status = "in_negotiation";
+            application.updatedAt = ts;
+          }
+        }
         thread.updatedAt = ts;
         thread.lastReadAt = { ...thread.lastReadAt, [viewer.id]: ts };
         const preview = result.body;
@@ -2652,7 +2995,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
-    async respondToProposal(conversationId, proposalId, expectedVersion, response) {
+    async respondToProposal(conversationId, proposalId, expectedVersion, response, reason) {
       return mutate((db, viewer) => {
         const thread = findConversation(db, conversationId, viewer);
         const actor = actorFor(thread, viewer);
@@ -2663,7 +3006,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         const other = otherParticipant(thread, viewer.id);
 
         if (response === "reject") {
-          systemMessage(thread, `${viewer.displayName} declined Proposal v${target.version}. Either side can send a new offer.`, target.id);
+          systemMessage(thread, `${viewer.displayName} declined Proposal v${target.version}.${reason?.trim() ? ` ${maskPreBookingMessage(reason.trim()).body}` : ""} Either side can send a new offer.`, target.id);
           notify(db, other, "offer_rejected", `Proposal v${target.version} was declined`, thread.subject, `/messages/${thread.id}`);
           audit(db, viewer.id, "proposal.rejected", "proposal", target.id);
           return null;
@@ -2900,6 +3243,10 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         "not_configured",
         "Online payment isn't available yet. Cultgig will enable checkout after a marketplace payment provider approves the account.",
       );
+    },
+
+    async getPaymentReceipt() {
+      throw new DomainError("not_found", "No payment has been received for this booking yet.");
     },
 
     // The demo takes no money, so there is never anything to pay out.

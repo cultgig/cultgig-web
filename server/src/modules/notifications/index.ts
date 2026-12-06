@@ -28,6 +28,7 @@ export const EMAIL_NOTIFICATION_TYPES = [
   "offer_countered",
   "offer_accepted",
   "booking_confirmed",
+  "payment_receipt",
   "event_reminder",
   "payout_paid",
   "dispute_opened",
@@ -270,7 +271,7 @@ function notificationKind(type: string): MarketplaceNotification["kind"] {
   if (type === "offer_accepted") return "offer_accepted";
   if (type === "offer_rejected") return "offer_rejected";
   if (type === "booking_confirmed" || type === "completion_requested" || type === "booking") return "booking";
-  if (type === "payout_paid" || type === "payout_released" || type === "payment") return "payment";
+  if (type === "payout_paid" || type === "payout_released" || type === "payment" || type === "payment_receipt") return "payment";
   if (type === "event_reminder" || type === "offer_expiring" || type === "reminder") return "reminder";
   if (type === "review_received" || type === "review") return "review";
   if (type === "shortlist") return "shortlist";
@@ -372,8 +373,11 @@ export async function queueDailyGigMatchDigests(now = new Date()): Promise<numbe
     status: "open",
     expiresAt: trusted({ $gt: now }),
     eventDate: trusted({ $gte: day }),
-    createdAt: trusted({ $gte: new Date(now.valueOf() - 24 * 60 * 60 * 1_000) }),
-  }).select("clientId category city budgetMinPaise budgetMaxPaise").sort({ createdAt: -1 }).limit(1_000).lean().exec();
+    $or: [
+      { publishedAt: trusted({ $gte: new Date(now.valueOf() - 24 * 60 * 60 * 1_000) }) },
+      { publishedAt: null, createdAt: trusted({ $gte: new Date(now.valueOf() - 24 * 60 * 60 * 1_000) }) },
+    ],
+  }).select("clientId category secondaryCategories city budgetMinPaise budgetMaxPaise").sort({ publishedAt: -1, createdAt: -1 }).limit(1_000).lean().exec();
   if (!gigs.length) return 0;
   const profiles = await ArtistProfileModel.find({ status: "published" })
     .select("_id userId primaryCategory secondaryCategories city serviceCities quickAnswers")
@@ -403,13 +407,16 @@ export async function queueDailyGigMatchDigests(now = new Date()): Promise<numbe
       quickAnswers: answers,
       typicalPriceBand,
     };
-    const matches = gigs.filter((gig) => String(gig.clientId) !== userId && scoreGigMatch({
-      category: gig.category,
+    const matches = gigs.filter((gig) => String(gig.clientId) !== userId && [
+      gig.category,
+      ...(gig.secondaryCategories ?? []),
+    ].some((category) => scoreGigMatch({
+      category,
       city: gig.city,
-      eventType: gig.category,
+      eventType: category,
       budgetMinPaise: gig.budgetMinPaise ?? null,
       budgetMaxPaise: gig.budgetMaxPaise ?? null,
-    }, artist).score > 0).length;
+    }, artist).score > 0)).length;
     if (!matches) continue;
     const result = await notify({
       userId,

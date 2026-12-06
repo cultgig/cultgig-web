@@ -5,29 +5,20 @@ import { formatPaise, MAX_AGREED_PAISE } from "@/domain/money";
 import { cn } from "@/lib/utils";
 import type { ProposalVersion } from "@/types/marketplace";
 import { formatDate, formatRelative } from "@/utils/format";
+import { ClientFeeBox } from "@/components/marketplace/ClientFeeBox";
+import { ExpiryChip } from "@/components/marketplace/ExpiryChip";
 import type { ReactNode } from "react";
-
-function offerTimeLeft(validUntil: string): string | null {
-  const expiry = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(validUntil) ? `${validUntil}T23:59:59+05:30` : validUntil);
-  if (!Number.isFinite(expiry)) return null;
-  const minutes = Math.ceil((expiry - Date.now()) / 60_000);
-  if (minutes <= 0) return "Expired";
-  if (minutes < 60) return `Expires in ${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  const remainder = minutes % 60;
-  return `Expires in ${hours}h${remainder ? ` ${remainder}m` : ""}`;
-}
 
 export function ProposalCard({ proposal, viewerId, artistUserId, actions, compact = false, previous }: { proposal: ProposalVersion; viewerId: string; artistUserId?: string; actions?: ReactNode; compact?: boolean; previous?: ProposalVersion | null }) {
   const mine = proposal.proposedByUserId === viewerId;
   const delta = previous ? proposal.amountPaise - previous.amountPaise : 0;
-  const fees = viewerId === artistUserId
+  const viewerIsArtist = viewerId === artistUserId;
+  const fees = viewerIsArtist
     && Number.isInteger(proposal.amountPaise)
     && proposal.amountPaise >= 100
     && proposal.amountPaise <= MAX_AGREED_PAISE
     ? computeBookingFees(proposal.amountPaise)
     : null;
-  const timeLeft = proposal.status === "pending" ? offerTimeLeft(proposal.validUntil) : null;
   return (
     <article
       aria-label={`Proposal version ${proposal.version}`}
@@ -57,7 +48,7 @@ export function ProposalCard({ proposal, viewerId, artistUserId, actions, compac
         </div>
         <div className="flex flex-col items-end gap-1">
           <ProposalStatusBadge status={proposal.status} />
-          {timeLeft && <span className="type-metadata text-ink-secondary" aria-live="polite">{timeLeft}</span>}
+          {proposal.status === "pending" && <ExpiryChip until={proposal.validUntil} />}
         </div>
       </div>
       {!compact && (
@@ -97,6 +88,7 @@ export function ProposalCard({ proposal, viewerId, artistUserId, actions, compac
               Agreed {formatPaise(fees.agreedPaise)} · Cultgig commission ({Math.round(FEES.artistCommissionRate * 100)}%) −{formatPaise(fees.artistCommissionPaise)} · You receive {formatPaise(fees.artistPayoutPaise)}
             </p>
           )}
+          {artistUserId && !viewerIsArtist && <ClientFeeBox amountPaise={proposal.amountPaise} className="mt-3" />}
           {(proposal.inclusions.length > 0 || proposal.exclusions.length > 0) && (
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <ul className="space-y-1">

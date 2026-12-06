@@ -210,12 +210,16 @@ export interface EventGig {
   clientType: ClientAccountType;
   title: string;
   category: CategorySlug;
+  secondaryCategories?: CategorySlug[];
   eventType: string;
   description: string;
   eventDate: string;
   startTime: string;
   endTime: string;
   city: string;
+  venueType?: "indoor" | "outdoor" | "both" | "online";
+  headcount?: number;
+  urgent?: boolean;
   venueArea: string;
   workingMode: "on_site" | "remote";
   artistsNeeded: number;
@@ -278,6 +282,8 @@ export interface InquiryDetails {
   duration: string;
   requirements: string;
   estimatedBudgetInr: number | null;
+  /** The low end of a budget range; the high end is `estimatedBudgetInr`. */
+  budgetMinInr?: number | null;
 }
 
 export type ProposalStatus = "pending" | "accepted" | "rejected" | "withdrawn" | "superseded" | "expired";
@@ -412,6 +418,8 @@ export interface BookingRecord {
   cancellationTerms: string;
   status: BookingLifecycleStatus;
   paymentStatus: PaymentStatus;
+  /** When the payment provider confirmed the money; null until it has. */
+  paidAt?: string | null;
   cancellationReason: string | null;
   timeline: BookingTimelineEvent[];
   createdAt: string;

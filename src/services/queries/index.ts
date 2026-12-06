@@ -1,4 +1,6 @@
 import { useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
+import type { ClientInquiry } from "@/domain/inquiries";
+import type { BookingListItem } from "@/services/backend/types";
 import type { SavedArtistsPage } from "@/domain/publicProfile";
 import type { SearchArtistsInput, SearchArtistsResult } from "@/domain/artistSearch";
 import { useMarketplace } from "@/state/MarketplaceContext";
@@ -136,6 +138,23 @@ export function useSavedArtists() {
     initialPageParam: undefined,
     queryFn: ({ pageParam }) => backend.market.listSavedArtists(pageParam),
     getNextPageParam: (page) => page.nextCursor ?? undefined,
+    enabled: Boolean(viewer),
+    staleTime: 0,
+  });
+}
+
+/** What the client's inbox needs beyond the snapshot: their inquiries and the payment deadlines. */
+export function useClientInboxExtras() {
+  const { backend, viewer } = useMarketplace();
+  return useQuery<{ inquiries: ClientInquiry[]; bookings: BookingListItem[] }>({
+    queryKey: queryKeys.clientInbox(viewer?.id ?? null),
+    queryFn: async () => {
+      const [inquiries, bookings] = await Promise.all([
+        backend.market.listMyInquiries("client"),
+        backend.market.listMyBookings({ role: "client" }),
+      ]);
+      return { inquiries, bookings: bookings.items };
+    },
     enabled: Boolean(viewer),
     staleTime: 0,
   });
