@@ -120,12 +120,107 @@ describe("blockUser", () => {
     }
   });
 
-  it("is for artists, and only about someone they've been in touch with", async () => {
-    const { pair, client } = await scenario();
-    expect((await rpc(client, "blockUser", { userId: String(pair.artist._id) })).status).toBe(403);
+  it("is only about someone they've been in touch with", async () => {
+    const { pair } = await scenario();
     const stranger = await seedPair();
     expect((await rpc(signIn(stranger.artist), "blockUser", { userId: String(pair.client._id) })).status).toBe(404);
+    expect((await rpc(signIn(stranger.client), "blockUser", { userId: String(pair.artist._id) })).status).toBe(404);
     expect(await BlockModel.countDocuments()).toBe(0);
+  });
+});
+
+describe("a client blocking an artist", () => {
+  it("makes the thread read-only for the artist, and the artist can't apply to the client's gigs", async () => {
+    const { pair, booking, conversationId, artist, client } = await scenario();
+    const offer = await OfferModel.create({ bookingId: booking._id, version: 1, fromRole: "client", amountPaise: 200_000, status: "pending", expiresAt: new Date(Date.now() + 24 * HOUR) });
+    const gig = await gigFor(pair.client._id);
+    expect((await rpc(client, "blockUser", { userId: String(pair.artist._id) })).status).toBe(200);
+    expect((await rpc(client, "blockUser", { userId: pair.artist.clerkUserId })).status).toBe(200);
+    expect(await BlockModel.countDocuments()).toBe(1);
+
+    for (const [action, input] of [
+      ["sendMessage", { conversationId, body: "Hello?" }],
+      ["sendOffer", { conversationId, amountPaise: 100_000, message: "My offer", validityHours: 24 }],
+      ["acceptOffer", { offerId: String(offer._id), version: 1 }],
+    ] as const) {
+      const response = await rpc(artist, action, input);
+      expect(response.status, `${action}: ${JSON.stringify(response.body)}`).toBe(403);
+      expect(response.body.error.message).toBe("This conversation is read-only.");
+    }
+    const applied = await rpc(artist, "applyToGig", { gigId: String(gig._id), coverNote: NOTE, quotePaise: 500_000 });
+    expect(applied.status).toBe(404);
+    expect(await ApplicationModel.countDocuments()).toBe(0);
+    expect(await MessageModel.countDocuments()).toBe(0);
+
+    // The client can still read and write, and the artist is never told about the block.
+    expect((await rpc(client, "sendMessage", { conversationId, body: "Closing this out." })).status).toBe(200);
+    for (const action of ["listConversations", "listNotifications", "exportMyData"]) {
+      expect(JSON.stringify((await rpc(artist, action, {})).body), action).not.toMatch(/blocked(By|Id)|blockerId/);
+    }
+  });
+});
+
+describe("first-booking guide", () => {
+  it("shows until it is dismissed, then never again, and says nothing about the person", async () => {
+    const { client, artist } = await scenario();
+    const first = await rpc(client, "getFirstBookingGuide", {});
+    expect(first.status).toBe(200);
+    expect(first.body.data).toEqual({ show: true });
+
+    expect((await rpc(client, "dismissFirstBookingGuide", {})).body.data).toEqual({ show: false });
+    expect((await rpc(client, "dismissFirstBookingGuide", {})).body.data).toEqual({ show: false });
+    expect((await rpc(client, "getFirstBookingGuide", {})).body.data).toEqual({ show: false });
+    expect((await rpc(artist, "getFirstBookingGuide", {})).status).toBe(403);
+  });
+
+  it("stays hidden once a first payment has been made", async () => {
+    const { pair, client } = await scenario();
+    await seedBooking(pair, "confirmed", new Date(Date.now() + 96 * HOUR), { paymentStatus: "paid" });
+    expect((await rpc(client, "getFirstBookingGuide", {})).body.data).toEqual({ show: false });
+  });
+});
+
+describe("reporting a booking", () => {
+  it("is for its two participants, files under booking, and shares the daily limit", async () => {
+    const { pair, booking, client, artist } = await scenario();
+    const body = { targetType: "booking", targetId: String(booking._id), reason: "Artist asked to pay outside Cultgig", details: "" };
+    expect((await rpc(client, "report", body)).status).toBe(200);
+    expect((await rpc(artist, "report", body)).status).toBe(200);
+    expect((await rpc(signIn((await seedPair()).client), "report", body)).status).toBe(404);
+    expect((await ReportModel.find().lean()).map((row) => row.targetType)).toEqual(["booking", "booking"]);
+    expect(pair.client).toBeDefined();
+  });
+});
+
+describe("payment diversion", () => {
+  it("is logged for staff when flagged, and the client's thread carries the flag", async () => {
+    const { conversationId, artist, client } = await scenario();
+    expect((await rpc(artist, "sendMessage", { conversationId, body: "Just pay me directly in cash, skip the app." })).status).toBe(200);
+    expect((await rpc(artist, "sendMessage", { conversationId, body: "See you at seven." })).status).toBe(200);
+
+    const reports = await ReportModel.find({ reason: "payment_diversion_detected" }).lean();
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ targetType: "message", automatic: true });
+
+    const thread = (await rpc(client, "getMessages", { conversationId })).body.data;
+    const messages = (thread.items ?? thread.messages ?? thread) as { flags: { reason: string[] } }[];
+    expect(messages.filter((message) => message.flags.reason.includes("payment_diversion"))).toHaveLength(1);
+    // Staff-only: neither side's own export carries the automatic report.
+    expect(JSON.stringify((await rpc(artist, "exportMyData", {})).body)).not.toContain("payment_diversion_detected");
+  });
+});
+
+describe("artist signals", () => {
+  it("are plain facts from public data, with no contact or account details", async () => {
+    const pair = await seedPair();
+    const profile = await rpc({} as Headers, "getPublicArtistProfile", { slug: pair.profile.slug });
+    expect(profile.status).toBe(200);
+    expect(profile.body.data.signals.map((signal: { id: string }) => signal.id)).toEqual(["new"]);
+    expect(profile.body.data.signals[0].label).toBe("No completed bookings on Cultgig yet");
+
+    const guide = JSON.stringify([profile.body.data.signals, (await rpc(signIn(pair.client), "getFirstBookingGuide", {})).body.data]);
+    expect(guide).not.toContain(pair.artist.email);
+    expect(guide).not.toMatch(/@|\+?\d{10}/);
   });
 });
 

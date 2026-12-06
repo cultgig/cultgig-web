@@ -10,10 +10,11 @@ import {
   type SearchArtistsResult,
   type SearchFacets,
 } from "../../../../src/domain/artistSearch";
+import { artistSignals } from "../../../../src/domain/safety";
 import { ONBOARDING_CATEGORIES, ONBOARDING_QUESTION_OPTIONS, getPublicSpecialtyChips } from "../../../../src/domain/onboardingQuestions";
 import { DomainError } from "../../lib/errors";
 import { trusted } from "../../lib/db";
-import { ArtistProfileModel, AvailabilityRuleModel, BlockedDateModel } from "../../models/Marketplace";
+import { ArtistProfileModel, AvailabilityRuleModel, BlockedDateModel, BookingModel } from "../../models/Marketplace";
 import { responseSpeedLabel } from "../artistProfile/actions";
 
 const text = (max: number) => z.string().trim().max(max);
@@ -21,6 +22,7 @@ const text = (max: number) => z.string().trim().max(max);
 export const searchArtistsInput = z.object({
   q: text(ARTIST_SEARCH_MAX_QUERY).optional(),
   category: z.enum(ONBOARDING_CATEGORIES).optional(),
+  categories: z.array(z.enum(ONBOARDING_CATEGORIES)).max(3).optional(),
   city: text(80).optional(),
   minPricePaise: z.number().int().min(0).max(1_000_000_000).optional(),
   maxPricePaise: z.number().int().min(0).max(1_000_000_000).optional(),
@@ -143,7 +145,16 @@ async function availabilityFilter(date: string): Promise<{ include?: Types.Objec
 function buildMatch(input: SearchArtistsParsedInput, availability: Awaited<ReturnType<typeof availabilityFilter>> | null, sort: ArtistSearchSort) {
   const clauses: Record<string, unknown>[] = [{ status: "published" }];
   if (input.q) clauses.push({ $text: trusted({ $search: input.q }) });
-  if (input.category) clauses.push({ primaryCategory: input.category });
+  if (input.categories?.length) {
+    clauses.push({
+      $or: [
+        { primaryCategory: trusted({ $in: input.categories }) },
+        { secondaryCategories: trusted({ $in: input.categories }) },
+      ],
+    });
+  } else if (input.category) {
+    clauses.push({ primaryCategory: input.category });
+  }
   if (input.city) clauses.push({ city: input.city });
   // Two artists "fit" a budget when some service of theirs falls inside it: cheapest <= max, dearest >= min.
   // Both are the denormalised fields, so this uses {status, minServicePricePaise} and never joins services.
@@ -181,6 +192,11 @@ export function toCard(row: Record<string, any>, availableOn: boolean | undefine
     ratingAvg: Number(row.ratingAvg ?? 0),
     ratingCount: Number(row.ratingCount ?? 0),
     responseLabel: responseSpeedLabel(typeof median === "number" ? median : null),
+    signals: artistSignals({
+      completedBookings: Number(row.completedBookings ?? 0),
+      medianReplyMinutes: typeof median === "number" ? median : null,
+      publishedAt: row.publishedAt ?? null,
+    }),
     ...(availableOn === undefined ? {} : { isAvailableOnRequestedDate: availableOn }),
   };
 }
@@ -189,7 +205,10 @@ export function toCard(row: Record<string, any>, availableOn: boolean | undefine
  * Public artist search. At most three database operations: the availability read (only when a date is
  * asked for), the page itself, and, on the first page only, a count capped at 500.
  */
-export async function searchArtists(raw: SearchArtistsParsedInput): Promise<SearchArtistsResult> {
+export async function searchArtists(
+  raw: SearchArtistsParsedInput,
+  options: { excludeBookedByClientId?: Types.ObjectId } = {},
+): Promise<SearchArtistsResult> {
   const input = raw;
   const sort: ArtistSearchSort = input.sort ?? "best";
   const useScore = Boolean(input.q) && sort === "best";
@@ -209,6 +228,29 @@ export async function searchArtists(raw: SearchArtistsParsedInput): Promise<Sear
       ...(after ? [{ $match: after }] : []),
     ]
     : [{ $match: after ? { $and: [...clauses, after] } : base }];
+  if (options.excludeBookedByClientId) {
+    pipeline.push(
+      {
+        $lookup: {
+          from: BookingModel.collection.collectionName,
+          let: { artistUserId: "$userId" },
+          pipeline: [
+            {
+              $match: {
+                clientId: options.excludeBookedByClientId,
+                status: trusted({ $in: ["offer_accepted", "awaiting_payment", "confirmed", "in_progress", "completion_pending", "completed", "cancelled", "disputed"] }),
+                $expr: trusted({ $eq: ["$artistId", "$$artistUserId"] }),
+              },
+            },
+            { $limit: 1 },
+            { $project: { _id: 1 } },
+          ],
+          as: "priorClientBooking",
+        },
+      },
+      { $match: trusted({ "priorClientBooking.0": { $exists: false } }) },
+    );
+  }
   pipeline.push({ $sort: sortStage }, { $limit: input.limit + 1 }, { $project: CARD_PROJECTION });
 
   const [rows, approximateCount] = await Promise.all([

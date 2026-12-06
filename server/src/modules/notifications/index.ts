@@ -39,11 +39,15 @@ export type NotificationType =
   | typeof EMAIL_NOTIFICATION_TYPES[number]
   | "gig_matches_digest"
   | "application_shortlisted"
+  | "application_received"
   | "offer_expiring"
+  | "payment_confirmed"
   | "completion_requested"
   | "payout_released"
   | "review_received"
   | "review_reminder"
+  | "gig_expiring"
+  | "dispute_update"
   | "profile_published"
   | "profile_action_needed"
   | "message"
@@ -266,14 +270,14 @@ export async function getDailyEmailQuota(now = new Date()): Promise<{ day: strin
 
 function notificationKind(type: string): MarketplaceNotification["kind"] {
   if (type === "application_shortlisted") return "shortlist";
-  if (type === "gig_matches_digest" || type === "application") return "application";
+  if (type === "gig_matches_digest" || type === "application" || type === "application_received") return "application";
   if (type === "offer_received") return "proposal";
   if (type === "offer_countered") return "counter_offer";
   if (type === "offer_accepted") return "offer_accepted";
   if (type === "offer_rejected") return "offer_rejected";
-  if (type === "booking_confirmed" || type === "completion_requested" || type === "booking") return "booking";
-  if (type === "payout_paid" || type === "payout_released" || type === "payment" || type === "payment_receipt") return "payment";
-  if (type === "event_reminder" || type === "offer_expiring" || type === "reminder") return "reminder";
+  if (type === "booking_confirmed" || type === "completion_requested" || type === "dispute_update" || type === "booking") return "booking";
+  if (type === "payout_paid" || type === "payout_released" || type === "payment" || type === "payment_receipt" || type === "payment_confirmed") return "payment";
+  if (type === "event_reminder" || type === "offer_expiring" || type === "gig_expiring" || type === "reminder") return "reminder";
   if (type === "review_received" || type === "review_reminder" || type === "review") return "review";
   if (type === "shortlist") return "shortlist";
   if (type === "message") return "message";

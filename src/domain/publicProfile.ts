@@ -1,5 +1,6 @@
 import type { CategorySlug } from "../types/marketplace";
 import type { ArtistCardDto } from "./artistSearch";
+import type { ArtistSignal } from "./safety";
 
 /** How many portfolio items and reviews the profile ships with; the rest load on request. */
 export const PROFILE_PORTFOLIO_PAGE = 9;
@@ -63,6 +64,7 @@ export interface PublicArtistProfileDto {
   ratingCount: number;
   responseLabel: string;
   completedBookings: number;
+  signals?: ArtistSignal[];
   languages: string[];
   travel: { mode: string; radiusKm: number; cities: string[] };
   services: PublicService[];

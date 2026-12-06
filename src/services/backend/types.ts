@@ -9,6 +9,7 @@ import type { GigPostingPatch } from "../../domain/gigPosting";
 import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
 import type { BookingActionFlags } from "../../domain/bookings";
+import type { ClientNextAction } from "../../domain/clientDashboard";
 import type { GigDraftInput } from "../../domain/gigs";
 import type { MediaPurpose } from "../../domain/mediaLimits";
 import type {
@@ -683,6 +684,40 @@ export interface ArtistDashboard {
   profileSlug: string | null;
 }
 
+export interface ClientDashboard {
+  nextActions: ClientNextAction[];
+  upcoming: {
+    bookingId: string;
+    title: string;
+    artistName: string;
+    city: string;
+    eventDate: string;
+    amountPaise: number;
+  }[];
+  counts: {
+    openGigs: number;
+    newApplicants: number;
+    liveNegotiations: number;
+    activeBookings: number;
+  };
+  spend: {
+    thisMonthPaise: number;
+    lifetimePaise: number;
+    heldUpcomingPaise: number;
+  };
+  recommended: import("../../domain/artistSearch").ArtistCardDto[];
+  recentActivity: {
+    id: string;
+    kind: "applicant" | "offer" | "payment" | "review";
+    title: string;
+    detail: string;
+    createdAt: string;
+    path: string;
+  }[];
+  checklist: { id: string; label: string; done: boolean; path: string }[] | null;
+  newClient: boolean;
+}
+
 export interface CancellationResult {
   status: "cancelled";
   /** What goes back to the client. */
@@ -723,6 +758,7 @@ export interface MarketplaceApi {
   deleteAccount(): Promise<void>;
   acceptTerms(): Promise<void>;
   getArtistDashboard(): Promise<ArtistDashboard>;
+  getClientDashboard(): Promise<ClientDashboard>;
   setActiveRole(role: MarketplaceRole): Promise<void>;
   addRole(role: MarketplaceRole): Promise<void>;
   updateSettings(patch: SettingsPatch): Promise<UserSettings>;
@@ -874,6 +910,10 @@ export interface MarketplaceApi {
   reportReview(reviewId: string, reason: string): Promise<void>;
   report(params: { targetType: ReportTargetType; targetId: string; reason: string; details: string }): Promise<void>;
   blockUser(userId: string): Promise<void>;
+  /** Whether to show the first-booking explainer before this client's first payment. */
+  getFirstBookingGuide(): Promise<{ show: boolean }>;
+  /** Dismisses it for good, on the server. */
+  dismissFirstBookingGuide(): Promise<{ show: boolean }>;
   createSupportTicket(ticket: SupportTicketInput): Promise<SupportTicket>;
 
   /** Demo mode only. */

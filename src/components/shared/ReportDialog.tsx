@@ -13,6 +13,7 @@ const reasons: Record<ReportTargetType, string[]> = {
   profile: ["Stolen or misleading portfolio", "Fake profile or impersonation", "Inappropriate content", "Asking to pay outside Cultgig", "Something else"],
   gig: ["Scam or suspicious payment terms", "Unsafe or illegal request", "Discriminatory requirements", "Spam", "Something else"],
   review: ["Not a genuine booking", "Abusive or hateful language", "Contains personal information", "Something else"],
+  booking: ["Artist asked to pay outside Cultgig", "Artist didn't show or cancelled late", "Not what was agreed", "Something else"],
   message: ["Harassment or abuse", "Asking to pay outside Cultgig", "Spam or scam", "Something else"],
 };
 

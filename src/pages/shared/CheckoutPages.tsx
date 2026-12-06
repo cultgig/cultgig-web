@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { PaymentStatusBadge } from "@/components/shared/StatusBadge";
 import { ListSkeleton, NotFoundState } from "@/components/shared/states";
+import { FirstBookingGuide } from "@/features/payments/FirstBookingGuide";
 import { ExpiryChip } from "@/components/marketplace/ExpiryChip";
 import { canPayOnline } from "@/config/env";
 import { CANCELLATION_SUMMARY } from "@/domain/cancellation";
@@ -37,6 +38,18 @@ function Checkout({ booking, onSettled }: { booking: BookingDetails; onSettled: 
     onSettled,
   });
   const result = useRef<HTMLParagraphElement>(null);
+  const [showGuide, setShowGuide] = useState(false);
+  useEffect(() => {
+    if (booking.status !== "awaiting_payment") return;
+    let active = true;
+    // If this can't be read, don't get in the way of paying.
+    backend.market.getFirstBookingGuide().then((state) => { if (active) setShowGuide(state.show); }, () => undefined);
+    return () => { active = false; };
+  }, [backend, booking.status]);
+  const dismissGuide = () => {
+    setShowGuide(false);
+    void backend.market.dismissFirstBookingGuide().catch(() => undefined);
+  };
   const { agreedPaise, feePaise, netPaise } = booking.money;
   const { phase } = checkout;
 
@@ -118,11 +131,13 @@ function Checkout({ booking, onSettled }: { booking: BookingDetails; onSettled: 
           </p>
         )}
 
+        {payable && showGuide && <FirstBookingGuide onDismiss={dismissGuide} />}
+
         {payable && (
           <Button
             className="w-full"
             size="lg"
-            disabled={!canPayOnline || inProgress}
+            disabled={!canPayOnline || inProgress || showGuide}
             aria-busy={inProgress}
             onClick={() => void checkout.pay()}
           >
@@ -154,7 +169,7 @@ function Checkout({ booking, onSettled }: { booking: BookingDetails; onSettled: 
         {(phase === "unconfirmed" || phase === "refunding") && (
           <Button asChild variant="outline" className="w-full"><Link to="/client/bookings">Go to my bookings</Link></Button>
         )}
-        <p className="type-caption text-ink-secondary">Your booking is confirmed only when our payment provider tells us the money has arrived. Read <Link to="/legal/payments-and-fees" className="underline underline-offset-2">Payments & Fees</Link>.</p>
+        <p className="type-caption text-ink-secondary">Your booking is confirmed only when our payment provider tells us the money has arrived. Read <Link to="/legal/payments-and-fees" className="underline underline-offset-2">Payments & Fees</Link>. Never pay an artist outside Cultgig: <Link to="/safety" className="underline underline-offset-2">how to stay safe</Link>.</p>
       </section>
 
       {(phase === "open") && (

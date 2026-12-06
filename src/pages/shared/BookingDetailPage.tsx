@@ -1,8 +1,9 @@
 import { REVIEW_TEXT_MAX } from "@/domain/reviews";
 import { useEffect, useState } from "react";
-import { ChatCircleText, CheckCircle, Circle, EnvelopeSimple, Lifebuoy, LockSimple, MapPin, MinusCircle, Phone, Star, XCircle } from "@phosphor-icons/react";
+import { ChatCircleText, CheckCircle, Circle, EnvelopeSimple, Flag, Lifebuoy, LockSimple, MapPin, MinusCircle, Phone, Star, XCircle } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { ReportDialog } from "@/components/shared/ReportDialog";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { BookingStatusBadge, DemoBadge, PaymentStatusBadge } from "@/components/shared/StatusBadge";
@@ -336,6 +337,12 @@ function BookingActionsCard({ booking, act }: { booking: BookingDetails; act: <T
             <Lifebuoy aria-hidden /> Get help with this booking
           </Link>
         </Button>
+        <ReportDialog
+          targetType="booking"
+          targetId={id}
+          targetLabel="this booking"
+          trigger={<Button variant="ghost" className="justify-start"><Flag aria-hidden /> Report this booking</Button>}
+        />
       </div>
     </SectionCard>
   );

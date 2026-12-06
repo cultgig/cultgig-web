@@ -10,6 +10,7 @@ import {
   BookingModel,
   ChatAbuseQueueModel,
   ConversationModel,
+  GigModel,
   MessageModel,
   MessageOriginalModel,
 } from "../models/Marketplace";
@@ -125,6 +126,45 @@ describe("secure chat", () => {
       afterCursor: cursor,
     });
     expect(poll.body.data.items.map((item: { id: string }) => item.id)).toEqual([second.body.data.id]);
+  });
+
+  it("lists participant-safe conversation context, previews, avatars, and unread counts", async () => {
+    const { client, artist, clientHeaders, conversation } = await setupConversation();
+    const gig = await GigModel.create({
+      clientId: client._id,
+      title: "Wedding reception performance",
+      status: "draft",
+    });
+    await UserModel.updateOne({ _id: artist._id }, {
+      $set: { avatarUrl: "https://images.example.test/artist.jpg", contactPhone: "+919876543210" },
+    });
+    await ConversationModel.updateOne({ _id: conversation._id }, {
+      $set: {
+        "context.type": "gig",
+        "context.refId": gig._id,
+        lastMessagePreview: "Call me on ••••",
+        lastMessageAt: new Date("2026-04-15T12:00:00.000Z"),
+        [`unread.${String(client._id)}`]: 2,
+      },
+    });
+
+    const response = await rpc(clientHeaders, "listConversations", {});
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body.data).toHaveLength(1);
+    expect(response.body.data[0]).toMatchObject({
+      id: String(conversation._id),
+      context: { type: "gig", refId: String(gig._id) },
+      subject: "Wedding reception performance",
+      lastMessagePreview: "Call me on ••••",
+      unreadCount: 2,
+      otherParticipant: { name: "Meera Artist", avatarUrl: "https://images.example.test/artist.jpg" },
+      contactsUnlocked: false,
+    });
+    expect(JSON.stringify(response.body)).not.toContain("+919876543210");
+
+    const stranger = await seedUser({ clerkUserId: `chat-list-stranger-${++sequence}`, roles: ["client"] });
+    const strangerList = await rpc(fakeAuth.authenticate(stranger.clerkUserId), "listConversations", {});
+    expect(strangerList.body.data).toEqual([]);
   });
 
   it("queues repeated masked attempts and applies a one-hour cooldown", async () => {

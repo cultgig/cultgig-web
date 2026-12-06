@@ -75,7 +75,7 @@ describe("artist search", () => {
     const [card] = result.items;
     expect(Object.keys(card!).sort()).toEqual([
       "avatarPublicId", "city", "coverPublicId", "displayName", "fromPricePaise", "id", "primaryCategory",
-      "ratingAvg", "ratingCount", "responseLabel", "slug", "specialtyChips",
+      "ratingAvg", "ratingCount", "responseLabel", "signals", "slug", "specialtyChips",
     ]);
     expect(card).toMatchObject({ id: String(profile._id), coverPublicId: "cover-1", avatarPublicId: "avatar-1", responseLabel: "Replies within an hour", fromPricePaise: null });
     expect(card!.specialtyChips.length).toBeLessThanOrEqual(3);

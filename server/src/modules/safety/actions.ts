@@ -8,6 +8,7 @@ import type { AuthenticatedUser } from "../../middleware/auth";
 import {
   ArtistProfileModel,
   BlockModel,
+  BookingModel,
   ConversationModel,
   GigModel,
   MessageModel,
@@ -70,7 +71,9 @@ async function reportableTarget(viewer: Types.ObjectId, targetType: ReportTarget
   const notMine = trusted({ $ne: viewer });
   const found = targetType === "profile"
     ? await ArtistProfileModel.exists({ _id: id, status: "published", userId: notMine })
-    : targetType === "gig"
+    : targetType === "booking"
+      ? await BookingModel.exists({ _id: id, $or: [{ clientId: viewer }, { artistId: viewer }] })
+      : targetType === "gig"
       ? await GigModel.exists({ _id: id, status: trusted({ $ne: "draft" }), clientId: notMine })
       : targetType === "review"
         ? await ReviewModel.exists({

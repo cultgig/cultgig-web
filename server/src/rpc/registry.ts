@@ -146,11 +146,12 @@ import type { MediaCloudinaryAdapter } from "../modules/media/actions";
 import { REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_TEXT_MAX } from "../../../src/domain/reviews";
 import { REPORT_TARGET_TYPES } from "../../../src/domain/safety";
 import { blockConversation, blockUser, createReport } from "../modules/safety/actions";
+import { dismissFirstBookingGuide, getFirstBookingGuide } from "../modules/safety/guide";
 import { exportMyData, setContactPhone } from "../modules/account/actions";
 import { requestDeactivation, updateSettings } from "../modules/account/settings";
 import { createSupportTicket, listSupportTickets, setSupportTicketStatus, supportTicketInput } from "../modules/support/actions";
 import { SUPPORT_TICKET_STATUSES } from "../models/Marketplace";
-import { getArtistDashboard } from "../modules/dashboard/actions";
+import { getArtistDashboard, getClientDashboard } from "../modules/dashboard/actions";
 import { getSearchFacets, searchArtists, searchArtistsInput } from "../modules/search/artistSearch";
 import { listMyClientReviews, listMyReviews, replyToReview, reportReview, submitReview } from "../modules/reviews/actions";
 
@@ -1108,6 +1109,14 @@ const actions = [
     },
   }),
   defineAction({
+    name: "getClientDashboard",
+    roles: ["client"],
+    input: emptyInput,
+    async handler(context) {
+      return getClientDashboard(requireUser(context));
+    },
+  }),
+  defineAction({
     name: "updateSettings",
     roles: [],
     // Validated by the strict `settingsPatchSchema` inside the handler, so an unknown key is refused.
@@ -1797,8 +1806,25 @@ const actions = [
     write: true,
   }),
   defineAction({
+    name: "getFirstBookingGuide",
+    roles: ["client"],
+    input: emptyInput,
+    async handler(context) {
+      return getFirstBookingGuide(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "dismissFirstBookingGuide",
+    roles: ["client"],
+    input: emptyInput,
+    async handler(context) {
+      return dismissFirstBookingGuide(requireUser(context));
+    },
+    write: true,
+  }),
+  defineAction({
     name: "blockUser",
-    roles: ["artist"],
+    roles: ["artist", "client"],
     input: actionObject({ userId: requiredText(80) }),
     async handler(context, input) {
       return blockUser(requireUser(context), input.userId);

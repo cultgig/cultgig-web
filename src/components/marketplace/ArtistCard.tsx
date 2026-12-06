@@ -1,4 +1,5 @@
 import { BookmarkSimple, CheckCircle, MapPin } from "@phosphor-icons/react";
+import { ArtistSignals } from "@/components/marketplace/ArtistSignals";
 import { RatingStars, UserAvatar } from "@/components/shared/primitives";
 import { SafeImage } from "@/components/shared/SafeImage";
 import { getCategory } from "@/data/categories";
@@ -113,6 +114,7 @@ export function ArtistCard({ artist }: { artist: ArtistCardDto }) {
           <MapPin size={14} className="shrink-0" aria-hidden /> {artist.city}
           <span aria-hidden>·</span> {artist.responseLabel}
         </p>
+        <ArtistSignals signals={artist.signals} />
         <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
           <p className="figure type-label text-ink-strong">{fromPriceLabel(artist.fromPricePaise)}</p>
           {artist.ratingCount > 0 ? <RatingStars value={artist.ratingAvg} count={artist.ratingCount} /> : <span className="type-caption text-ink-secondary">No reviews yet</span>}

@@ -10,11 +10,14 @@ import {
   MagnifyingGlass,
   PaperPlaneRight,
   Prohibit,
+  WarningCircle,
   X,
 } from "@phosphor-icons/react";
+import { DIVERSION_FLAG, DIVERSION_WARNING } from "@/domain/safety";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
 import { OfferTimeline } from "@/components/marketplace/OfferTimeline";
 import { AcceptOfferDialog } from "@/components/marketplace/AcceptOfferDialog";
@@ -24,7 +27,7 @@ import { ReportDialog } from "@/components/shared/ReportDialog";
 import { MediaUploader } from "@/components/shared/MediaUploader";
 import { DemoBadge, ToneBadge } from "@/components/shared/StatusBadge";
 import { UserAvatar } from "@/components/shared/primitives";
-import { EmptyState, NotFoundState } from "@/components/shared/states";
+import { EmptyState, ErrorState, NotFoundState, PageSkeleton } from "@/components/shared/states";
 import { categoryLabel } from "@/data/categories";
 import { formatPaise } from "@/domain/money";
 import { currentPendingProposal, isProposalExpired, latestProposal, MAX_PROPOSAL_ROUNDS, negotiationStage, participantRole } from "@/domain/proposals";
@@ -33,8 +36,8 @@ import { Link, useRouter } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import { usePollQuery } from "@/services/queries/usePollQuery";
-import { unreadCount } from "@/state/selectors";
-import { useConversations, useMessages } from "@/services/queries";
+import { useConversationList } from "@/services/queries";
+import type { ChatConversationListItem } from "@/services/backend/types";
 import type { ChatMessage, ConversationThread, ProposalVersion } from "@/types/marketplace";
 import { formatDate, formatRelative, formatTime24, todayDateOnly } from "@/utils/format";
 
@@ -42,15 +45,43 @@ const stageLabel = { inquiry: "Inquiry", proposal_received: "Proposal received",
 const stageTone = { inquiry: "neutral", proposal_received: "info", negotiating: "info", offer_accepted: "success" } as const;
 type DisplayMessage = ChatMessage & { deliveryStatus?: "sending" | "sent" | "failed" };
 
-function ConversationList({ threads, activeId, viewerId }: { threads: ConversationThread[]; activeId?: string; viewerId: string }) {
+function ConversationList({
+  conversations,
+  threads,
+  activeId,
+  viewerId,
+  isClient,
+  isLoading,
+  isError,
+  retry,
+}: {
+  conversations: ChatConversationListItem[];
+  threads: ConversationThread[];
+  activeId?: string;
+  viewerId: string;
+  isClient: boolean;
+  isLoading: boolean;
+  isError: boolean;
+  retry: () => void;
+}) {
   const [q, setQ] = useState("");
-  const [filter, setFilter] = useState<"all" | "unread" | "action">("all");
-  const filtered = threads.filter((t) => {
-    const other = t.clientUserId === viewerId ? t.artistName : t.clientName;
-    const matches = !q || `${other} ${t.subject}`.toLowerCase().includes(q.toLowerCase());
+  const [filter, setFilter] = useState<"all" | "unread" | "bookings" | "inquiries" | "action">("all");
+  const threadsById = new Map(threads.map((thread) => [thread.id, thread]));
+  const filters = isClient
+    ? ["all", "unread", "bookings", "inquiries"] as const
+    : ["all", "unread", "action"] as const;
+  useEffect(() => setFilter("all"), [isClient]);
+  const filtered = conversations.filter((conversation) => {
+    const matches = !q || `${conversation.otherParticipant.name} ${conversation.subject} ${conversation.lastMessagePreview}`.toLowerCase().includes(q.toLowerCase());
     if (!matches) return false;
-    if (filter === "unread") return unreadCount(t, viewerId) > 0;
-    if (filter === "action") return t.proposals.some((p) => p.status === "pending" && p.proposedByUserId !== viewerId);
+    if (filter === "unread") return conversation.unreadCount > 0;
+    if (filter === "bookings") return conversation.context.type === "booking";
+    if (filter === "inquiries") return conversation.context.type === "inquiry";
+    if (filter === "action") {
+      return threadsById.get(conversation.id)?.proposals.some(
+        (proposal) => proposal.status === "pending" && proposal.proposedByUserId !== viewerId,
+      ) ?? false;
+    }
     return true;
   });
   return (
@@ -61,7 +92,7 @@ function ConversationList({ threads, activeId, viewerId }: { threads: Conversati
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search conversations" aria-label="Search conversations" className="h-9 pl-9" />
         </div>
         <div className="flex gap-1" role="group" aria-label="Filter conversations">
-          {(["all", "unread", "action"] as const).map((f) => (
+          {filters.map((f) => (
             <button
               key={f}
               type="button"
@@ -69,36 +100,42 @@ function ConversationList({ threads, activeId, viewerId }: { threads: Conversati
               onClick={() => setFilter(f)}
               className={cn("rounded-full px-3 py-1 touch:min-h-11 touch:min-w-11 type-label-sm", filter === f ? "bg-brand-subtle text-brand" : "text-ink-secondary hover:bg-surface-low")}
             >
-              {f === "all" ? "All" : f === "unread" ? "Unread" : "Needs response"}
+              {f === "all" ? "All" : f === "unread" ? "Unread" : f === "bookings" ? "Bookings" : f === "inquiries" ? "Inquiries" : "Needs response"}
             </button>
           ))}
         </div>
       </div>
-      <ul className="flex-1 overflow-y-auto" aria-label="Conversations">
-        {filtered.length === 0 && <li className="p-6 text-center type-body-sm text-ink-secondary">{q || filter !== "all" ? "No conversations match." : "No conversations yet."}</li>}
-        {filtered.map((t) => {
-          const isClient = t.clientUserId === viewerId;
-          const other = isClient ? t.artistName : t.clientName;
-          const last = t.messages[t.messages.length - 1];
-          const unread = unreadCount(t, viewerId);
-          const needsResponse = t.proposals.some((p) => p.status === "pending" && p.proposedByUserId !== viewerId);
+      {isError ? (
+        <div className="p-3"><ErrorState title="Messages couldn't load" onRetry={retry} /></div>
+      ) : isLoading ? (
+        <div className="p-3"><PageSkeleton rows={5} /></div>
+      ) : (
+        <ul className="flex-1 overflow-y-auto" aria-label="Conversations">
+          {filtered.length === 0 && <li className="p-6 text-center type-body-sm text-ink-secondary">{q || filter !== "all" ? "No conversations match." : "No conversations yet."}</li>}
+          {filtered.map((conversation) => {
+          const other = conversation.otherParticipant.name;
+          const unread = conversation.unreadCount;
+          const needsResponse = threadsById.get(conversation.id)?.proposals.some(
+            (proposal) => proposal.status === "pending" && proposal.proposedByUserId !== viewerId,
+          ) ?? false;
+          const contextLabel = conversation.context.type === "booking" ? "Booking" : conversation.context.type === "inquiry" ? "Inquiry" : "Gig";
           return (
-            <li key={t.id}>
+            <li key={conversation.id}>
               <Link
-                to={`/messages/${t.id}`}
-                aria-current={t.id === activeId ? "true" : undefined}
-                className={cn("flex gap-3 border-b border-line px-3 py-3 hover:bg-surface-low", t.id === activeId && "bg-brand-subtle hover:bg-brand-subtle")}
+                to={`/messages/${conversation.id}`}
+                aria-current={conversation.id === activeId ? "true" : undefined}
+                className={cn("flex gap-3 border-b border-line px-3 py-3 hover:bg-surface-low", conversation.id === activeId && "bg-brand-subtle hover:bg-brand-subtle")}
               >
-                <UserAvatar name={other} className="size-10" />
+                <UserAvatar name={other} src={conversation.otherParticipant.avatarUrl || undefined} className="size-10" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline justify-between gap-2">
                     <p className={cn("truncate type-body", unread ? "font-semibold text-ink" : "font-medium text-ink")}>{other}</p>
-                    {last && <span className="shrink-0 type-metadata text-ink-secondary">{formatRelative(last.createdAt)}</span>}
+                    {conversation.lastMessageAt && <span className="shrink-0 type-metadata text-ink-secondary">{formatRelative(conversation.lastMessageAt)}</span>}
                   </div>
-                  <p className="truncate type-caption text-ink-secondary">{t.subject}</p>
+                  <p className="truncate type-caption text-ink-secondary">{contextLabel} · {conversation.subject}</p>
                   <div className="mt-0.5 flex items-center gap-2">
                     <p className={cn("min-w-0 flex-1 truncate type-body-sm", unread ? "text-ink" : "text-ink-secondary")}>
-                      {last ? `${last.senderUserId === viewerId ? "You: " : ""}${last.body}` : "No messages yet"}
+                      {conversation.lastMessagePreview || "No messages yet"}
                     </p>
                     {needsResponse && <span className="shrink-0 rounded-full bg-status-warning-soft px-1.5 type-metadata text-status-warning">Offer</span>}
                     {unread > 0 && (
@@ -112,8 +149,9 @@ function ConversationList({ threads, activeId, viewerId }: { threads: Conversati
               </Link>
             </li>
           );
-        })}
-      </ul>
+          })}
+        </ul>
+      )}
     </div>
   );
 }
@@ -405,13 +443,15 @@ function ThreadView({ thread, openOfferOnMount = false }: { thread: Conversation
       {!thread.contactsUnlocked ? (
         <div className="flex items-start gap-2 border-b border-line bg-surface-low px-4 py-3 type-body-sm text-ink-secondary">
           <Info size={18} className="mt-0.5 shrink-0" aria-hidden />
-          <p>
-            Contact details stay hidden until the booking is confirmed.{" "}
-            <details className="inline">
-              <summary className="inline cursor-pointer text-brand underline underline-offset-2 touch:-my-3 touch:inline-flex touch:min-h-11 touch:min-w-11 touch:items-center">Why?</summary>
-              <span className="mt-2 block max-w-xl">Keeping contact details in Cultgig protects both sides and helps us support your booking. You can still share event details and attachments here.</span>
-            </details>
-          </p>
+          <div>
+            <span>{role === "client" ? "Phone numbers and emails stay hidden until you confirm a booking. This keeps your payment protected." : "Contact details stay hidden until the booking is confirmed."}{" "}</span>
+            <Popover>
+              <PopoverTrigger className="text-brand underline underline-offset-2">Why?</PopoverTrigger>
+              <PopoverContent className="type-body-sm">
+                Keeping contact details in Cultgig protects both sides and helps us support your booking. You can still share event details and attachments here.
+              </PopoverContent>
+            </Popover>
+          </div>
         </div>
       ) : thread.otherContactPhone ? (
         <p className="border-b border-line bg-surface-low px-4 py-2 type-body-sm text-ink-secondary">
@@ -493,6 +533,14 @@ function ThreadView({ thread, openOfferOnMount = false }: { thread: Conversation
                   <div className={cn("max-w-[85%] rounded-2xl px-3.5 py-2.5 sm:max-w-[70%]", mine ? "rounded-br-md border border-line-subtle bg-brand-subtle text-ink" : "rounded-bl-md border border-line bg-surface text-ink")}>
                     {!mine && <p className="type-label-sm text-ink-secondary">{m.senderName}</p>}
                     <p className="whitespace-pre-wrap break-words type-body">{m.body}</p>
+                    {!mine && role === "client" && m.flags?.reason?.includes(DIVERSION_FLAG) && (
+                      <p data-testid="diversion-warning" className="mt-2 flex items-start gap-1.5 rounded-lg bg-status-warning-soft p-2 type-caption text-ink">
+                        <WarningCircle size={14} className="mt-0.5 shrink-0 text-status-warning" aria-hidden />
+                        <span>
+                          {DIVERSION_WARNING} <Link to="/safety" className="underline underline-offset-2">Staying safe on Cultgig</Link>
+                        </span>
+                      </p>
+                    )}
                     {m.attachments?.map((attachment) => (
                       <img
                         key={attachment.publicId}
@@ -606,6 +654,19 @@ function ThreadView({ thread, openOfferOnMount = false }: { thread: Conversation
             <PaperPlaneRight weight="fill" aria-hidden />
           </Button>
         </form>
+        {role === "client" && (
+          <div className="mt-2 flex flex-wrap gap-2" aria-label="Quick replies">
+            {[
+              ["Ask about availability", "Hi! Are you available for this event date?"],
+              ["Ask what's included", "Hi! Could you share what's included in your quote?"],
+              ["Ask for a revised quote", "Hi! Could you send a revised quote for this event?"],
+            ].map(([label, message]) => (
+              <Button key={label} type="button" variant="outline" size="sm" onClick={() => setBody(message)}>
+                {label}
+              </Button>
+            ))}
+          </div>
+        )}
         <p className="mt-2 flex justify-between gap-4 type-metadata text-ink-secondary">
           <span className="hidden sm:inline"><kbd className="rounded border border-line bg-surface-low px-1 font-sans">Enter</kbd> sends · <kbd className="rounded border border-line bg-surface-low px-1 font-sans">Shift</kbd> + <kbd className="rounded border border-line bg-surface-low px-1 font-sans">Enter</kbd> adds a line</span>
           <span aria-live="polite">{body.length}/1,000 characters · Keep payments on Cultgig</span>
@@ -627,6 +688,7 @@ export default function MessagesPage({ conversationId }: { conversationId?: stri
   usePageMeta("Messages");
   const { query } = useRouter();
   const { viewer, conversations, refresh } = useMarketplace();
+  const conversationList = useConversationList();
   const poll = useCallback(async () => {
     if (!await refresh()) throw new Error("The message refresh failed.");
   }, [refresh]);
@@ -639,7 +701,7 @@ export default function MessagesPage({ conversationId }: { conversationId?: stri
     return <NotFoundState title="Conversation not found" description="It may belong to a different account, or the link may be wrong." backTo="/messages" backLabel="All messages" />;
   }
 
-  if (!conversations.length) {
+  if (!conversations.length && !conversationList.isLoading && !conversationList.isError && !conversationList.data?.length) {
     return (
       <div className="space-y-6">
         <h1 className="type-h1 text-ink-strong">Messages</h1>
@@ -658,7 +720,16 @@ export default function MessagesPage({ conversationId }: { conversationId?: stri
       <h1 className={cn("type-h1 text-ink-strong", active && "sr-only lg:not-sr-only")}>Messages</h1>
       <div className="grid h-[calc(100dvh-var(--header-height)-var(--bottom-nav-height)-80px)] min-h-96 overflow-hidden rounded-xl border border-line bg-surface lg:h-[calc(100dvh-var(--header-height)-120px)] lg:min-h-[520px] lg:grid-cols-[320px_1fr]">
         <div className={cn("min-h-0 min-w-0 border-r border-line", active && "hidden lg:block")}>
-          <ConversationList threads={conversations} activeId={active?.id} viewerId={viewer.id} />
+          <ConversationList
+            conversations={conversationList.data ?? []}
+            threads={conversations}
+            activeId={active?.id}
+            viewerId={viewer.id}
+            isClient={viewer.activeRole === "client"}
+            isLoading={conversationList.isLoading}
+            isError={conversationList.isError}
+            retry={() => void conversationList.refetch()}
+          />
         </div>
         <div className={cn("min-h-0 min-w-0", !active && "hidden lg:flex lg:items-center lg:justify-center")}>
           {active ? (

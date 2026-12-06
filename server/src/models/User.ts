@@ -21,6 +21,8 @@ const userSchema = new Schema(
         message: "Enter a valid contact phone number.",
       },
     },
+    /** Set once the client dismisses the first-booking explainer; never cleared. */
+    firstBookingGuideDismissedAt: { type: Date, default: null },
     roles: { type: [{ type: String, enum: ["artist", "client"] }], default: [] },
     activeRole: { type: String, enum: ["artist", "client"], default: null },
     onboarding: {

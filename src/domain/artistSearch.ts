@@ -1,4 +1,5 @@
 import type { CategorySlug } from "../types/marketplace";
+import type { ArtistSignal } from "./safety";
 
 /** The shapes shared by the `searchArtists` / `getSearchFacets` actions and the screens that call them. */
 export const ARTIST_SEARCH_SORTS = ["best", "rating", "price_low", "price_high", "newest"] as const;
@@ -15,6 +16,7 @@ export const ARTIST_SEARCH_COUNT_CAP = 500;
 export interface SearchArtistsInput {
   q?: string;
   category?: CategorySlug;
+  categories?: CategorySlug[];
   city?: string;
   minPricePaise?: number;
   maxPricePaise?: number;
@@ -43,6 +45,8 @@ export interface ArtistCardDto {
   ratingAvg: number;
   ratingCount: number;
   responseLabel: string;
+  /** Plain facts such as "No completed bookings yet". Information, not warnings. */
+  signals?: ArtistSignal[];
   isAvailableOnRequestedDate?: boolean;
 }
 

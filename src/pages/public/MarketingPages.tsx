@@ -7,6 +7,7 @@ import { aboutContent } from "@/content/about";
 import { detailedFaqList } from "@/content/faq";
 import { pageImages } from "@/content/images";
 import { editorialGuides } from "@/data/guides";
+import { FIRST_BOOKING_GUIDE } from "@/domain/safety";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
 
@@ -435,6 +436,49 @@ export function TrustAndSafetyPage() {
           badges or unverified review counts.
         </p>
       </TextIntro>
+
+      <section aria-labelledby="client-safety" className="space-y-5">
+        <h2 id="client-safety" className="type-h2 text-ink-strong">Booking an artist? Stay safe</h2>
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          {[
+            {
+              title: "Never pay outside Cultgig",
+              copy: "If anyone asks you to pay by UPI, cash or bank transfer instead of checkout, say no and keep talking in Cultgig. Money sent outside has no refund protection and no dispute support.",
+            },
+            {
+              title: "Never share OTPs or card details with an artist",
+              copy: "No artist needs your OTP, card number, CVV or UPI PIN. You enter card details only in the secure payment window at checkout, never in a chat.",
+            },
+            {
+              title: "How to spot a fake profile",
+              copy: "Be careful with portfolios that look copied from elsewhere, prices far below similar artists, no reviews combined with pressure to hurry, requests to move to another app, and details that don't match from one place to the next.",
+            },
+            {
+              title: "How to report",
+              copy: "Use Report on an artist's profile, on a single message in a conversation, or on the booking page. Reports are confidential and the person isn't told who reported them. If someone is in immediate danger, call 112.",
+            },
+          ].map((card) => (
+            <div key={card.title} className="space-y-1.5 rounded-2xl border border-line bg-surface p-6">
+              <h3 className="type-h3 text-ink-strong">{card.title}</h3>
+              <p className="type-body text-ink-secondary">{card.copy}</p>
+            </div>
+          ))}
+        </div>
+        <div className="space-y-3 rounded-2xl border border-line bg-surface p-6">
+          <h3 className="type-h3 text-ink-strong">How your payment is protected</h3>
+          <dl className="space-y-2 type-body">
+            {FIRST_BOOKING_GUIDE.map((item) => (
+              <div key={item.title}>
+                <dt className="font-semibold text-ink">{item.title}</dt>
+                <dd className="text-ink-secondary">{item.body}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="type-body-sm text-ink-secondary">
+            Questions? <Link to="/support" className="underline underline-offset-2">Contact support</Link> or read the <Link to="/refund-policy" className="underline underline-offset-2">refund policy</Link>.
+          </p>
+        </div>
+      </section>
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
         {[

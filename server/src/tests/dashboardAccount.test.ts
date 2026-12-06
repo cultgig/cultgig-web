@@ -34,6 +34,12 @@ const dashboard = async (pair: Pair) => {
   return response.body.data;
 };
 
+const clientDashboard = async (pair: Pair) => {
+  const response = await rpc(pair.client.clerkUserId, "getClientDashboard");
+  expect(response.status).toBe(200);
+  return response.body.data;
+};
+
 const soon = (hours: number) => new Date(Date.now() + hours * HOUR);
 
 describe("dashboard and account", () => {
@@ -101,6 +107,103 @@ describe("dashboard and account", () => {
     await seedBooking(pair, "confirmed", soon(101));
     await notify({ userId: String(pair.artist._id), type: "review_received", title: "New", body: "Something changed." });
     expect((await dashboard(pair)).counts.activeBookings).toBe(2);
+  });
+
+  it("returns a bounded, role-scoped client dashboard with prioritized actions and public recommendations", async () => {
+    const pair = await seedPair();
+    const other = await seedPair();
+    const negotiatingArtist = await seedPair();
+    await seedBooking(negotiatingArtist, "negotiating", soon(96));
+    const negotiation = await seedBooking(pair, "negotiating", soon(48));
+    const offer = await OfferModel.create({
+      bookingId: negotiation._id,
+      bookingVersion: negotiation.version,
+      version: 1,
+      fromRole: "artist",
+      amountPaise: 250_000,
+      status: "pending",
+      expiresAt: soon(12),
+    });
+    const awaitingPayment = await seedBooking(pair, "awaiting_payment", soon(72), { awaitingPaymentUntil: soon(6) });
+    const eventSoon = await seedBooking(pair, "confirmed", soon(24));
+    const completion = await seedBooking(pair, "completion_pending", soon(-4), { completionDueAt: soon(68) });
+    await seedBooking(pair, "completed", soon(-30), { completedAt: soon(-2) });
+    const gigBase = {
+      clientId: pair.client._id,
+      category: "music-and-bands",
+      description: "An evening performance for a family celebration.",
+      city: "Mumbai",
+      venueType: "indoor",
+      eventDate: soon(24 * 20).toISOString().slice(0, 10),
+      startTime: "18:00",
+      durationHours: 2,
+      budgetMinPaise: 100_000,
+      budgetMaxPaise: 200_000,
+    };
+    await GigModel.create({ ...gigBase, title: "Complete this draft", status: "draft" });
+    const expiringGig = await GigModel.create({
+      ...gigBase,
+      title: "This gig closes soon",
+      status: "open",
+      expiresAt: soon(48),
+    });
+    const conversation = await seedConversation(pair, eventSoon._id);
+    await ConversationModel.updateOne(
+      { _id: conversation._id },
+      { $set: { [`unread.${String(pair.client._id)}`]: 2 } },
+    );
+
+    const data = await clientDashboard(pair);
+    expect(data.nextActions.map((action: { kind: string }) => action.kind)).toEqual([
+      "offer", "payment", "event", "completion", "review", "draft", "expiring", "messages",
+    ]);
+    expect(data.nextActions[0]).toMatchObject({
+      id: `offer:${String(negotiation._id)}`,
+      detail: expect.stringContaining("Expires"),
+    });
+    expect(data.nextActions[1].id).toBe(`payment:${String(awaitingPayment._id)}`);
+    expect(data.nextActions[5].path).toMatch(/\/client\/gigs\/.+\/edit$/);
+    expect(data.nextActions[6].path).toBe(`/client/gigs/${String(expiringGig._id)}`);
+    expect(data.upcoming).toHaveLength(1);
+    expect(data.counts.newApplicants).toBe(0);
+    expect(data.recommended.map((artist: { id: string }) => artist.id)).not.toContain(String(pair.profile._id));
+    expect(data.recommended.map((artist: { id: string }) => artist.id)).toContain(String(other.profile._id));
+    expect(data.recommended.map((artist: { id: string }) => artist.id)).toContain(String(negotiatingArtist.profile._id));
+    expect(data.nextActions.length).toBeLessThanOrEqual(24);
+    expect(data.recentActivity.length).toBeLessThanOrEqual(5);
+    expect(JSON.stringify(data)).not.toContain(pair.artist.email);
+    expect(JSON.stringify(data)).not.toContain(pair.client.email);
+    expect(data.recommended[0]).not.toHaveProperty("contactPhone");
+    expect(data.recommended[0]).not.toHaveProperty("userId");
+
+    expect((await rpc(pair.artist.clerkUserId, "getClientDashboard")).status).toBe(403);
+    expect((await rpc(other.client.clerkUserId, "getClientDashboard")).status).toBe(200);
+    expect((await request(app).post("/api/rpc").send({ action: "getClientDashboard", input: {} })).status).toBe(401);
+    expect(offer.status).toBe("pending");
+  });
+
+  it("invalidates the client dashboard cache after a write", async () => {
+    const pair = await seedPair();
+    expect((await clientDashboard(pair)).nextActions).toHaveLength(0);
+
+    await GigModel.create({
+      clientId: pair.client._id,
+      title: "A draft added outside the dashboard request",
+      category: "music-and-bands",
+      description: "An evening performance for a family celebration.",
+      city: "Mumbai",
+      venueType: "indoor",
+      eventDate: soon(24 * 20).toISOString().slice(0, 10),
+      startTime: "18:00",
+      durationHours: 2,
+      budgetMinPaise: 100_000,
+      budgetMaxPaise: 200_000,
+      status: "draft",
+    });
+    expect((await clientDashboard(pair)).nextActions).toHaveLength(0);
+
+    expect((await rpc(pair.client.clerkUserId, "setContactPhone", { phone: "+919876543210" })).status).toBe(200);
+    expect((await clientDashboard(pair)).nextActions.map((action: { kind: string }) => action.kind)).toContain("draft");
   });
 
   it("stores a contact phone in E.164 or not at all", async () => {
