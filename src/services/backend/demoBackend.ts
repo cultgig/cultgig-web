@@ -15,8 +15,18 @@ import { defaultArtistFilters, filterArtists, type ArtistSort } from "../../feat
 import { demoDashboard } from "./demoDashboard";
 import { normaliseContactPhone } from "@/domain/phone";
 import { assertRating, canWriteReply, publicReviewText, REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_PAGE_SIZE, REVIEW_TEXT_MAX } from "@/domain/reviews";
-import type { MyReview } from "./types";
-import type { Review } from "@/types/marketplace";
+import type { MyReview, ReviewCursor } from "./types";
+import type { PortfolioItem, Review } from "@/types/marketplace";
+import {
+  MAX_SAVED_ARTISTS,
+  PROFILE_AVAILABILITY_DAYS,
+  PROFILE_PORTFOLIO_PAGE,
+  PROFILE_REVIEW_PAGE,
+  type PortfolioCursor,
+  type PublicArtistProfileDto,
+  type PublicPortfolioItem,
+  type PublicReview,
+} from "@/domain/publicProfile";
 import { DEMO_DATA_VERSION, createDemoSeed, defaultSettings, type DemoDatabase } from "../../data/demoSeed";
 import { assertApplicationDraft, COVER_NOTE_MAX, DAILY_APPLICATION_LIMIT } from "../../domain/applications";
 import { OFFER_EXPIRY_HOURS } from "../../domain/timers";
@@ -41,6 +51,7 @@ import {
   quickAnswersError, stateForCity, validOtherCity, type ClientType,
 } from "../../domain/clientOnboardingQuestions";
 import { ONBOARDING_CATEGORIES } from "../../domain/onboardingQuestions";
+import { SUPPORT_CATEGORIES } from "../../types/marketplace";
 import { assertApplicationTransition, assertCanApply, assertGigTransition, validateGigForPublish } from "../../domain/gigs";
 import { INQUIRY_DECLINE_REASONS, INQUIRY_EXPIRY_DAYS, DAILY_INQUIRY_LIMIT, recordReplySample } from "../../domain/inquiries";
 import { maskMessage, maskPreBookingMessage } from "../../domain/masking";
@@ -294,6 +305,23 @@ const GIG_EDITABLE = [
   "budgetMode", "budgetMinInr", "budgetMaxInr", "travelCovered", "applicationDeadline", "experiencePreference", "locationPreference",
 ] as const satisfies readonly (keyof EventGig)[];
 
+function demoPortfolioItem(item: PortfolioItem): PublicPortfolioItem {
+  return {
+    id: item.id,
+    kind: item.type === "image" || item.type === "video" || item.type === "audio" ? item.type : "link",
+    title: item.title,
+    caption: item.caption,
+    publicId: "",
+    url: item.mediaUrl,
+    posterUrl: item.posterUrl ?? "",
+    durationSec: item.durationSec ?? null,
+  };
+}
+
+function demoReview(review: Review): PublicReview {
+  return { id: review.id, rating: review.ratings.overall, text: review.text, artistReply: review.reply ?? "", createdAt: review.createdAt };
+}
+
 export function createDemoBackend({ store, clock = () => new Date(), idFactory = defaultId }: DemoBackendOptions): Backend {
   const uploadedMediaByPublicId = new Map<string, UploadedMedia>();
   const listeners = new Set<() => void>();
@@ -343,6 +371,10 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     return uid ? db.users.find((u) => u.id === uid) ?? null : null;
   }
 
+  function clientCategories(db: DemoDatabase, userId: string): string[] {
+    const answers = db.clientOnboarding?.[userId]?.quickAnswers.c2;
+    return Array.isArray(answers) ? answers : [];
+  }
   type ClientOnboardingState = NonNullable<DemoDatabase["clientOnboarding"]>[string];
   function clientStepsDone(state: ClientOnboardingState): boolean[] {
     const needsOrganisation = CLIENT_TYPES_WITH_ORGANISATION.includes(state.clientType as ClientType);
@@ -651,7 +683,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     const open = db.reports.some((r) => r.reporterUserId === viewer.id && r.targetType === "booking" && r.targetId === booking.id && r.status === "open");
     if (!open) {
       db.reports.unshift({ id: id("report"), reporterUserId: viewer.id, targetType: "booking", targetId: booking.id, reason: "booking_problem", details, status: "open", createdAt: now() });
-      db.supportTickets.unshift({ id: id("ticket"), userId: viewer.id, issueType: "dispute", bookingReference: booking.id, name: viewer.displayName, email: viewer.email, message: details, status: "recorded_demo", createdAt: now() });
+      db.supportTickets.unshift({ id: id("ticket"), userId: viewer.id, role: viewer.activeRole, subject: "Problem with a booking", category: "booking", message: details, bookingId: booking.id, masked: false, status: "open", createdAt: now() });
     }
     if (booking.status === "completed" || !canTransition(booking, "disputed", bookingRoleFor(booking, viewer.id)!)) return { disputed: booking.status === "disputed" };
     moveBooking(db, booking, viewer, "disputed", details);
@@ -760,8 +792,16 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     return {
       viewer,
       settings: {
-        ...viewerSettings,
-        notifications: { ...viewerSettings.notifications, eventReminders: viewerSettings.notifications.eventReminders ?? true },
+        userId: viewer.id,
+        notifications: {
+          emailCritical: true,
+          inApp: true,
+          eventReminderEmail: viewerSettings.notifications.eventReminders ?? true,
+        },
+        marketingEmails: viewerSettings.marketingEmails === true,
+        discovery: viewer.roles.includes("client")
+          ? viewerSettings.discovery ?? { city: db.clientOnboarding?.[viewer.id]?.city ?? "", categories: clientCategories(db, viewer.id) }
+          : null,
       },
       notificationPrefs: { eventReminderEmail: viewerSettings.notifications.eventReminders ?? true },
       artists,
@@ -779,7 +819,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       unreadNotificationCount: db.notifications.filter((n) => n.userId === viewer.id && !n.read).length,
       savedArtistIds: db.savedArtists.filter((s) => s.userId === viewer.id).map((s) => s.artistProfileId),
       reviews: publishedReviews,
-      supportTickets: db.supportTickets.filter((t) => t.userId === viewer.id),
+      supportTickets: db.supportTickets.filter((t) => t.userId === viewer.id).map(({ userId: _u, role: _r, message: _m, bookingId: _b, ...ticket }) => ticket),
     };
   }
 
@@ -910,6 +950,76 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
   /* Marketplace                                                      */
   /* ---------------------------------------------------------------- */
 
+  const demoProfile = async (slug: string): Promise<PublicArtistProfileDto> => {
+      const db = load();
+      const profile = db.artistProfiles.find((candidate) => candidate.slug === slug && candidate.published);
+      if (!profile) throw new DomainError("not_found", "This artist profile isn't available.");
+      const reviews = db.reviews
+        .filter((review) => review.artistProfileId === profile.id && review.status !== "removed")
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const unavailable = new Set(profile.unavailableDates);
+      const start = new Date(`${today()}T00:00:00.000Z`);
+      const availability: Record<string, boolean> = {};
+      for (let offset = 0; offset < PROFILE_AVAILABILITY_DAYS; offset += 1) {
+        const date = new Date(start.getTime() + offset * 86_400_000);
+        const day = date.getUTCDay();
+        availability[date.toISOString().slice(0, 10)] = day >= 1 && day <= 5 && !unavailable.has(date.toISOString().slice(0, 10));
+      }
+      const card = artistToCard(profile, db.reviews);
+      const portfolio = profile.portfolio.map(demoPortfolioItem);
+      const reviewItems = reviews.map(demoReview);
+      return {
+        id: profile.id,
+        slug: profile.slug,
+        displayName: profile.displayName,
+        tagline: profile.tagline,
+        bio: profile.bio,
+        primaryCategory: profile.primaryCategory,
+        city: profile.city,
+        state: profile.state ?? "",
+        coverPublicId: profile.coverUrl,
+        avatarPublicId: profile.avatarUrl,
+        ratingAvg: card.ratingAvg,
+        ratingCount: card.ratingCount,
+        responseLabel: card.responseLabel,
+        completedBookings: db.bookings.filter((booking) => booking.artistProfileId === profile.id && booking.status === "completed").length,
+        languages: profile.languages,
+        travel: { mode: profile.workingMode, radiusKm: profile.travelRadiusKm, cities: profile.travelCities },
+        services: profile.packages.filter((pkg) => pkg.priceInr !== null).map((pkg) => ({
+          id: pkg.id,
+          title: pkg.title,
+          fromPricePaise: (pkg.priceInr ?? 0) * 100,
+          unit: pkg.duration || "per event",
+          inclusions: pkg.inclusions,
+        })),
+        portfolio: { items: portfolio.slice(0, PROFILE_PORTFOLIO_PAGE), nextCursor: portfolio.length > PROFILE_PORTFOLIO_PAGE ? { order: PROFILE_PORTFOLIO_PAGE - 1, id: portfolio[PROFILE_PORTFOLIO_PAGE - 1].id } : null },
+        reviews: { items: reviewItems.slice(0, PROFILE_REVIEW_PAGE), nextCursor: reviewItems.length > PROFILE_REVIEW_PAGE ? { createdAt: reviewItems[PROFILE_REVIEW_PAGE - 1].createdAt, id: reviewItems[PROFILE_REVIEW_PAGE - 1].id } : null },
+        availability,
+      };
+  };
+
+  const demoMorePortfolio = async (slug: string, cursor: PortfolioCursor) => {
+      const profile = load().artistProfiles.find((candidate) => candidate.slug === slug && candidate.published);
+      if (!profile) throw new DomainError("not_found", "This artist profile isn't available.");
+      const all = profile.portfolio.map(demoPortfolioItem);
+      const from = all.findIndex((item) => item.id === cursor.id) + 1;
+      const items = all.slice(from, from + PROFILE_PORTFOLIO_PAGE);
+      return { items, nextCursor: from + items.length < all.length ? { order: from + items.length - 1, id: items[items.length - 1].id } : null };
+  };
+
+  const demoMoreReviews = async (slug: string, cursor: ReviewCursor) => {
+      const db = load();
+      const profile = db.artistProfiles.find((candidate) => candidate.slug === slug && candidate.published);
+      if (!profile) throw new DomainError("not_found", "This artist profile isn't available.");
+      const all = db.reviews
+        .filter((review) => review.artistProfileId === profile.id && review.status !== "removed")
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map(demoReview);
+      const from = all.findIndex((item) => item.id === cursor.id) + 1;
+      const items = all.slice(from, from + PROFILE_REVIEW_PAGE);
+      return { items, nextCursor: from + items.length < all.length ? { createdAt: items[items.length - 1].createdAt, id: items[items.length - 1].id } : null };
+  };
+
   const market: MarketplaceApi = {
     provider: "demo",
 
@@ -1039,19 +1149,52 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     },
 
     async updateSettings(patch) {
-      mutate((db, viewer) => {
+      return mutate((db, viewer) => {
+        const bad = (message: string): never => { throw new DomainError("invalid_input", message); };
+        const raw = patch as Record<string, unknown>;
+        // Same strictness as the server: anything outside these keys is refused, never ignored.
+        if (Object.keys(raw).some((key) => !["notifications", "marketingEmails", "discovery"].includes(key))) bad("Those settings can't be changed.");
         const idx = db.settings.findIndex((s) => s.userId === viewer.id);
-        const current = idx >= 0 ? db.settings[idx] : defaultSettings(viewer.id);
-        const safe = pick(patch, ["profileVisibility", "showCityOnProfile"] as const);
-        if (safe.profileVisibility && !["public", "hidden"].includes(safe.profileVisibility)) throw new DomainError("invalid_input", "Unknown visibility setting.");
-        const notifications = { ...current.notifications };
-        for (const key of Object.keys(current.notifications) as (keyof typeof notifications)[]) {
-          const v = patch.notifications?.[key];
-          if (typeof v === "boolean") notifications[key] = v;
+        const current = idx >= 0 ? db.settings[idx]! : defaultSettings(viewer.id);
+        const next = { ...current, notifications: { ...current.notifications }, userId: viewer.id };
+        if (patch.notifications !== undefined) {
+          const prefs = patch.notifications as Record<string, unknown>;
+          for (const [key, value] of Object.entries(prefs)) {
+            if (!["emailCritical", "inApp", "eventReminderEmail"].includes(key) || typeof value !== "boolean") bad("Those notification settings can't be changed.");
+            if (key === "eventReminderEmail") next.notifications.eventReminders = value as boolean;
+          }
         }
-        const next = { ...current, ...safe, notifications, userId: viewer.id };
+        if (patch.marketingEmails !== undefined) {
+          if (typeof patch.marketingEmails !== "boolean") bad("Choose on or off.");
+          next.marketingEmails = patch.marketingEmails;
+        }
+        if (patch.discovery !== undefined) {
+          if (!viewer.roles.includes("client")) throw new DomainError("forbidden", "Discovery defaults are for client accounts.");
+          const d = patch.discovery;
+          const cats = d.categories;
+          if (!Array.isArray(cats) || cats.length > 3 || new Set(cats).size !== cats.length || cats.some((c) => !(ONBOARDING_CATEGORIES as readonly string[]).includes(c))) bad("Choose up to 3 categories from the list.");
+          let city = d.city;
+          if (city === CITY_OTHER) {
+            if (!validOtherCity(d.cityOther)) bad("Enter your city using 2 to 40 letters.");
+            if (!(CLIENT_STATES as readonly string[]).includes(d.state ?? "")) bad("Choose your state.");
+            city = d.cityOther!.trim();
+          } else if (!stateForCity(city)) bad("Choose your city.");
+          next.discovery = { city, categories: [...cats] };
+          const onboarding = db.clientOnboarding?.[viewer.id];
+          if (onboarding) {
+            onboarding.city = city;
+            onboarding.state = d.city === CITY_OTHER ? d.state! : stateForCity(city)!;
+            onboarding.quickAnswers = { ...onboarding.quickAnswers, c2: [...cats] };
+          }
+        }
         if (idx >= 0) db.settings[idx] = next;
         else db.settings.push(next);
+        return db.settings.find((s) => s.userId === viewer.id)! && {
+          userId: viewer.id,
+          notifications: { emailCritical: true, inApp: true, eventReminderEmail: next.notifications.eventReminders ?? true },
+          marketingEmails: next.marketingEmails === true,
+          discovery: viewer.roles.includes("client") ? next.discovery ?? { city: db.clientOnboarding?.[viewer.id]?.city ?? "", categories: clientCategories(db, viewer.id) } : null,
+        };
       });
     },
 
@@ -1069,10 +1212,29 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     },
 
     async requestDeactivation() {
-      mutate((db, viewer) => {
-        const s = db.settings.find((x) => x.userId === viewer.id);
-        if (s) s.deactivationRequestedAt = now();
-        audit(db, viewer.id, "account.deactivation_requested", "user", viewer.id);
+      return mutate((db, viewer) => {
+        const blocking = ["awaiting_payment", "confirmed", "in_progress", "completion_pending", "disputed"];
+        const mine = db.bookings.filter((b) => (b.clientUserId === viewer.id || b.artistUserId === viewer.id) && blocking.includes(b.status));
+        if (mine.length) {
+          const list = mine.slice(0, 5).map((b) => `booking #${b.id.slice(-6).toUpperCase()} on ${b.eventDate} is ${b.status.replace(/_/g, " ")}`).join("; ");
+          throw new DomainError("conflict", `You can't deactivate yet: ${list}. Finish or resolve these first.`);
+        }
+        for (const gig of db.gigs.filter((g) => g.clientId === viewer.id && ["draft", "open", "paused"].includes(g.status))) {
+          gig.status = "closed";
+          for (const application of db.applications.filter((a) => a.gigId === gig.id && ["submitted", "shortlisted", "in_negotiation"].includes(a.status))) {
+            application.status = "declined";
+            notify(db, application.artistUserId, "system", "A gig you applied to was closed", `"${gig.title}" is no longer open because the client closed their account.`, "/artist/applications");
+          }
+        }
+        for (const thread of db.conversations.filter((c) => c.clientUserId === viewer.id)) {
+          thread.proposals = thread.proposals.map((p) => (p.status === "pending" && p.proposedByUserId === viewer.id ? { ...p, status: "withdrawn" as const, respondedAt: now() } : p));
+        }
+        const idx = db.settings.findIndex((s) => s.userId === viewer.id);
+        if (idx >= 0) db.settings[idx]!.deactivationRequestedAt = now();
+        else db.settings.push({ ...defaultSettings(viewer.id), deactivationRequestedAt: now() });
+        notify(db, viewer.id, "system", "Your account is deactivated", "Your booking and payment records are kept. Contact support to come back.", "/support");
+        audit(db, viewer.id, "account.deactivated", "user", viewer.id);
+        return { deactivated: true as const };
       });
     },
 
@@ -1329,7 +1491,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
     async searchArtists(input) {
       const snapshot = buildSnapshot(load());
       const sortMap: Record<string, ArtistSort> = { best: "relevance", rating: "rating", price_low: "price_asc", price_high: "price_desc", newest: "recommended" };
-      const matches = filterArtists(snapshot.artists, snapshot.reviews, {
+      const priced = filterArtists(snapshot.artists, snapshot.reviews, {
         ...defaultArtistFilters,
         q: input.q ?? "",
         category: input.category ?? "",
@@ -1338,6 +1500,12 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         availableOn: input.availableOn ?? "",
         minRating: input.minRating ?? 0,
         sort: sortMap[input.sort ?? "best"] ?? "relevance",
+      });
+      // Price bands overlap the artist's range, like the server's denormalised min/max.
+      const matches = priced.filter((artist) => {
+        if (input.minPricePaise === undefined) return true;
+        const top = artist.priceMaxInr ?? artist.startingPriceInr;
+        return top !== null && top * 100 >= input.minPricePaise;
       });
       const limit = Math.min(input.limit ?? ARTIST_SEARCH_MAX_LIMIT, ARTIST_SEARCH_MAX_LIMIT);
       const offset = input.cursor ? Math.max(0, Number.parseInt(input.cursor, 10) || 0) : 0;
@@ -1416,6 +1584,12 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
           : null,
       };
     },
+
+    getPublicArtistProfile: (async (slug: string, more?: { portfolioCursor?: PortfolioCursor; reviewCursor?: ReviewCursor }) => {
+      if (more?.portfolioCursor) return { portfolio: await demoMorePortfolio(slug, more.portfolioCursor) };
+      if (more?.reviewCursor) return { reviews: await demoMoreReviews(slug, more.reviewCursor) };
+      return demoProfile(slug);
+    }) as MarketplaceApi["getPublicArtistProfile"],
 
     async getClientOnboarding() {
       const db = load();
@@ -1821,17 +1995,47 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
 
     /* Client ------------------------------------------------------- */
 
-    async toggleSavedArtist(artistProfileId) {
+    async toggleSavedArtist(artistProfileId, saved) {
       return mutate((db, viewer) => {
-        if (!db.artistProfiles.some((a) => a.id === artistProfileId)) throw new DomainError("not_found", "Artist not found.");
+        ensureRole(viewer, "client");
+        const profile = db.artistProfiles.find((a) => a.id === artistProfileId && a.published);
+        if (!profile) throw new DomainError("not_found", "Artist not found.");
+        if (profile.ownerUserId === viewer.id) throw new DomainError("invalid_input", "You can't save your own profile.");
         const existing = db.savedArtists.findIndex((s) => s.userId === viewer.id && s.artistProfileId === artistProfileId);
-        if (existing >= 0) {
-          db.savedArtists.splice(existing, 1);
+        const want = saved ?? existing < 0;
+        if (!want) {
+          if (existing >= 0) db.savedArtists.splice(existing, 1);
           return false;
         }
-        db.savedArtists.push({ userId: viewer.id, artistProfileId });
+        if (existing >= 0) return true;
+        if (db.savedArtists.filter((s) => s.userId === viewer.id).length >= MAX_SAVED_ARTISTS) {
+          throw new DomainError("conflict", `You can save up to ${MAX_SAVED_ARTISTS} artists. Remove one to save another.`);
+        }
+        db.savedArtists.push({ userId: viewer.id, artistProfileId, savedAt: new Date().toISOString() });
         return true;
       });
+    },
+
+    async listSavedArtists(cursor) {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      const snapshot = buildSnapshot(db);
+      const rows = db.savedArtists
+        .filter((s) => s.userId === viewer.id)
+        .map((s, index) => ({ ...s, savedAt: s.savedAt ?? new Date(0).toISOString(), index }))
+        .sort((a, b) => b.savedAt.localeCompare(a.savedAt) || b.index - a.index);
+      const offset = cursor ? Math.max(0, Number.parseInt(cursor, 10) || 0) : 0;
+      const page = rows.slice(offset, offset + 12);
+      const items = page.flatMap((row) => {
+        const artist = snapshot.artists.find((a) => a.id === row.artistProfileId && a.published);
+        return artist ? [{ ...artistToCard(artist, snapshot.reviews), savedAt: row.savedAt }] : [];
+      });
+      return {
+        items,
+        nextCursor: offset + 12 < rows.length ? String(offset + 12) : null,
+        hiddenCount: page.length - items.length,
+      };
     },
 
     /* Gigs --------------------------------------------------------- */
@@ -2865,24 +3069,41 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
-    async createSupportTicket(ticket) {
+    async createSupportTicket(input) {
       const db = load();
       const viewer = viewerFrom(db);
-      if (!EMAIL_RE.test(ticket.email.trim())) throw new DomainError("invalid_input", "Enter a valid email so support can reply.");
-      if (ticket.message.trim().length < 10) throw new DomainError("invalid_input", "Describe the issue in a little more detail.");
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      const subject = input.subject.trim();
+      const message = input.message.trim();
+      if (subject.length < 5 || subject.length > 120) throw new DomainError("invalid_input", "Add a subject of 5 to 120 characters.");
+      if (message.length < 20 || message.length > 2000) throw new DomainError("invalid_input", "Describe the problem in 20 to 2,000 characters.");
+      if (!(SUPPORT_CATEGORIES as readonly string[]).includes(input.category)) throw new DomainError("invalid_input", "Choose what this is about.");
+      if (input.bookingId && !db.bookings.some((b) => b.id === input.bookingId && (b.clientUserId === viewer.id || b.artistUserId === viewer.id))) {
+        throw new DomainError("not_found", "We couldn't find that booking on your account.");
+      }
+      const today = istDateOnly(new Date());
+      if (db.supportTickets.filter((t) => t.userId === viewer.id && istDateOnly(new Date(t.createdAt)) === today).length >= 5) {
+        throw new DomainError("rate_limited", "You can send 5 support requests a day. Try again tomorrow.");
+      }
+      const maskedMessage = maskPreBookingMessage(message);
+      const maskedSubject = maskPreBookingMessage(subject);
       const created = {
-        ...ticket,
-        name: clean(ticket.name, 80),
-        message: clean(ticket.message, 4000),
         id: `CG-${id("t").slice(-6).toUpperCase()}`,
-        userId: viewer?.id ?? null,
-        status: "recorded_demo" as const,
+        userId: viewer.id,
+        role: viewer.activeRole,
+        subject: maskedSubject.body.slice(0, 120),
+        category: input.category,
+        message: maskedMessage.body,
+        bookingId: input.bookingId ?? null,
+        masked: maskedMessage.masked || maskedSubject.masked,
+        status: "open" as const,
         createdAt: now(),
       };
       db.supportTickets.unshift(created);
       save(db);
       emit();
-      return created;
+      const { userId: _u, role: _r, message: _m, bookingId: _b, ...ticket } = created;
+      return ticket;
     },
   };
 

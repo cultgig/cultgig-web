@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
+import type { SavedArtistsPage } from "@/domain/publicProfile";
 import type { SearchArtistsInput, SearchArtistsResult } from "@/domain/artistSearch";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import type {
@@ -124,5 +125,18 @@ export function useNotifications(options: SnapshotQueryOptions = {}) {
     ...(options.refetchInterval !== undefined ? { refetchInterval: options.refetchInterval } : {}),
     refetchIntervalInBackground: false,
     staleTime: 30_000,
+  });
+}
+
+/** The client's shortlist, newest first. Always refetched on arrival so a save made elsewhere shows up. */
+export function useSavedArtists() {
+  const { backend, viewer } = useMarketplace();
+  return useInfiniteQuery<SavedArtistsPage, Error, InfiniteData<SavedArtistsPage, string | undefined>, ReturnType<typeof queryKeys.savedArtists>, string | undefined>({
+    queryKey: queryKeys.savedArtists(viewer?.id ?? null),
+    initialPageParam: undefined,
+    queryFn: ({ pageParam }) => backend.market.listSavedArtists(pageParam),
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+    enabled: Boolean(viewer),
+    staleTime: 0,
   });
 }

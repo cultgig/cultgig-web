@@ -156,6 +156,8 @@ const ATTEMPTS: Record<string, Attempt[]> = {
   adminReviewTattooProfile: [attempt((v) => ({ reportId: v.report, approve: false }), 403)],
   adminGetChatFlag: [attempt((v) => ({ flagId: v.flag }), 403)],
   adminResolveChatFlag: [attempt((v) => ({ flagId: v.flag }), 403)],
+  adminSetSupportTicketStatus: [attempt((v) => ({ ticketId: v.report, status: "resolved" }), 403)],
+  createSupportTicket: [attempt((v) => ({ subject: "Not my booking", category: "booking", message: "This booking is not mine but I am asking anyway.", bookingId: v.booking }))],
   adminSetArtistHold: [attempt((v) => ({ artistUserId: String(v.pair.artist._id), action: "suspend" }), 403)],
   revealPayoutMethod: [attempt((v) => ({ payoutId: v.payout }), 403)],
   markPayoutPaid: [attempt((v) => ({ payoutId: v.payout, utr: "UTR123456789" }), 403)],
@@ -190,7 +192,8 @@ const ATTEMPTS: Record<string, Attempt[]> = {
   setCoverItem: [attempt((v) => ({ itemId: v.item }))],
   // Ids that aren't B's are dropped from B's own (empty) portfolio order.
   reorderPortfolio: [attempt((v) => ({ orderedIds: [v.item] }), 200, 400, 403, 404, 409)],
-  toggleSavedArtist: [attempt((v) => ({ artistProfileId: String(v.pair.profile._id) }), UNAVAILABLE)],
+  // A saved list is the caller's own; an id that is not a published profile saves nothing.
+  toggleSavedArtist: [attempt((v) => ({ artistProfileId: String(v.pair.artist._id), saved: true }), 404)],
   saveGig: [
     attempt((v) => ({ gigId: v.draftGig })),
     attempt((v) => ({ input: gigDraft, options: { gigId: v.openGig, publish: true } }), 403),
@@ -218,7 +221,6 @@ const ATTEMPTS: Record<string, Attempt[]> = {
     attempt((v) => ({ targetType: "profile", targetId: String(v.hidden._id), reason: "Spam", details: "" }), 404),
   ],
   blockUser: [attempt((v) => ({ userId: String(v.pair.client._id) }), 404)],
-  updateSettings: [attempt((v) => ({ patch: { blockedUserIds: [String(v.pair.client._id)] } }), 400, UNAVAILABLE)],
 };
 delete ATTEMPTS.getService_;
 

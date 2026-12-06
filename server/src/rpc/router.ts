@@ -1,4 +1,5 @@
 import { UNAVAILABLE_MESSAGE } from "../../../src/domain/freeLimits";
+import { NOT_MODIFIED } from "../modules/artistProfile/publicProfile";
 import { env } from "../config/env";
 import { isDatabaseUnavailable, RETRY_AFTER_SECONDS } from "../lib/unavailable";
 import { maintenanceError } from "../middleware/maintenance";
@@ -122,7 +123,9 @@ rpcRouter.post("/", async (request, response) => {
       if (action.write && env.MAINTENANCE_MODE) throw maintenanceError();
       // The caller's own writes always show up on their next dashboard load.
       const writer = action.write ? user : null;
+      const conditional = { ifNoneMatch: request.get("if-none-match") ?? null, etag: undefined as string | undefined };
       const data = await action.handler({
+        conditional,
         userId: user?.clerkUserId ?? clerkUserId,
         mongoUserId: user?.id ?? null,
         roles: user?.roles ?? [],
@@ -137,9 +140,16 @@ rpcRouter.post("/", async (request, response) => {
       }, parsedInput.data).finally(() => {
         if (writer) invalidateDashboard(writer.id);
       });
-      status = 200;
-      outcome = "success";
-      body = { ok: true, data };
+      if (conditional.etag) response.set("ETag", conditional.etag);
+      if (data === NOT_MODIFIED) {
+        status = 304;
+        outcome = "not_modified";
+        body = { ok: true };
+      } else {
+        status = 200;
+        outcome = "success";
+        body = { ok: true, data };
+      }
     }
   } catch (error) {
     if (isDatabaseUnavailable(error)) {
@@ -172,5 +182,9 @@ rpcRouter.post("/", async (request, response) => {
 
   const code = (body.error as { code?: unknown } | undefined)?.code;
   if (code === "unavailable" || code === "maintenance") response.set("Retry-After", String(RETRY_AFTER_SECONDS[code]));
+  if (status === 304) {
+    response.status(304).end();
+    return;
+  }
   response.status(status).json(body.ok ? body : { ...body, requestId: requestIdOf(request) });
 });

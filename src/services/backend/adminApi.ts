@@ -23,6 +23,8 @@ export function createApiAdmin(rpc: Rpc): AdminApi {
     resolveChatFlag: (flagId) => rpc("adminResolveChatFlag", { flagId }),
     listHeldArtists: (after) => rpc("adminListHeldArtists", { after }),
     setArtistHold: (artistUserId, action) => rpc("adminSetArtistHold", { artistUserId, action }),
+    listSupportTickets: (status, after) => rpc("adminListSupportTickets", { status, after }),
+    setSupportTicketStatus: (ticketId, status) => rpc("adminSetSupportTicketStatus", { ticketId, status }),
     getQuota: () => rpc("adminGetQuota", {}),
   };
 }
@@ -51,6 +53,8 @@ export function createDemoAdmin(): AdminApi {
     resolveChatFlag: refuse,
     listHeldArtists: refuse,
     setArtistHold: refuse,
+    listSupportTickets: refuse,
+    setSupportTicketStatus: refuse,
     getQuota: refuse,
   };
 }

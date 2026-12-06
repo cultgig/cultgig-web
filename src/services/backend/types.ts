@@ -1,5 +1,6 @@
 import type { ChecklistItem, NextAction } from "../../domain/dashboard";
 import type { AdminApi } from "./adminTypes";
+import type { Page as ProfilePage, PortfolioCursor, PublicArtistProfileDto, PublicPortfolioItem, PublicReview, SavedArtistsPage } from "../../domain/publicProfile";
 import type { SearchArtistsInput, SearchArtistsResult, SearchFacets } from "../../domain/artistSearch";
 import type { EarningsGroup, EarningsSummary, LinkedAccountStatus, PayoutMethodInput, PayoutMode, PayoutStatus } from "../../domain/payouts";
 import type { ProposalDraft, ProposalResponse } from "../../domain/proposals";
@@ -29,7 +30,9 @@ import type {
   ReportTargetType,
   Review,
   ServicePackage,
+  SettingsPatch,
   SupportTicket,
+  SupportTicketInput,
   UserAccount,
   UserSettings,
 } from "../../types/marketplace";
@@ -629,8 +632,8 @@ export interface MarketplaceApi {
   getArtistDashboard(): Promise<ArtistDashboard>;
   setActiveRole(role: MarketplaceRole): Promise<void>;
   addRole(role: MarketplaceRole): Promise<void>;
-  updateSettings(patch: Partial<Omit<UserSettings, "userId">>): Promise<void>;
-  requestDeactivation(): Promise<void>;
+  updateSettings(patch: SettingsPatch): Promise<UserSettings>;
+  requestDeactivation(): Promise<{ deactivated: true }>;
 
   // Onboarding
   saveArtistOnboarding(input: ArtistOnboardingInput, complete: boolean): Promise<void>;
@@ -647,6 +650,11 @@ export interface MarketplaceApi {
   saveArtistProfile(patch: ArtistProfilePatch): Promise<{ saved: true; publishGate: import("../../domain/canPublish").PublishGateResult }>;
   updateArtistProfile(patch: ArtistProfilePatch): Promise<void>;
   checkSlug(slug: string): Promise<SlugAvailability>;
+  /** The client's view of an artist: services, portfolio, reviews and 60 days of availability. */
+  getPublicArtistProfile(slug: string): Promise<PublicArtistProfileDto>;
+  /** The next page of one section, named by its cursor. */
+  getPublicArtistProfile(slug: string, more: { portfolioCursor: PortfolioCursor }): Promise<{ portfolio: ProfilePage<PublicPortfolioItem, PortfolioCursor> }>;
+  getPublicArtistProfile(slug: string, more: { reviewCursor: ReviewCursor }): Promise<{ reviews: ProfilePage<PublicReview, ReviewCursor> }>;
   getPublicArtist(slug: string, cursor?: { createdAt: string; id: string }): Promise<PublicArtistResult>;
   /** Server-side, cursor-paginated artist discovery. Returns public cards only. */
   searchArtists(input: SearchArtistsInput): Promise<SearchArtistsResult>;
@@ -671,7 +679,10 @@ export interface MarketplaceApi {
   getPublicAvailability(slug: string, from: string, to: string): Promise<PublicAvailability>;
 
   // Client
-  toggleSavedArtist(artistProfileId: string): Promise<boolean>;
+  /** Pass the state you want to end in, so a retry can't flip it back. Omit to flip. */
+  toggleSavedArtist(artistProfileId: string, saved?: boolean): Promise<boolean>;
+  /** Newest first. Artists who are no longer published are left out and counted. */
+  listSavedArtists(cursor?: string): Promise<SavedArtistsPage>;
 
   // Gigs
   saveGig(input: GigDraftInput, options: { gigId?: string; publish: boolean }): Promise<EventGig>;
@@ -749,7 +760,7 @@ export interface MarketplaceApi {
   reportReview(reviewId: string, reason: string): Promise<void>;
   report(params: { targetType: ReportTargetType; targetId: string; reason: string; details: string }): Promise<void>;
   blockUser(userId: string): Promise<void>;
-  createSupportTicket(ticket: Omit<SupportTicket, "id" | "status" | "createdAt" | "userId">): Promise<SupportTicket>;
+  createSupportTicket(ticket: SupportTicketInput): Promise<SupportTicket>;
 
   /** Demo mode only. */
   resetDemoData?(): Promise<void>;

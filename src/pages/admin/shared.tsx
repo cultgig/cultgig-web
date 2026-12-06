@@ -15,6 +15,7 @@ const NAV = [
   { to: "/admin/payouts", label: "Payouts" },
   { to: "/admin/disputes", label: "Disputes" },
   { to: "/admin/reports", label: "Reports" },
+  { to: "/admin/support", label: "Support" },
   { to: "/admin/chats", label: "Flagged chats" },
   { to: "/admin/artists", label: "Paused artists" },
 ];

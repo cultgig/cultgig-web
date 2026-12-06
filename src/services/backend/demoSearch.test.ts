@@ -43,11 +43,11 @@ describe("demo-mode artist search", () => {
 
 describe("search filters in the address bar", () => {
   it("round-trips and ignores values the server would refuse", () => {
-    const filters = searchFiltersFromQuery(new URLSearchParams("q=sufi&city=Delhi&maxPrice=30000&rating=4.5&sort=price_low&date=2027-03-10&event=wedding"));
-    expect(filters).toMatchObject({ q: "sufi", city: "Delhi", maxPriceInr: 30000, minRating: 4.5, sort: "price_low", availableOn: "2027-03-10", eventType: "wedding" });
+    const filters = searchFiltersFromQuery(new URLSearchParams("q=sufi&city=Delhi&price=15k_50k&rating=4.5&sort=price_low&date=2027-03-10&event=wedding"));
+    expect(filters).toMatchObject({ q: "sufi", city: "Delhi", price: "15k_50k", minRating: 4.5, sort: "price_low", availableOn: "2027-03-10", eventType: "wedding" });
     expect(searchFiltersFromQuery(new URLSearchParams(searchFiltersToQuery(filters).slice(1)))).toEqual(filters);
-    expect(toSearchInput(filters)).toMatchObject({ maxPricePaise: 3_000_000, minRating: 4.5, limit: 24 });
-    const junk = searchFiltersFromQuery(new URLSearchParams("category=nope&rating=2&sort=drop&date=tomorrow&event=x&maxPrice=-5"));
-    expect(junk).toMatchObject({ category: "", minRating: 0, sort: "best", availableOn: "", eventType: "", maxPriceInr: null });
+    expect(toSearchInput(filters)).toMatchObject({ minPricePaise: 1_500_000, maxPricePaise: 5_000_000, minRating: 4.5, limit: 24 });
+    const junk = searchFiltersFromQuery(new URLSearchParams("category=nope&rating=2&sort=drop&date=tomorrow&event=x&price=free"));
+    expect(junk).toMatchObject({ category: "", minRating: 0, sort: "best", availableOn: "", eventType: "", price: "" });
   });
 });

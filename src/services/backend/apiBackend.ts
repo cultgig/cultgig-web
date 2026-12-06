@@ -42,7 +42,7 @@ import type {
   SlugAvailability,
   UploadedMedia,
 } from "./types";
-import type { ChatMessage, MarketplaceRole, OnboardingState } from "../../types/marketplace";
+import type { ChatMessage, MarketplaceRole, OnboardingState, UserSettings } from "../../types/marketplace";
 import { createApiAdmin } from "./adminApi";
 import { createRpcClient, postApi } from "./serverClient";
 
@@ -277,14 +277,12 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc("addRole", { role });
     },
     updateSettings: async (patch) => {
-      await rpc("updateSettings", { patch });
+      return rpc<UserSettings>("updateSettings", { patch });
     },
     updateNotificationPrefs: async (patch) => {
       await rpc("updateNotificationPrefs", { patch });
     },
-    requestDeactivation: async () => {
-      await rpc("requestDeactivation", {});
-    },
+    requestDeactivation: async () => rpc<{ deactivated: true }>("requestDeactivation", {}),
     saveArtistOnboarding: async (input: ArtistOnboardingInput, complete: boolean) => {
       await rpc("saveArtistOnboarding", { input, complete });
     },
@@ -304,6 +302,7 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     checkSlug: async (slug) => rpc<SlugAvailability>("checkSlug", { slug }),
     searchArtists: async (input) => rpc("searchArtists", input),
     getSearchFacets: async () => rpc("getSearchFacets", {}),
+    getPublicArtistProfile: (async (slug: string, more?: object) => rpc("getPublicArtistProfile", { slug, ...more })) as MarketplaceApi["getPublicArtistProfile"],
     getPublicArtist: async (slug, cursor) => {
       // Signed-out visitors take the cacheable address; the RPC action covers everything else.
       if (!cursor && !await tokenProvider()) {
@@ -355,7 +354,10 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     getPublicAvailability: async (slug, from, to) => (
       rpc<PublicAvailability>("getPublicAvailability", { slug, from, to })
     ),
-    toggleSavedArtist: async (artistProfileId) => rpc("toggleSavedArtist", { artistProfileId }),
+    toggleSavedArtist: async (artistProfileId, saved) => (
+      await rpc<{ saved: boolean }>("toggleSavedArtist", { artistProfileId, ...(saved === undefined ? {} : { saved }) })
+    ).saved,
+    listSavedArtists: async (cursor) => rpc("listSavedArtists", cursor ? { cursor } : {}),
     saveGig: async (input, options) => rpc("saveGig", {
       input: toServerGigInput(input),
       options,

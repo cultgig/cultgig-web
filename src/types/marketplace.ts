@@ -72,11 +72,18 @@ export interface NotificationPreferences {
 
 export interface UserSettings {
   userId: string;
-  notifications: NotificationPreferences;
-  profileVisibility: "public" | "hidden";
-  showCityOnProfile: boolean;
-  deactivationRequestedAt: string | null;
-  blockedUserIds: string[];
+  notifications: { emailCritical: boolean; inApp: boolean; eventReminderEmail: boolean };
+  /** Opt-in. Off until the person turns it on. */
+  marketingEmails: boolean;
+  /** Clients only: where and what Explore opens on. Null for accounts without the client role. */
+  discovery: { city: string; categories: string[] } | null;
+}
+
+/** What `updateSettings` accepts. Anything else, such as roles or status, is refused. */
+export interface SettingsPatch {
+  notifications?: Partial<UserSettings["notifications"]>;
+  marketingEmails?: boolean;
+  discovery?: { city: string; cityOther?: string; state?: string; categories: string[] };
 }
 
 /* ------------------------------------------------------------------ */
@@ -481,16 +488,24 @@ export interface SafetyReport {
   createdAt: string;
 }
 
+export const SUPPORT_CATEGORIES = ["payment", "booking", "artist_issue", "account", "bug", "other"] as const;
+export type SupportCategory = (typeof SUPPORT_CATEGORIES)[number];
+
 export interface SupportTicket {
   id: string;
-  userId: string | null;
-  issueType: "booking_issue" | "cancellation_refund" | "artist_safety" | "account_help" | "partnership" | "dispute";
-  bookingReference: string;
-  name: string;
-  email: string;
-  message: string;
-  status: "recorded_demo" | "submitted";
+  subject: string;
+  category: SupportCategory;
+  status: "open" | "in_progress" | "resolved";
+  /** True when contact details in the text were hidden, as they are in chat before a booking. */
+  masked: boolean;
   createdAt: string;
+}
+
+export interface SupportTicketInput {
+  subject: string;
+  category: SupportCategory;
+  message: string;
+  bookingId?: string;
 }
 
 export interface AuditEvent {

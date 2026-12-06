@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Field, StepProgress } from "@/components/shared/primitives";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { OptionCards } from "@/components/shared/OptionCards";
+import { categoryLabel } from "@/data/categories";
 import { ErrorState, PageSkeleton } from "@/components/shared/states";
 import {
   CITY_OTHER,
@@ -36,7 +37,7 @@ const TOTAL = CLIENT_ONBOARDING_STEP_LABELS.length;
 const selectClass = "h-11 w-full rounded-lg border border-line bg-surface px-3 type-body text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 const optionsFor = (key: ClientQuestionKey) =>
-  CLIENT_QUESTIONS[key].options.map((value) => ({ value, label: clientOptionLabel(key, value) }));
+  CLIENT_QUESTIONS[key].options.map((value) => ({ value, label: key === "c2" ? categoryLabel(value) : clientOptionLabel(key, value) }));
 
 interface Draft {
   displayName: string;
@@ -346,7 +347,7 @@ export function ClientOnboardingPage() {
             <OptionCards
               legend="Which kinds of artists should we show first?"
               hint="Pre-selected from your answers. Choose up to 3."
-              options={ONBOARDING_CATEGORIES.map((value) => ({ value, label: clientOptionLabel("c2", value) }))}
+              options={ONBOARDING_CATEGORIES.map((value) => ({ value, label: categoryLabel(value) }))}
               value={draft.categories}
               onChange={(v) => set({ categories: v as string[] })}
               multiple

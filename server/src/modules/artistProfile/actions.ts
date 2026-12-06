@@ -469,6 +469,42 @@ export function responseSpeedLabel(medianReplyMinutes: number | null): string {
   return "Replies within a day";
 }
 
+/** The next 60 days the artist could take a booking on, from their rules, blocked dates and existing bookings. */
+export function computeAvailableDates(input: {
+  blockedDates: Parameters<typeof isDateBookable>[0]["blockedDates"];
+  availability: { weekly?: { day: number; available: boolean }[]; leadTimeDays?: number; maxBookingsPerDay?: number } | null;
+  bookings: { eventDate: string }[];
+  start: string;
+  now: Date;
+}): string[] {
+  const blocked = input.blockedDates;
+  const bookedByDate = new Map<string, number>();
+  for (const booking of input.bookings) {
+    bookedByDate.set(booking.eventDate, (bookedByDate.get(booking.eventDate) ?? 0) + 1);
+  }
+  const rules = {
+    weekly: input.availability?.weekly?.length
+      ? input.availability.weekly
+      : Array.from({ length: 7 }, (_, day) => ({ day, available: day >= 1 && day <= 5 })),
+    leadTimeDays: input.availability?.leadTimeDays ?? 0,
+    maxBookingsPerDay: input.availability?.maxBookingsPerDay ?? 1,
+  };
+  const availableDates: string[] = [];
+  for (let offset = 0; offset < 60; offset += 1) {
+    const key = addCalendarDays(input.start, offset);
+    if (isDateBookable({
+      date: key,
+      now: input.now,
+      rules,
+      blockedDates: blocked,
+      confirmedBookingsOnDate: bookedByDate.get(key) ?? 0,
+    }).ok) {
+      availableDates.push(key);
+    }
+  }
+  return availableDates;
+}
+
 export async function getPublicArtist(
   user: AuthenticatedUser | null,
   input: { slug: string; cursor?: { createdAt: string; id: string }; limit?: number },
@@ -506,32 +542,7 @@ export async function getPublicArtist(
       .exec(),
   ]);
 
-  const blocked = blockedDates.map((item) => ({ date: item.date, reason: item.reason }));
-  const bookedByDate = new Map<string, number>();
-  for (const booking of bookings) {
-    const day = booking.eventDate;
-    bookedByDate.set(day, (bookedByDate.get(day) ?? 0) + 1);
-  }
-  const rules = {
-    weekly: availability?.weekly?.length
-      ? availability.weekly
-      : Array.from({ length: 7 }, (_, day) => ({ day, available: day >= 1 && day <= 5 })),
-    leadTimeDays: availability?.leadTimeDays ?? 0,
-    maxBookingsPerDay: availability?.maxBookingsPerDay ?? 1,
-  };
-  const availableDates: string[] = [];
-  for (let offset = 0; offset < 60; offset += 1) {
-    const key = addCalendarDays(start, offset);
-    if (isDateBookable({
-      date: key,
-      now,
-      rules,
-      blockedDates: blocked,
-      confirmedBookingsOnDate: bookedByDate.get(key) ?? 0,
-    }).ok) {
-      availableDates.push(key);
-    }
-  }
+  const availableDates = computeAvailableDates({ blockedDates, availability, bookings, start, now });
 
   const reviewPage = reviews.slice(0, input.limit ?? 10);
   const lastReview = reviewPage.at(-1);

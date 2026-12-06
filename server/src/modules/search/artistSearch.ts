@@ -159,14 +159,14 @@ function buildMatch(input: SearchArtistsParsedInput, availability: Awaited<Retur
   return clauses;
 }
 
-const PROJECTION = {
+export const CARD_PROJECTION = {
   slug: 1, displayName: 1, city: 1, primaryCategory: 1, quickAnswers: 1,
   "cover.publicId": 1, "avatar.publicId": 1,
   minServicePricePaise: 1, ratingAvg: 1, ratingCount: 1, completedBookings: 1, publishedAt: 1,
   "responseStats.medianReplyMinutes": 1, _score: 1,
 };
 
-function toCard(row: Record<string, any>, availableOn: boolean | undefined): ArtistCardDto {
+export function toCard(row: Record<string, any>, availableOn: boolean | undefined): ArtistCardDto {
   const median = row.responseStats?.medianReplyMinutes;
   return {
     id: String(row._id),
@@ -209,7 +209,7 @@ export async function searchArtists(raw: SearchArtistsParsedInput): Promise<Sear
       ...(after ? [{ $match: after }] : []),
     ]
     : [{ $match: after ? { $and: [...clauses, after] } : base }];
-  pipeline.push({ $sort: sortStage }, { $limit: input.limit + 1 }, { $project: PROJECTION });
+  pipeline.push({ $sort: sortStage }, { $limit: input.limit + 1 }, { $project: CARD_PROJECTION });
 
   const [rows, approximateCount] = await Promise.all([
     ArtistProfileModel.aggregate<Record<string, unknown>>(pipeline as never).exec(),

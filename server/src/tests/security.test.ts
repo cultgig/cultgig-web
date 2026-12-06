@@ -59,7 +59,7 @@ afterAll(async () => {
  * steps), thrown away (advancePercent), or belongs to an action that does nothing yet.
  */
 const OPEN_FIELDS = [
-  "saveArtistOnboarding:input", "saveClientOnboarding:input", "saveOnboardingStep:data",
+  "saveArtistOnboarding:input", "saveClientOnboarding:input", "saveOnboardingStep:data", "updateSettings:patch",
   "createService:advancePercent", "updateService:patch.advancePercent",
 ];
 
@@ -139,7 +139,7 @@ describe("NoSQL injection", () => {
     ["getPublicArtistProfile", { profileId: operator }],
     ["blockUser", { userId: operator }],
     ["report", { targetType: "user", targetId: operator, reason: "Spam", details: "" }],
-    ["createSupportTicket", { issueType: "account_help", name: "A", email: operator, message: "Help" }],
+    ["createSupportTicket", { subject: operator, category: "other", message: "A long enough message about a problem." }],
   ] as const)("%s rejects an operator where a string is expected", async (action, input) => {
     const response = await rpc(await signedIn("injection"), action, input);
     expect(response.status).toBe(400);

@@ -71,6 +71,21 @@ export interface AdminReport {
   artistSlug: string | null;
 }
 
+export interface AdminSupportTicket {
+  ticketId: string;
+  at: string;
+  status: "open" | "in_progress" | "resolved";
+  category: string;
+  role: string;
+  subject: string;
+  message: string;
+  masked: boolean;
+  bookingId: string | null;
+  userName: string;
+  /** Staff reply to this address by email. */
+  userEmail: string;
+}
+
 export interface AdminChatFlag {
   flagId: string;
   conversationId: string;
@@ -116,5 +131,7 @@ export interface AdminApi {
   resolveChatFlag(flagId: string): Promise<unknown>;
   listHeldArtists(after?: string): Promise<AdminPage<AdminHeldArtist>>;
   setArtistHold(artistUserId: string, action: "suspend" | "restore"): Promise<unknown>;
+  listSupportTickets(status: AdminSupportTicket["status"] | undefined, after?: string): Promise<AdminPage<AdminSupportTicket>>;
+  setSupportTicketStatus(ticketId: string, status: AdminSupportTicket["status"]): Promise<unknown>;
   getQuota(): Promise<AdminQuota>;
 }

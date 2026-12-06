@@ -50,9 +50,9 @@ export function createApp(options: {
   });
   app.use(cors({
     origin: env.CORS_ORIGINS,
-    allowedHeaders: ["Authorization", "Content-Type"],
+    allowedHeaders: ["Authorization", "Content-Type", "If-None-Match"],
     methods: ["GET", "POST", "OPTIONS"],
-    exposedHeaders: ["Retry-After", "X-Request-Id"],
+    exposedHeaders: ["Retry-After", "X-Request-Id", "ETag"],
   }));
   // Ahead of Clerk, so a sign-in outage doesn't make the server look down.
   app.use("/health", createHealthRouter());

@@ -1,3 +1,5 @@
+import { getPublicArtistProfile, publicProfileInput } from "../modules/artistProfile/publicProfile";
+import { listSavedArtists, listSavedArtistsInput, toggleSavedArtist, toggleSavedInput } from "../modules/saved/actions";
 import { Types } from "mongoose";
 import { z } from "zod";
 import { ONBOARDING_CATEGORIES } from "../../../src/domain/onboardingQuestions";
@@ -129,6 +131,9 @@ import { REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_TEXT_MAX } from "../../../src
 import { REPORT_TARGET_TYPES } from "../../../src/domain/safety";
 import { blockConversation, blockUser, createReport } from "../modules/safety/actions";
 import { exportMyData, setContactPhone } from "../modules/account/actions";
+import { requestDeactivation, updateSettings } from "../modules/account/settings";
+import { createSupportTicket, listSupportTickets, setSupportTicketStatus, supportTicketInput } from "../modules/support/actions";
+import { SUPPORT_TICKET_STATUSES } from "../models/Marketplace";
 import { getArtistDashboard } from "../modules/dashboard/actions";
 import { getSearchFacets, searchArtists, searchArtistsInput } from "../modules/search/artistSearch";
 import { listMyReviews, replyToReview, reportReview, submitReview } from "../modules/reviews/actions";
@@ -144,6 +149,8 @@ export interface RpcContext {
   confirmMedia: (publicId: string) => Promise<unknown>;
   paymentGateway: RazorpayGateway | null;
   mediaAdapter?: MediaCloudinaryAdapter;
+  /** For actions that answer a matching `If-None-Match` with 304: the router fills it and reads the tag back. */
+  conditional?: { ifNoneMatch: string | null; etag?: string };
 }
 
 export interface RpcAction {
@@ -574,15 +581,10 @@ const actions = [
   defineAction({
     name: "getPublicArtistProfile",
     roles: ["public"],
-    input: actionObject({ profileId: requiredText(40) }),
+    input: publicProfileInput,
+    anonymousLimitPerMinute: 60,
     async handler(context, input) {
-      const profile = await ArtistProfileModel.findOne(
-        Types.ObjectId.isValid(input.profileId)
-          ? { _id: new Types.ObjectId(input.profileId) }
-          : { slug: input.profileId },
-      ).select("slug").lean().exec();
-      if (!profile) notFound();
-      return (await getPublicArtist(context.user, { slug: profile.slug })).artist;
+      return getPublicArtistProfile(input, context.conditional);
     },
   }),
   defineAction({
@@ -1077,29 +1079,21 @@ const actions = [
   defineAction({
     name: "updateSettings",
     roles: [],
-    input: actionObject({
-      patch: actionObject({
-        notifications: actionObject({
-          email: z.boolean().optional(),
-          messages: z.boolean().optional(),
-          proposals: z.boolean().optional(),
-          bookings: z.boolean().optional(),
-          marketing: z.boolean().optional(),
-          eventReminders: z.boolean().optional(),
-        }).optional(),
-        profileVisibility: z.enum(["public", "hidden"]).optional(),
-        showCityOnProfile: z.boolean().optional(),
-        blockedUserIds: z.array(text(80)).max(500).optional(),
-      }),
-    }),
-    handler: unavailable,
+    // Validated by the strict `settingsPatchSchema` inside the handler, so an unknown key is refused.
+    input: actionObject({ patch: noExtraRecord }),
+    async handler(context, input) {
+      return updateSettings(requireUser(context), input.patch);
+    },
     write: true,
   }),
   defineAction({
     name: "requestDeactivation",
     roles: [],
+    limitPerHour: 5,
     input: emptyInput,
-    handler: unavailable,
+    async handler(context) {
+      return requestDeactivation(requireUser(context));
+    },
     write: true,
   }),
   defineAction({
@@ -1357,9 +1351,20 @@ const actions = [
   defineAction({
     name: "toggleSavedArtist",
     roles: ["client"],
-    input: actionObject({ artistProfileId: objectId }),
-    handler: unavailable,
+    input: toggleSavedInput,
+    limitPerHour: 240,
+    async handler(context, input) {
+      return toggleSavedArtist(requireUser(context), input);
+    },
     write: true,
+  }),
+  defineAction({
+    name: "listSavedArtists",
+    roles: ["client"],
+    input: listSavedArtistsInput,
+    async handler(context, input) {
+      return listSavedArtists(requireUser(context), input);
+    },
   }),
   defineAction({
     name: "saveGig",
@@ -1728,14 +1733,29 @@ const actions = [
   defineAction({
     name: "createSupportTicket",
     roles: [],
-    input: actionObject({
-      issueType: z.enum(["booking_issue", "cancellation_refund", "artist_safety", "account_help", "partnership", "dispute"]),
-      bookingReference: text(80),
-      name: requiredText(120),
-      email: z.string().trim().email().max(320),
-      message: requiredText(4_000),
-    }),
-    handler: unavailable,
+    limitPerHour: 20,
+    input: supportTicketInput,
+    async handler(context, input) {
+      return createSupportTicket(requireUser(context), input);
+    },
+    write: true,
+  }),
+  defineAction({
+    name: "adminListSupportTickets",
+    roles: ["admin"],
+    input: actionObject({ status: z.enum(SUPPORT_TICKET_STATUSES).optional(), after: objectId.optional() }),
+    async handler(context, input) {
+      requireUser(context);
+      return listSupportTickets(input.status, input.after);
+    },
+  }),
+  defineAction({
+    name: "adminSetSupportTicketStatus",
+    roles: ["admin"],
+    input: actionObject({ ticketId: objectId, status: z.enum(SUPPORT_TICKET_STATUSES) }),
+    async handler(context, input) {
+      return setSupportTicketStatus(requireUser(context), input.ticketId, input.status);
+    },
     write: true,
   }),
 ] satisfies RpcAction[];

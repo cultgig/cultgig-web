@@ -98,6 +98,10 @@ function defaultSleep(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
+/** Actions whose server answer carries an ETag: a repeat visit sends it back and may get a bodyless 304. */
+const ETAG_ACTIONS: ReadonlySet<string> = new Set(["getPublicArtistProfile"]);
+const ETAG_CACHE_MAX = 50;
+
 export function createRpcClient(options: RpcClientOptions): <T>(action: string, input: unknown) => Promise<T> {
   const baseUrl = options.baseUrl.replace(/\/+$/, "");
   const fetcher = options.fetch ?? globalThis.fetch.bind(globalThis);
@@ -107,6 +111,7 @@ export function createRpcClient(options: RpcClientOptions): <T>(action: string, 
   const idleAfterMs = options.idleAfterMs ?? DEFAULT_IDLE_AFTER_MS;
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   let lastCallAt: number | null = null;
+  const etags = new Map<string, { etag: string; data: unknown }>();
 
   return async function callRpc<T>(action: string, input: unknown): Promise<T> {
     if (!baseUrl) throw new DomainError("not_configured", "The API base URL is not configured.");
@@ -117,6 +122,8 @@ export function createRpcClient(options: RpcClientOptions): <T>(action: string, 
       ? options.coldStartTimeoutMs ?? DEFAULT_COLD_START_TIMEOUT_MS
       : options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     const canRetry = isIdempotentRpcAction(action);
+    const etagKey = ETAG_ACTIONS.has(action) ? `${action}:${JSON.stringify(input)}` : null;
+    const known = etagKey ? etags.get(etagKey) : undefined;
 
     const attempt = async (allowRetry: boolean): Promise<T> => {
       const token = await getToken();
@@ -136,6 +143,7 @@ export function createRpcClient(options: RpcClientOptions): <T>(action: string, 
             method: "POST",
             headers: {
               "Content-Type": "application/json",
+              ...(known ? { "If-None-Match": known.etag } : {}),
               ...(token ? { Authorization: `Bearer ${token}` } : {}),
             },
             body: JSON.stringify({ action, input }),
@@ -149,6 +157,11 @@ export function createRpcClient(options: RpcClientOptions): <T>(action: string, 
           throw new RetryableStatusError();
         }
 
+        if (response.status === 304 && known) {
+          serviceStatus.reportReachable();
+          return known.data as T;
+        }
+
         let body: RpcResponse<T> | null = null;
         try {
           const parsed: unknown = await response.json();
@@ -159,6 +172,11 @@ export function createRpcClient(options: RpcClientOptions): <T>(action: string, 
 
         if (response.ok && body?.ok === true && "data" in body) {
           serviceStatus.reportReachable();
+          const etag = etagKey ? response.headers?.get("etag") : null;
+          if (etagKey && etag) {
+            if (etags.size >= ETAG_CACHE_MAX) etags.delete(etags.keys().next().value as string);
+            etags.set(etagKey, { etag, data: body.data });
+          }
           return body.data as T;
         }
         noteFailure(action, response, body);

@@ -10,7 +10,7 @@ import type {
   Review,
   ServicePackage,
   UserAccount,
-  UserSettings,
+  NotificationPreferences,
 } from "../types/marketplace";
 
 /**
@@ -36,7 +36,7 @@ export interface DemoDatabase {
   users: UserAccount[];
   credentials: Record<string, { salt: string; hash: string }>;
   pendingCodes: { userId: string; purpose: "verify_email" | "reset_password"; code: string; expiresAt: string }[];
-  settings: UserSettings[];
+  settings: DemoSettings[];
   artistProfiles: ArtistProfile[];
   clientProfiles: ClientProfile[];
   /** Per-user client onboarding answers (demo only; the server keeps these on the user record). */
@@ -49,11 +49,11 @@ export interface DemoDatabase {
   conversations: ConversationThread[];
   bookings: BookingRecord[];
   notifications: MarketplaceNotification[];
-  savedArtists: { userId: string; artistProfileId: string }[];
+  savedArtists: { userId: string; artistProfileId: string; savedAt?: string }[];
   savedGigs: { artistUserId: string; gigId: string }[];
   reviews: Review[];
   reports: import("../types/marketplace").SafetyReport[];
-  supportTickets: import("../types/marketplace").SupportTicket[];
+  supportTickets: DemoSupportTicket[];
   auditEvents: import("../types/marketplace").AuditEvent[];
 }
 
@@ -96,7 +96,26 @@ function user(p: Pick<UserAccount, "id" | "email" | "displayName" | "city" | "ro
   };
 }
 
-export function defaultSettings(userId: string): UserSettings {
+export type DemoSupportTicket = import("../types/marketplace").SupportTicket & {
+  userId: string | null;
+  role: string;
+  message: string;
+  bookingId: string | null;
+};
+
+/** The demo keeps the older, richer shape (visibility, blocks); the snapshot maps it to `UserSettings`. */
+export interface DemoSettings {
+  userId: string;
+  notifications: NotificationPreferences;
+  profileVisibility: "public" | "hidden";
+  showCityOnProfile: boolean;
+  deactivationRequestedAt: string | null;
+  blockedUserIds: string[];
+  marketingEmails?: boolean;
+  discovery?: { city: string; categories: string[] };
+}
+
+export function defaultSettings(userId: string): DemoSettings {
   return {
     userId,
     notifications: { email: true, messages: true, proposals: true, bookings: true, marketing: false, eventReminders: true },

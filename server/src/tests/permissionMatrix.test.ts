@@ -40,12 +40,12 @@ const ACCESS = {
     "unsaveGig", "updateArtistProfile", "updatePortfolioItem", "updateService", "withdrawApplication",
   ],
   client: [
-    "createInquiry", "createPaymentOrder", "getClientOnboarding", "saveClientOnboarding", "setApplicationStatus", "setGigStatus",
+    "createInquiry", "createPaymentOrder", "getClientOnboarding", "listSavedArtists", "saveClientOnboarding", "setApplicationStatus", "setGigStatus",
     "submitReview", "toggleSavedArtist",
   ],
   admin: [
     "adminDecideDispute", "adminDecideReview", "adminGetChatFlag", "adminGetDispute", "adminGetQuota",
-    "adminListChatFlags", "adminListDisputes", "adminListHeldArtists", "adminListReports",
+    "adminListChatFlags", "adminListDisputes", "adminListHeldArtists", "adminListReports", "adminListSupportTickets", "adminSetSupportTicketStatus",
     "adminResolveChatFlag", "adminResolveReport", "adminReviewTattooProfile", "adminSetArtistHold",
     "getEmailQuota", "listPayoutQueue", "listPayoutSetupRequests", "markPayoutPaid", "retryPayout",
     "revealPayoutMethod", "setLinkedAccount",

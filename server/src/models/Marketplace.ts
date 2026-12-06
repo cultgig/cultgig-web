@@ -345,6 +345,14 @@ inquiryQuotaSchema.index({ clientId: 1, day: 1 }, { unique: true });
 inquiryQuotaSchema.index({ createdAt: 1 }, { expireAfterSeconds: 3 * 24 * 60 * 60 });
 export const InquiryQuotaModel = models.InquiryQuota ?? model("InquiryQuota", inquiryQuotaSchema, "inquiryQuotas");
 
+const savedArtistSchema = new Schema({
+  clientId: { type: objectId, ref: "User", required: true },
+  artistId: { type: objectId, ref: "ArtistProfile", required: true },
+}, { ...timestamped, timestamps: { createdAt: true, updatedAt: false } });
+savedArtistSchema.index({ clientId: 1, artistId: 1 }, { unique: true });
+savedArtistSchema.index({ clientId: 1, createdAt: -1, _id: -1 });
+export const SavedArtistModel = models.SavedArtist ?? model("SavedArtist", savedArtistSchema, "savedArtists");
+
 const conversationContextSchema = new Schema({
   type: { type: String, enum: ["gig", "inquiry", "booking"], required: true },
   refId: { type: objectId, required: true },
@@ -777,3 +785,32 @@ const jobRunSchema = new Schema({
 }, timestamped);
 jobRunSchema.index({ name: 1 }, { unique: true });
 export const JobRunModel = models.JobRun ?? model("JobRun", jobRunSchema, "jobRuns");
+
+export const SUPPORT_TICKET_CATEGORIES = ["payment", "booking", "artist_issue", "account", "bug", "other"] as const;
+export const SUPPORT_TICKET_STATUSES = ["open", "in_progress", "resolved"] as const;
+
+/** Staff reply by email to the account's address; there is no in-app ticket chat. */
+const supportTicketSchema = new Schema({
+  userId: { type: objectId, ref: "User", required: true },
+  role: { type: String, enum: ["artist", "client"], required: true },
+  subject: { type: String, required: true, trim: true, minlength: 5, maxlength: 120 },
+  category: { type: String, enum: SUPPORT_TICKET_CATEGORIES, required: true },
+  /** Already passed through contact masking. */
+  message: { type: String, required: true, minlength: 1, maxlength: 2_000 },
+  masked: { type: Boolean, default: false },
+  bookingId: { type: objectId, ref: "Booking", default: undefined },
+  status: { type: String, enum: SUPPORT_TICKET_STATUSES, default: "open", required: true },
+}, timestamped);
+supportTicketSchema.index({ status: 1, _id: 1 });
+supportTicketSchema.index({ userId: 1, createdAt: -1 });
+export const SupportTicketModel = models.SupportTicket ?? model("SupportTicket", supportTicketSchema, "supportTickets");
+
+/** Tickets sent by one person on one IST day. Counted atomically to enforce the daily limit. */
+const supportTicketQuotaSchema = new Schema({
+  userId: { type: objectId, ref: "User", required: true },
+  day: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/ },
+  count: { type: Number, required: true, min: 0, default: 0, validate: Number.isInteger },
+}, timestamped);
+supportTicketQuotaSchema.index({ userId: 1, day: 1 }, { unique: true });
+supportTicketQuotaSchema.index({ createdAt: 1 }, { expireAfterSeconds: 3 * 24 * 60 * 60 });
+export const SupportTicketQuotaModel = models.SupportTicketQuota ?? model("SupportTicketQuota", supportTicketQuotaSchema, "supportTicketQuotas");

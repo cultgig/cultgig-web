@@ -57,6 +57,7 @@ const ClientGigs = lazy(() => import("@/pages/client/ClientGigsPage"));
 const ClientGigEditor = lazy(() => import("@/pages/client/ClientGigEditorPage"));
 const ClientGigDetail = lazy(() => import("@/pages/client/ClientGigDetailPage"));
 const ClientApplications = lazy(() => import("@/pages/client/ClientApplicationsPage"));
+const ClientSettingsProfile = lazy(() => import("@/pages/client/ClientSettingsProfilePage"));
 const ClientPayments = lazy(() => import("@/pages/client/ClientPaymentsPage"));
 
 const Messages = lazy(() => import("@/pages/shared/MessagesPage"));
@@ -72,6 +73,7 @@ const AdminQuota = lazy(() => import("@/pages/admin/AdminQuotaPage"));
 const AdminPayouts = lazy(() => import("@/pages/admin/AdminPayoutsPage"));
 const AdminDisputes = lazy(() => import("@/pages/admin/AdminDisputesPage"));
 const AdminDispute = lazy(() => import("@/pages/admin/AdminDisputePage"));
+const AdminSupport = lazy(() => import("@/pages/admin/AdminSupportPage"));
 const AdminReports = lazy(() => import("@/pages/admin/AdminReportsPage"));
 const AdminChats = lazy(() => import("@/pages/admin/AdminChatsPage"));
 const AdminArtists = lazy(() => import("@/pages/admin/AdminArtistsPage"));
@@ -173,6 +175,7 @@ const routes: RouteDef[] = [
   { path: "/admin/disputes", layout: "public", render: () => authed(<AdminDisputes />) },
   { path: "/admin/disputes/:bookingId", layout: "public", render: (params) => authed(<AdminDispute bookingId={params.bookingId ?? ""} />) },
   { path: "/admin/reports", layout: "public", render: () => authed(<AdminReports />) },
+  { path: "/admin/support", layout: "public", render: () => authed(<AdminSupport />) },
   { path: "/admin/chats", layout: "public", render: () => authed(<AdminChats />) },
   { path: "/admin/artists", layout: "public", render: () => authed(<AdminArtists />) },
   { path: "/settings", layout: "workspace", render: () => authed(<Settings />) },
@@ -187,8 +190,8 @@ const routes: RouteDef[] = [
   { path: "/client/bookings/:bookingId", render: (p) => <Navigate to={`/bookings/${p.bookingId}`} /> },
   { path: "/client/artists/saved", render: () => <Navigate to="/client/saved" /> },
   { path: "/client/messages", render: () => <Navigate to="/messages" /> },
-  { path: "/client/settings/profile", render: () => <Navigate to="/settings" /> },
-  { path: "/client/settings/billing", render: () => <Navigate to="/client/payments" /> },
+  { path: "/client/settings/profile", layout: "workspace", render: () => client(<ClientSettingsProfile />) },
+  { path: "/client/settings/billing", layout: "workspace", render: () => client(<ClientPayments />) },
 ];
 
 export function resolveRoute(pathname: string): ResolvedRoute {

@@ -8,7 +8,9 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Field, PageHeader, SectionCard } from "@/components/shared/primitives";
 import { clerkEnabled, isDemoMode } from "@/config/env";
+import { DeactivateAccountCard } from "@/features/account/DeactivateAccountCard";
 import { DeleteAccountCard } from "@/features/account/DeleteAccountCard";
+import { DiscoveryDefaultsCard } from "@/features/account/DiscoveryDefaultsCard";
 import { PayoutMethodForm } from "@/features/payouts/PayoutMethodForm";
 import { useSignOut } from "@/features/auth/useSignOut";
 import { toUserMessage } from "@/domain/errors";
@@ -100,6 +102,7 @@ export default function SettingsPage() {
       <Tabs defaultValue={query.get("tab") ?? "account"}>
         <TabsList className="w-full justify-start overflow-x-auto">
           <TabsTrigger value="account">Account</TabsTrigger>
+          {viewer.roles.includes("client") && <TabsTrigger value="discovery">Discovery</TabsTrigger>}
           <TabsTrigger value="notifications">Notifications</TabsTrigger>
           <TabsTrigger value="privacy">Privacy</TabsTrigger>
           {myArtistProfile && <TabsTrigger value="payout">Payout</TabsTrigger>}
@@ -125,6 +128,14 @@ export default function SettingsPage() {
             </Button>
             {clerkEnabled && <div className="mt-3"><ManageSignInButton /></div>}
           </SectionCard>
+          {viewer.roles.includes("client") && (
+            <SectionCard title="Client account" description="What you hire for, and your payments.">
+              <div className="flex flex-wrap gap-2">
+                <Button asChild variant="outline"><Link to="/client/settings/profile">Client profile</Link></Button>
+                <Button asChild variant="outline"><Link to="/client/settings/billing">Billing and payments</Link></Button>
+              </div>
+            </SectionCard>
+          )}
           <SectionCard title="Contact phone" description="Optional. It is shared with the other person only after a booking is confirmed, and is never used to sign in.">
             <Field id="st-contact-phone" label="Phone number" hint="With country code, like +91 98765 43210. Leave empty to remove it." error={errors.phone}>
               <Input id="st-contact-phone" type="tel" autoComplete="tel" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} />
@@ -134,6 +145,12 @@ export default function SettingsPage() {
             </Button>
           </SectionCard>
         </TabsContent>
+
+        {viewer.roles.includes("client") && (
+          <TabsContent value="discovery" className="pt-4">
+            <DiscoveryDefaultsCard />
+          </TabsContent>
+        )}
 
         <TabsContent value="notifications" className="pt-4">
           <SectionCard title="Email notifications" description={isDemoMode ? "Demo mode never sends email; this preference is saved for when email is configured." : "In-app notifications are always on."}>
@@ -145,6 +162,13 @@ export default function SettingsPage() {
                 checked={notificationPrefs?.eventReminderEmail ?? true}
                 onChange={setEventReminders}
               />
+              <ToggleRow
+                id="n-marketing"
+                label="Tips and product news"
+                description="Occasional emails about new features. Off unless you turn it on."
+                checked={settings?.marketingEmails ?? false}
+                onChange={(value) => void run((b) => b.market.updateSettings({ marketingEmails: value }), { success: "Email preferences saved" })}
+              />
             </div>
             <p className="mt-3 type-body-sm text-ink-secondary">
               Transactional emails for offers, booking confirmations, payouts and disputes cannot be turned off.
@@ -153,32 +177,10 @@ export default function SettingsPage() {
         </TabsContent>
 
         <TabsContent value="privacy" className="space-y-4 pt-4">
-          {settings && <><SectionCard title="Profile visibility">
-            <div className="divide-y divide-line">
-              {myArtistProfile && (
-                <ToggleRow
-                  id="p-visible"
-                  label="Show my artist profile in search"
-                  description="When off, your profile is hidden from Explore and category pages. Existing conversations continue."
-                  checked={settings.profileVisibility === "public"}
-                  onChange={(v) => void run((b) => b.market.updateSettings({ profileVisibility: v ? "public" : "hidden" }), { success: v ? "Profile visible" : "Profile hidden" })}
-                />
-              )}
-              <ToggleRow id="p-city" label="Show my city on my profile" description="Clients see your base city to judge travel." checked={settings.showCityOnProfile} onChange={(v) => void run((b) => b.market.updateSettings({ showCityOnProfile: v }), { success: "Saved" })} />
-            </div>
-          </SectionCard>
-          <SectionCard title="Blocked people">
-            {settings.blockedUserIds.length ? (
-              <p className="type-body-sm text-ink-secondary">You've blocked {settings.blockedUserIds.length} {settings.blockedUserIds.length === 1 ? "person" : "people"}. Blocked people can't message you or send inquiries.</p>
-            ) : (
-              <p className="type-body-sm text-ink-secondary">You haven't blocked anyone. Block someone from the menu in a conversation.</p>
-            )}
-          </SectionCard>
-          </>}
           <SectionCard title="Your data">
             <p className="type-body-sm text-ink-secondary">
               Download what Cultgig holds about you or request deletion. Booking and payment records may be de-identified and retained for accounting; media is queued for removal and messages are intended to be deleted or de-identified within 90 days after account deletion. Read the{" "}
-              <Link to="/privacy" className="text-brand">Privacy Policy</Link>.
+              <Link to="/privacy" className="text-brand underline">Privacy Policy</Link>.
             </p>
             <Button className="mt-3" variant="outline" onClick={downloadData}>
               <DownloadSimple aria-hidden /> Download my data
@@ -200,6 +202,7 @@ export default function SettingsPage() {
               }}
             />
           </SectionCard>
+          <DeactivateAccountCard />
           <DeleteAccountCard />
         </TabsContent>
 

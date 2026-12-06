@@ -33,7 +33,7 @@ export interface ClientQuestion {
   labels: Record<string, string>;
 }
 
-const pretty = (value: string) => value.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+const pretty = (value: string) => value.replace(/[_-]/g, " ").replace(/^./, (c) => c.toUpperCase());
 const labelsFor = (options: readonly string[], overrides: Record<string, string> = {}) =>
   Object.fromEntries(options.map((option) => [option, overrides[option] ?? pretty(option)]));
 
