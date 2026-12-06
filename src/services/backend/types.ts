@@ -1,5 +1,6 @@
 import type { ChecklistItem, NextAction } from "../../domain/dashboard";
 import type { AdminApi } from "./adminTypes";
+import type { ClientInquiry } from "../../domain/inquiries";
 import type { Page as ProfilePage, PortfolioCursor, PublicArtistProfileDto, PublicPortfolioItem, PublicReview, SavedArtistsPage } from "../../domain/publicProfile";
 import type { SearchArtistsInput, SearchArtistsResult, SearchFacets } from "../../domain/artistSearch";
 import type { ArtistCardDto } from "../../domain/artistSearch";
@@ -766,7 +767,9 @@ export interface MarketplaceApi {
   // Conversations & proposals
   listConversations(): Promise<ChatConversationListItem[]>;
   getMessages(conversationId: string, afterCursor?: string, limit?: number): Promise<ChatMessagePage>;
+  /** The inquiries sent to the artist. Pass `"client"` for the ones the client sent. */
   listMyInquiries(): Promise<ArtistInquiry[]>;
+  listMyInquiries(as: "client"): Promise<ClientInquiry[]>;
   respondToInquiry(input: InquiryResponseInput): Promise<InquiryResponseResult>;
   createInquiry(params: { artistProfileId: string; inquiry: InquiryDetails; message: string }): Promise<string>;
   sendMessage(
@@ -777,7 +780,7 @@ export interface MarketplaceApi {
   markConversationRead(conversationId: string): Promise<void>;
   blockConversation(conversationId: string): Promise<void>;
   sendProposal(conversationId: string, draft: ProposalDraft): Promise<void>;
-  respondToProposal(conversationId: string, proposalId: string, expectedVersion: number, response: ProposalResponse): Promise<string | null>;
+  respondToProposal(conversationId: string, proposalId: string, expectedVersion: number, response: ProposalResponse, reason?: string): Promise<string | null>;
   withdrawProposal(conversationId: string, proposalId: string): Promise<void>;
 
   // Bookings & payments

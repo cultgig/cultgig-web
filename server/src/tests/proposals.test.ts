@@ -400,4 +400,99 @@ describe("offer negotiation actions", () => {
     expect((await BookingModel.findById(scenario.booking._id).lean())?.status).toBe("negotiating");
     expect(await BlockedDateModel.countDocuments({ bookingId: scenario.booking._id })).toBe(0);
   });
+
+  describe("from the client's side", () => {
+    it("lets a client counter the artist's offer, and the artist accept that exact counter", async () => {
+      const scenario = await setupScenario();
+      const counter = await rpc(scenario.clientHeaders, "sendOffer", {
+        conversationId: String(scenario.conversation!._id),
+        amountPaise: 150_000,
+        message: "Could you do this for the smaller venue?",
+        validityHours: 24,
+      });
+      expect(counter.status, JSON.stringify(counter.body)).toBe(200);
+      const countered = await OfferModel.findOne({ bookingId: scenario.booking._id, version: 2 }).lean();
+      expect(countered).toMatchObject({ fromRole: "client", status: "pending", amountPaise: 150_000 });
+
+      // The artist's own earlier offer is no longer the one to answer.
+      const stale = await rpc(scenario.artistHeaders, "acceptOffer", { offerId: String(scenario.offer._id), version: 1 });
+      expect(stale.status).not.toBe(200);
+
+      const accepted = await rpc(scenario.artistHeaders, "acceptOffer", { offerId: String(countered!._id), version: 2 });
+      expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+      expect((await BookingModel.findById(scenario.booking._id).lean())).toMatchObject({
+        status: "awaiting_payment",
+        agreedPaise: 150_000,
+        feeSnapshot: computeBookingFees(150_000),
+      });
+    });
+
+    it("never lets a client accept, or decline, the offer they sent", async () => {
+      const scenario = await setupScenario({ offerRole: "client" });
+      const accept = await rpc(scenario.clientHeaders, "acceptOffer", { offerId: String(scenario.offer._id), version: 1 });
+      expect(accept.body.error.code).toBe("own_proposal");
+      const decline = await rpc(scenario.clientHeaders, "declineOffer", { offerId: String(scenario.offer._id), version: 1 });
+      expect(decline.body.error.code).toBe("own_proposal");
+      expect((await OfferModel.findById(scenario.offer._id).lean())?.status).toBe("pending");
+      expect((await BookingModel.findById(scenario.booking._id).lean())?.status).toBe("proposal_received");
+    });
+
+    it("accepts an exact version only: a wrong version is stale and changes nothing", async () => {
+      const scenario = await setupScenario();
+      const wrong = await rpc(scenario.clientHeaders, "acceptOffer", { offerId: String(scenario.offer._id), version: 3 });
+      expect(wrong.body.error.code).toBe("stale_proposal");
+      expect((await OfferModel.findById(scenario.offer._id).lean())?.status).toBe("pending");
+      expect(await BlockedDateModel.countDocuments({ bookingId: scenario.booking._id })).toBe(0);
+    });
+
+    it("lets a client withdraw their own pending offer, and no one else's", async () => {
+      const scenario = await setupScenario({ offerRole: "client" });
+      const byArtist = await rpc(scenario.artistHeaders, "withdrawOffer", { offerId: String(scenario.offer._id) });
+      expect(byArtist.body.error.code).toBe("forbidden");
+      const withdrawn = await rpc(scenario.clientHeaders, "withdrawOffer", { offerId: String(scenario.offer._id) });
+      expect(withdrawn.status).toBe(200);
+      expect((await OfferModel.findById(scenario.offer._id).lean())?.status).toBe("withdrawn");
+
+      const artistOffer = await setupScenario();
+      const notTheirs = await rpc(artistOffer.clientHeaders, "withdrawOffer", { offerId: String(artistOffer.offer._id) });
+      expect(notTheirs.body.error.code).toBe("forbidden");
+    });
+
+    it("lets a client decline with a reason, keeping contact details out of it", async () => {
+      const scenario = await setupScenario();
+      const response = await rpc(scenario.clientHeaders, "declineOffer", {
+        offerId: String(scenario.offer._id),
+        version: 1,
+        reason: "Too high. Call me on 9876543210 or mail me@example.com",
+      });
+      expect(response.status).toBe(200);
+      expect((await OfferModel.findById(scenario.offer._id).lean())?.status).toBe("declined");
+      const note = await MessageModel.findOne({ conversationId: scenario.conversation!._id, system: true, body: /declined/ }).lean();
+      expect(note?.body).toContain("hidden until booking");
+      expect(note?.body).not.toContain("9876543210");
+      expect(note?.body).not.toContain("me@example.com");
+    });
+
+    it("answers at the exact expiry instant with an expired status, for the client too", async () => {
+      const expiresAt = new Date(Date.now() + 10_000);
+      const scenario = await setupScenario({ offerExpiry: expiresAt });
+      await expect(acceptOffer(actor(scenario.client, "client"), { offerId: String(scenario.offer._id), version: 1 }, new Date(expiresAt.valueOf() - 1)))
+        .resolves.toBe(String(scenario.booking._id));
+      const late = await setupScenario({ offerExpiry: expiresAt });
+      await expect(acceptOffer(actor(late.client, "client"), { offerId: String(late.offer._id), version: 1 }, expiresAt))
+        .rejects.toMatchObject({ code: "expired" });
+    });
+
+    it("stores the same fees the client was shown before accepting", async () => {
+      const scenario = await setupScenario();
+      await rpc(scenario.clientHeaders, "acceptOffer", { offerId: String(scenario.offer._id), version: 1 });
+      const booking = await BookingModel.findById(scenario.booking._id).lean();
+      const shown = computeBookingFees(scenario.offer.amountPaise);
+      expect(booking?.feeSnapshot).toMatchObject({
+        agreedPaise: shown.agreedPaise,
+        clientFeePaise: shown.clientFeePaise,
+        clientTotalPaise: shown.clientTotalPaise,
+      });
+    });
+  });
 });

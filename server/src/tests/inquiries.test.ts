@@ -203,4 +203,57 @@ describe("direct artist inquiries", () => {
     expect(await InquiryModel.findById(inquiry!._id).lean()).toMatchObject({ status: "expired" });
     expect(await NotificationModel.findOne({ userId: client.user._id, title: "Your inquiry expired" }).lean()).toBeTruthy();
   });
+
+  it("lists a client's own inquiries with the artist's card, by role, and keeps others' private", async () => {
+    const artist = await setupArtist();
+    const other = await setupArtist();
+    const client = await setupClient();
+    const stranger = await setupClient();
+    await rpc(client.headers, "createInquiry", inquiryInput(String(artist.profile._id)));
+    await rpc(stranger.headers, "createInquiry", inquiryInput(String(other.profile._id)));
+
+    const mine = await rpc(client.headers, "listMyInquiries", { as: "client" });
+    expect(mine.status).toBe(200);
+    expect(mine.body.data).toHaveLength(1);
+    expect(mine.body.data[0]).toMatchObject({ status: "open", eventTitle: "Sangeet hosting", artist: { id: String(artist.profile._id), displayName: "Meera Live" } });
+    expect(mine.body.data[0].conversationId).toBeTruthy();
+    const text = JSON.stringify(mine.body.data);
+    expect(text).not.toContain("userId");
+    expect(text).not.toContain(String(artist.user._id));
+
+    // The same action still serves the artist their received inquiries.
+    const received = await rpc(artist.headers, "listMyInquiries", {});
+    expect(received.body.data).toHaveLength(1);
+    expect(received.body.data[0].clientDisplayName).toBe("Riya");
+
+    // A client account can't ask for the artist side.
+    expect((await rpc(client.headers, "listMyInquiries", { as: "artist" })).status).toBe(403);
+    expect((await rpc({}, "listMyInquiries", {})).status).toBe(401);
+  });
+
+  it("keeps the inquiry in the client's list once the artist's offer moves the conversation to a booking", async () => {
+    const artist = await setupArtist();
+    const client = await setupClient();
+    await rpc(client.headers, "createInquiry", inquiryInput(String(artist.profile._id)));
+    const inquiry = await InquiryModel.findOne().lean();
+    const sent = await rpc(artist.headers, "respondToInquiry", { inquiryId: String(inquiry!._id), kind: "send_offer", amountPaise: 300_000, message: "Happy to host." });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    const mine = await rpc(client.headers, "listMyInquiries", { as: "client" });
+    expect(mine.body.data).toHaveLength(1);
+    expect(mine.body.data[0].status).toBe("offer_sent");
+    const conversation = await ConversationModel.findById(mine.body.data[0].conversationId).lean();
+    expect(conversation?.context.type).toBe("booking");
+  });
+
+  it("stores a budget range and refuses one that runs backwards", async () => {
+    const artist = await setupArtist();
+    const client = await setupClient();
+    const backwards = inquiryInput(String(artist.profile._id));
+    Object.assign(backwards.inquiry, { budgetMinInr: 50_000, estimatedBudgetInr: 20_000 });
+    expect((await rpc(client.headers, "createInquiry", backwards)).status).toBe(400);
+    const ok = inquiryInput(String(artist.profile._id));
+    Object.assign(ok.inquiry, { budgetMinInr: 10_000, estimatedBudgetInr: 20_000 });
+    expect((await rpc(client.headers, "createInquiry", ok)).status).toBe(200);
+    expect(await InquiryModel.findOne().lean()).toMatchObject({ budgetMinPaise: 1_000_000, budgetPaise: 2_000_000 });
+  });
 });

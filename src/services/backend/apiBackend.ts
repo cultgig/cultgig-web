@@ -423,7 +423,7 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       ...(afterCursor ? { afterCursor } : {}),
       ...(limit ? { limit } : {}),
     }),
-    listMyInquiries: async () => rpc<ArtistInquiry[]>("listMyInquiries", {}),
+    listMyInquiries: (async (as?: "client") => rpc("listMyInquiries", as ? { as } : { as: "artist" })) as MarketplaceApi["listMyInquiries"],
     respondToInquiry: async (input: InquiryResponseInput) => rpc<InquiryResponseResult>("respondToInquiry", input),
     createInquiry: async (params) => rpc("createInquiry", params),
     sendMessage: async (conversationId, body, attachments = []) => rpc<ChatMessage>("sendMessage", {
@@ -445,11 +445,11 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
         validityHours: draft.validityHours ?? 72,
       });
     },
-    respondToProposal: async (_conversationId, proposalId, expectedVersion, response) => {
+    respondToProposal: async (_conversationId, proposalId, expectedVersion, response, reason) => {
       if (response === "accept") {
         return rpc<string>("acceptOffer", { offerId: proposalId, version: expectedVersion });
       }
-      await rpc("declineOffer", { offerId: proposalId, version: expectedVersion });
+      await rpc("declineOffer", { offerId: proposalId, version: expectedVersion, ...(reason?.trim() ? { reason: reason.trim() } : {}) });
       return null;
     },
     withdrawProposal: async (_conversationId, proposalId) => {

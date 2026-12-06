@@ -14,7 +14,7 @@ import {
   setApplicationStatus as updateApplicationStatus,
   withdrawApplication,
 } from "../modules/applications/actions";
-import { createInquiry, listMyInquiries, respondToInquiry } from "../modules/inquiries/actions";
+import { createInquiry, listMyInquiries, listMyInquiriesAsClient, respondToInquiry } from "../modules/inquiries/actions";
 import { markEventCompleted, markEventStarted, reportProblem, transitionBooking } from "../modules/bookings/actions";
 import { getBooking, listMyBookings } from "../modules/bookings/queries";
 import type { RazorpayGateway } from "../modules/payments/gateway";
@@ -225,6 +225,7 @@ const createInquiryInput = actionObject({
     duration: text(80).default(""),
     requirements: text(1_000).default(""),
     estimatedBudgetInr: z.number().int().min(0).max(10_000_000).nullable().default(null),
+    budgetMinInr: z.number().int().min(0).max(10_000_000).nullable().default(null),
   }),
   message: requiredText(2_000),
 });
@@ -1486,10 +1487,14 @@ const actions = [
   }),
   defineAction({
     name: "listMyInquiries",
-    roles: ["artist"],
-    input: emptyInput,
-    async handler(context) {
-      return listMyInquiries(requireUser(context));
+    roles: ["artist", "client"],
+    // One name for both roles. `as` picks the side; without it the active role does.
+    input: actionObject({ as: z.enum(["artist", "client"]).optional() }),
+    async handler(context, input) {
+      const user = requireUser(context);
+      const side = input.as ?? (user.activeRole === "client" && user.roles.includes("client") ? "client" : user.roles.includes("artist") ? "artist" : "client");
+      if (!user.roles.includes(side)) throw new DomainError("forbidden", "Your account doesn't have access to this view.");
+      return side === "client" ? listMyInquiriesAsClient(user) : listMyInquiries(user);
     },
   }),
   defineAction({

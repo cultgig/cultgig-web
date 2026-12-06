@@ -139,7 +139,7 @@ export default function ClientSavedArtistsPage() {
       {current && (
         <InquiryDialog
           key={current.id}
-          artist={{ id: current.id, displayName: current.displayName, city: current.city }}
+          artist={{ id: current.id, slug: current.slug, displayName: current.displayName, city: current.city }}
           mode="quote"
           open
           onOpenChange={(open) => { if (!open) advance(); }}

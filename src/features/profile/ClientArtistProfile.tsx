@@ -44,6 +44,7 @@ function travelSentence(profile: PublicArtistProfileDto): string {
 function ActionPanel({ profile }: { profile: PublicArtistProfileDto }) {
   const target = {
     id: profile.id,
+    slug: profile.slug,
     displayName: profile.displayName,
     city: profile.city,
     unavailableDates: Object.entries(profile.availability).filter(([, open]) => !open).map(([date]) => date),
@@ -235,7 +236,7 @@ export function ClientArtistProfile({ slug }: { slug: string }) {
       <div className="action-bar pb-safe fixed inset-x-0 bottom-0 z-header border-t border-line bg-surface p-3 lg:hidden" aria-label="Quick actions">
         <div className="flex gap-2">
           <InquiryDialog
-            artist={{ id: profile.id, displayName: profile.displayName, city: profile.city, unavailableDates: Object.entries(profile.availability).filter(([, open]) => !open).map(([date]) => date) }}
+            artist={{ id: profile.id, slug: profile.slug, displayName: profile.displayName, city: profile.city, unavailableDates: Object.entries(profile.availability).filter(([, open]) => !open).map(([date]) => date) }}
             mode="quote"
             trigger={<Button size="lg" className="min-w-0 flex-1">Request a quote</Button>}
           />

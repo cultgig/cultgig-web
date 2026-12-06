@@ -16,6 +16,7 @@ import { demoDashboard } from "./demoDashboard";
 import { normaliseContactPhone } from "@/domain/phone";
 import { assertRating, canWriteReply, publicReviewText, REPLY_TEXT_MAX, REPORT_REASON_MAX, REVIEW_PAGE_SIZE, REVIEW_TEXT_MAX } from "@/domain/reviews";
 import type { MyReview, ReviewCursor } from "./types";
+import type { ClientInquiry } from "@/domain/inquiries";
 import type { PortfolioItem, Review } from "@/types/marketplace";
 import {
   MAX_SAVED_ARTISTS,
@@ -1030,6 +1031,63 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       const from = all.findIndex((item) => item.id === cursor.id) + 1;
       const items = all.slice(from, from + PROFILE_REVIEW_PAGE);
       return { items, nextCursor: from + items.length < all.length ? { createdAt: items[items.length - 1].createdAt, id: items[items.length - 1].id } : null };
+  };
+
+  const demoArtistInquiries = async (): Promise<ArtistInquiry[]> => {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+      const currentTime = clock().valueOf();
+      return db.conversations.flatMap((thread): ArtistInquiry[] => {
+        if (thread.artistUserId !== viewer.id || !thread.inquiry
+          || (thread.inquiryStatus !== undefined && thread.inquiryStatus !== "open")) return [];
+        const expiryMs = Date.parse(thread.createdAt) + INQUIRY_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+        if (!Number.isFinite(expiryMs) || expiryMs <= currentTime) return [];
+        const firstClientMessage = thread.messages.find((item) => item.senderRole === "client");
+        return [{
+          id: thread.id,
+          conversationId: thread.id,
+          clientDisplayName: thread.clientName,
+          eventTitle: thread.inquiry.eventTitle,
+          eventType: thread.inquiry.eventType,
+          eventDate: thread.inquiry.eventDate,
+          eventTime: thread.inquiry.eventTime,
+          city: thread.inquiry.city,
+          venue: thread.inquiry.venue,
+          duration: thread.inquiry.duration,
+          requirements: thread.inquiry.requirements,
+          budgetPaise: thread.inquiry.estimatedBudgetInr === null ? null : Math.round(thread.inquiry.estimatedBudgetInr * 100),
+          message: firstClientMessage?.body ?? "",
+          createdAt: thread.createdAt,
+          expiresAt: new Date(expiryMs).toISOString(),
+        }];
+      });
+    };
+
+  const demoClientInquiries = async (): Promise<ClientInquiry[]> => {
+    const db = load();
+    const viewer = viewerFrom(db);
+    if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+    const snapshot = buildSnapshot(db);
+    const currentTime = clock().valueOf();
+    return db.conversations.flatMap((thread): ClientInquiry[] => {
+      if (thread.clientUserId !== viewer.id || !thread.inquiry) return [];
+      const artist = snapshot.artists.find((candidate) => candidate.id === thread.artistProfileId);
+      if (!artist) return [];
+      const expiryMs = Date.parse(thread.createdAt) + INQUIRY_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
+      const status = thread.inquiryStatus ?? "open";
+      return [{
+        id: thread.id,
+        conversationId: thread.id,
+        status: status === "open" && expiryMs <= currentTime ? "expired" : status,
+        eventTitle: thread.inquiry.eventTitle,
+        eventDate: thread.inquiry.eventDate,
+        city: thread.inquiry.city,
+        createdAt: thread.createdAt,
+        expiresAt: new Date(expiryMs).toISOString(),
+        artist: artistToCard(artist, snapshot.reviews),
+      }];
+    });
   };
 
   const market: MarketplaceApi = {
@@ -2703,36 +2761,10 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
-    async listMyInquiries() {
-      const db = load();
-      const viewer = viewerFrom(db);
-      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
-      const currentTime = clock().valueOf();
-      return db.conversations.flatMap((thread): ArtistInquiry[] => {
-        if (thread.artistUserId !== viewer.id || !thread.inquiry
-          || (thread.inquiryStatus !== undefined && thread.inquiryStatus !== "open")) return [];
-        const expiryMs = Date.parse(thread.createdAt) + INQUIRY_EXPIRY_DAYS * 24 * 60 * 60 * 1000;
-        if (!Number.isFinite(expiryMs) || expiryMs <= currentTime) return [];
-        const firstClientMessage = thread.messages.find((item) => item.senderRole === "client");
-        return [{
-          id: thread.id,
-          conversationId: thread.id,
-          clientDisplayName: thread.clientName,
-          eventTitle: thread.inquiry.eventTitle,
-          eventType: thread.inquiry.eventType,
-          eventDate: thread.inquiry.eventDate,
-          eventTime: thread.inquiry.eventTime,
-          city: thread.inquiry.city,
-          venue: thread.inquiry.venue,
-          duration: thread.inquiry.duration,
-          requirements: thread.inquiry.requirements,
-          budgetPaise: thread.inquiry.estimatedBudgetInr === null ? null : Math.round(thread.inquiry.estimatedBudgetInr * 100),
-          message: firstClientMessage?.body ?? "",
-          createdAt: thread.createdAt,
-          expiresAt: new Date(expiryMs).toISOString(),
-        }];
-      });
-    },
+    listMyInquiries: (async (as?: "client") => {
+      if (as === "client") return demoClientInquiries();
+      return demoArtistInquiries();
+    }) as MarketplaceApi["listMyInquiries"],
 
     async respondToInquiry(input: InquiryResponseInput): Promise<InquiryResponseResult> {
       return mutate((db, viewer) => {
@@ -2963,7 +2995,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
       });
     },
 
-    async respondToProposal(conversationId, proposalId, expectedVersion, response) {
+    async respondToProposal(conversationId, proposalId, expectedVersion, response, reason) {
       return mutate((db, viewer) => {
         const thread = findConversation(db, conversationId, viewer);
         const actor = actorFor(thread, viewer);
@@ -2974,7 +3006,7 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         const other = otherParticipant(thread, viewer.id);
 
         if (response === "reject") {
-          systemMessage(thread, `${viewer.displayName} declined Proposal v${target.version}. Either side can send a new offer.`, target.id);
+          systemMessage(thread, `${viewer.displayName} declined Proposal v${target.version}.${reason?.trim() ? ` ${maskPreBookingMessage(reason.trim()).body}` : ""} Either side can send a new offer.`, target.id);
           notify(db, other, "offer_rejected", `Proposal v${target.version} was declined`, thread.subject, `/messages/${thread.id}`);
           audit(db, viewer.id, "proposal.rejected", "proposal", target.id);
           return null;

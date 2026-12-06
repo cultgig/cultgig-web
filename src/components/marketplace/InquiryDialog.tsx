@@ -1,6 +1,8 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { CheckCircle } from "@phosphor-icons/react";
+import { maskPreBookingMessage } from "@/domain/masking";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,6 +17,8 @@ type Errors = Partial<Record<keyof InquiryDetails | "message", string>>;
 
 /** What the dialog needs to know about the artist; a full profile or a public card both fit. */
 export type InquiryTarget = Pick<ArtistProfile, "id" | "displayName" | "city"> & {
+  /** With it, the date is checked against the artist's public availability as it is picked. */
+  slug?: string;
   unavailableDates?: string[];
   viewerIsOwner?: boolean;
   ownerUserId?: string;
@@ -38,7 +42,7 @@ interface InquiryDialogProps {
  * Opens a conversation with structured event details; the artist replies with an offer.
  */
 export function InquiryDialog({ artist, trigger, mode = "contact", open: controlledOpen, onOpenChange, onSent, onFailed }: InquiryDialogProps) {
-  const { viewer, run } = useMarketplace();
+  const { viewer, run, backend } = useMarketplace();
   const { navigate, pathname } = useRouter();
   const [ownOpen, setOwnOpen] = useState(false);
   const open = controlledOpen ?? ownOpen;
@@ -58,19 +62,38 @@ export function InquiryDialog({ artist, trigger, mode = "contact", open: control
     duration: "",
     requirements: "",
     estimatedBudgetInr: null,
+    budgetMinInr: null,
     message: "",
   });
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [dateCheck, setDateCheck] = useState<{ date: string; available: boolean } | null>(null);
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }));
   const isOwn = artist.viewerIsOwner ?? (Boolean(viewer?.id && artist.ownerUserId && viewer.id === artist.ownerUserId));
+
+  // The date is checked as soon as it is picked, so nobody writes a message for a day that's taken.
+  useEffect(() => {
+    if (!open || !artist.slug || !form.eventDate) return;
+    let active = true;
+    backend.market.getPublicAvailability(artist.slug, form.eventDate, form.eventDate)
+      .then((result) => { if (active) setDateCheck({ date: form.eventDate, available: result.dates[0]?.available ?? false }); })
+      .catch(() => { if (active) setDateCheck(null); });
+    return () => { active = false; };
+  }, [backend, artist.slug, form.eventDate, open]);
+  const dateTaken = Boolean(form.eventDate) && (
+    dateCheck?.date === form.eventDate ? !dateCheck.available : Boolean(artist.unavailableDates?.includes(form.eventDate))
+  );
+  const maskPreview = form.message.trim() ? maskPreBookingMessage(form.message) : null;
 
   const validate = (): Errors => {
     const e: Errors = {};
     if (!form.eventTitle.trim()) e.eventTitle = "Give your event a short title.";
     if (!form.eventType) e.eventType = "Choose the event type.";
     if (!form.eventDate) e.eventDate = "Choose the event date.";
+    else if (dateTaken) e.eventDate = "The artist isn't available on this date. Choose another.";
     if (!form.city.trim()) e.city = "Add the city.";
     if (form.message.trim().length < 10) e.message = "Write a short message (at least 10 characters).";
     if (form.estimatedBudgetInr !== null && form.estimatedBudgetInr < 0) e.estimatedBudgetInr = "Budget can't be negative.";
+    else if (form.budgetMinInr != null && form.estimatedBudgetInr !== null && form.budgetMinInr > form.estimatedBudgetInr) e.estimatedBudgetInr = "The highest budget can't be below the lowest.";
     return e;
   };
 
@@ -85,9 +108,12 @@ export function InquiryDialog({ artist, trigger, mode = "contact", open: control
     setSubmitting(false);
     if (!conversationId) onFailed?.();
     if (conversationId) {
-      setOpen(false);
-      if (onSent) onSent(conversationId);
-      else navigate(`/messages/${conversationId}`);
+      if (onSent) {
+        setOpen(false);
+        onSent(conversationId);
+      } else {
+        setSentTo(conversationId);
+      }
     }
   };
 
@@ -96,20 +122,31 @@ export function InquiryDialog({ artist, trigger, mode = "contact", open: control
       navigate(`/sign-in?redirect=${encodeURIComponent(pathname)}`);
       return;
     }
+    if (!next) setSentTo(null);
     setOpen(next);
   };
 
   return (
-    <Dialog open={open} onOpenChange={handleOpen}>
-      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
-      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-xl">
-        <DialogHeader>
-          <DialogTitle>{mode === "quote" ? `Request a quote from ${artist.displayName}` : `Contact ${artist.displayName}`}</DialogTitle>
-          <DialogDescription>
+    <Sheet open={open} onOpenChange={handleOpen}>
+      {trigger && <SheetTrigger asChild>{trigger}</SheetTrigger>}
+      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-xl">
+        <SheetHeader>
+          <SheetTitle>{mode === "quote" ? `Request a quote from ${artist.displayName}` : `Contact ${artist.displayName}`}</SheetTitle>
+          <SheetDescription>
             Share your event details. {artist.displayName} will reply in Messages and can send you a formal offer. Nothing is booked until you accept an offer.
-          </DialogDescription>
-        </DialogHeader>
-        {isOwn ? (
+          </SheetDescription>
+        </SheetHeader>
+        {sentTo ? (
+          <div role="status" className="space-y-4 py-6 text-center">
+            <CheckCircle size={40} weight="fill" className="mx-auto text-status-success" aria-hidden />
+            <p className="type-h3 text-ink">Request sent</p>
+            <p className="type-body text-ink-secondary">Request sent — most artists reply within a day.</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button asChild><Link to={`/messages/${sentTo}`}>Open the conversation</Link></Button>
+              <Button variant="outline" onClick={() => handleOpen(false)}>Done</Button>
+            </div>
+          </div>
+        ) : isOwn ? (
           <p className="rounded-lg bg-surface-low p-4 type-body-sm text-ink-secondary">This is your own profile. Share its link with clients so they can contact you.</p>
         ) : (
           <form id="inquiry-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-2" noValidate>
@@ -130,7 +167,7 @@ export function InquiryDialog({ artist, trigger, mode = "contact", open: control
                 </SelectContent>
               </Select>
             </Field>
-            <Field id="inq-date" label="Date" required error={errors.eventDate} hint={form.eventDate && artist.unavailableDates?.includes(form.eventDate) ? "The artist has marked this date unavailable — ask about alternatives." : undefined}>
+            <Field id="inq-date" label="Date" required error={errors.eventDate} hint={dateTaken ? "The artist isn't available on this date. Choose another." : undefined}>
               <DatePicker id="inq-date" value={form.eventDate} onChange={(v) => set("eventDate", v)} minDate={todayDateOnly()} invalid={Boolean(errors.eventDate)} />
             </Field>
             <Field id="inq-time" label="Start time">
@@ -145,7 +182,18 @@ export function InquiryDialog({ artist, trigger, mode = "contact", open: control
             <Field id="inq-venue" label="Venue or area">
               <Input id="inq-venue" value={form.venue} onChange={(e) => set("venue", e.target.value)} placeholder="Exact address can come later" />
             </Field>
-            <Field id="inq-budget" label="Estimated budget (₹)" hint="Optional, helps the artist quote" error={errors.estimatedBudgetInr} className="sm:col-span-2">
+            <Field id="inq-budget-min" label="Budget from (₹)" hint="Optional. A range helps the artist quote">
+              <Input
+                id="inq-budget-min"
+                type="number"
+                inputMode="numeric"
+                min={0}
+                value={form.budgetMinInr ?? ""}
+                onChange={(e) => set("budgetMinInr", e.target.value === "" ? null : Number(e.target.value))}
+                placeholder="e.g. 15000"
+              />
+            </Field>
+            <Field id="inq-budget" label="Budget up to (₹)" error={errors.estimatedBudgetInr}>
               <Input
                 id="inq-budget"
                 type="number"
@@ -153,28 +201,29 @@ export function InquiryDialog({ artist, trigger, mode = "contact", open: control
                 min={0}
                 value={form.estimatedBudgetInr ?? ""}
                 onChange={(e) => set("estimatedBudgetInr", e.target.value === "" ? null : Number(e.target.value))}
-                placeholder="e.g. 20000"
+                placeholder="e.g. 25000"
+                aria-invalid={Boolean(errors.estimatedBudgetInr)}
               />
             </Field>
             <Field id="inq-req" label="Requirements" className="sm:col-span-2">
               <Textarea id="inq-req" rows={3} value={form.requirements} onChange={(e) => set("requirements", e.target.value)} placeholder="Guest count, style, languages, equipment available at the venue…" />
             </Field>
-            <Field id="inq-msg" label="Message" required error={errors.message} className="sm:col-span-2">
+            <Field id="inq-msg" label="Message" required error={errors.message ?? (maskPreview?.masked ? "Phone numbers, emails and links are hidden until your booking is confirmed. Say it in your own words and we'll keep the rest." : undefined)} className="sm:col-span-2">
               <Textarea id="inq-msg" rows={3} value={form.message} onChange={(e) => set("message", e.target.value)} placeholder={`Hi ${artist.displayName.split(" ")[0]}, …`} aria-invalid={Boolean(errors.message)} />
             </Field>
           </form>
         )}
-        <DialogFooter className="gap-2">
+        <SheetFooter className="gap-2">
           <p className="mr-auto self-center type-caption text-ink-secondary">
             Keep contact details in Cultgig until you've agreed terms. <Link to="/safety" className="underline underline-offset-2">Why?</Link>
           </p>
-          {!isOwn && (
-            <Button type="submit" form="inquiry-form" disabled={submitting}>
+          {!isOwn && !sentTo && (
+            <Button type="submit" form="inquiry-form" disabled={submitting || dateTaken}>
               {submitting ? "Sending…" : mode === "quote" ? "Request quote" : "Send inquiry"}
             </Button>
           )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
   );
 }

@@ -25,6 +25,8 @@ export const SCREENS: Screen[] = [
   { name: "client-settings-discovery", path: "/settings?tab=discovery", user: "demo-client-zoe" },
   { name: "client-settings-profile", path: "/client/settings/profile", user: "demo-client-zoe" },
   { name: "client-settings-billing", path: "/client/settings/billing", user: "demo-client-zoe" },
+  { name: "client-inbox", path: "/client/applications", user: "demo-client-zoe" },
+  { name: "client-offer-thread", path: "/messages/conv-zoe-rhea", user: "demo-client-zoe" },
   { name: "client-saved-artists", path: "/client/saved", user: "demo-client-zoe" },
   { name: "artist-profile-client-view", path: "/artists/rhea-kapoor-acoustic", user: "demo-client-zoe" },
   { name: "client-onboarding", path: "/onboarding/client?edit=1", user: "demo-client-zoe" },

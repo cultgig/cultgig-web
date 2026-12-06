@@ -320,6 +320,7 @@ const inquirySchema = new Schema({
   duration: { type: String, default: "", maxlength: 80 },
   requirements: { type: String, default: "", maxlength: 1_000 },
   budgetPaise: { ...agreedPaiseField, required: false, default: undefined },
+  budgetMinPaise: { ...agreedPaiseField, required: false, default: undefined },
   message: { type: String, required: true, maxlength: 2_000 },
   status: { type: String, enum: ["open", "declined", "expired", "offer_sent"], default: "open", required: true },
   expiresAt: { type: Date, required: true },

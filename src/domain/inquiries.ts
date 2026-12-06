@@ -47,3 +47,16 @@ export function isPastReplyTarget(createdAt: string, speed: unknown, now = new D
   return limit !== null && Number.isFinite(created.valueOf())
     && now.valueOf() - created.valueOf() > limit * 60_000;
 }
+
+/** A direct inquiry as its sender sees it: the artist is a public card, never contact details. */
+export interface ClientInquiry {
+  id: string;
+  conversationId: string;
+  status: "open" | "declined" | "expired" | "offer_sent";
+  eventTitle: string;
+  eventDate: string;
+  city: string;
+  createdAt: string;
+  expiresAt: string;
+  artist: import("./artistSearch").ArtistCardDto;
+}

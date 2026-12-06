@@ -282,6 +282,8 @@ export interface InquiryDetails {
   duration: string;
   requirements: string;
   estimatedBudgetInr: number | null;
+  /** The low end of a budget range; the high end is `estimatedBudgetInr`. */
+  budgetMinInr?: number | null;
 }
 
 export type ProposalStatus = "pending" | "accepted" | "rejected" | "withdrawn" | "superseded" | "expired";
