@@ -228,20 +228,21 @@ export const BlockedDateModel = models.BlockedDate ?? model("BlockedDate", block
 
 const gigSchema = new Schema({
   clientId: { type: objectId, ref: "User", required: true },
-  title: { type: String, required: true, trim: true, maxlength: 160 },
-  category: { type: String, required: true, trim: true, maxlength: 80 },
+  title: { type: String, required(this: { status?: string }) { return this.status !== "draft"; }, trim: true, maxlength: 160, default: "" },
+  category: { type: String, required(this: { status?: string }) { return this.status !== "draft"; }, trim: true, maxlength: 80, default: "" },
   secondaryCategories: { type: [{ type: String, trim: true, maxlength: 80 }], default: [] },
-  description: { type: String, required: true, maxlength: 4_000 },
-  city: { type: String, required: true, trim: true, maxlength: 80 },
-  venueType: { type: String, required: true, maxlength: 80 },
-  eventDate: { type: String, required: true, match: /^\d{4}-\d{2}-\d{2}$/, validate: isDateOnly },
-  startTime: { type: String, required: true, match: /^(?:[01]\d|2[0-3]):[0-5]\d$/ },
-  eventStartsAt: { type: Date, required: true },
-  durationHours: { type: Number, required: true, min: 0.25, max: 24 },
+  description: { type: String, required(this: { status?: string }) { return this.status !== "draft"; }, maxlength: 4_000, default: "" },
+  city: { type: String, required(this: { status?: string }) { return this.status !== "draft"; }, trim: true, maxlength: 80, default: "" },
+  venueType: { type: String, enum: ["indoor", "outdoor", "both", "online"], default: "indoor" },
+  eventDate: { type: String, required(this: { status?: string }) { return this.status !== "draft"; }, match: /^\d{4}-\d{2}-\d{2}$/, validate: { validator: (value: string) => !value || isDateOnly(value) }, default: "" },
+  startTime: { type: String, required(this: { status?: string }) { return this.status !== "draft"; }, match: /^(?:[01]\d|2[0-3]):[0-5]\d$/, default: "19:00" },
+  eventStartsAt: { type: Date, required(this: { status?: string }) { return this.status !== "draft"; }, default: null },
+  durationHours: { type: Number, required(this: { status?: string }) { return this.status !== "draft"; }, min: 1, max: 24, default: 1 },
   endTime: { type: String, default: "", match: /^(?:(?:[01]\d|2[0-3]):[0-5]\d)?$/ },
   venueArea: { type: String, default: "", maxlength: 120 },
   workingMode: { type: String, enum: ["on_site", "remote"], default: "on_site" },
   artistsNeeded: { type: Number, min: 1, max: 100, default: 1, validate: Number.isInteger },
+  headcount: { type: Number, min: 1, max: 50, default: undefined, validate: Number.isInteger },
   durationSummary: { type: String, default: "", maxlength: 160 },
   requirements: { type: String, default: "", maxlength: 2_000 },
   deliverables: { type: String, default: "", maxlength: 2_000 },
@@ -249,16 +250,17 @@ const gigSchema = new Schema({
   references: { type: String, default: "", maxlength: 2_000 },
   equipmentAndSpaceNotes: { type: String, default: "", maxlength: 2_000 },
   budgetMode: { type: String, enum: ["fixed", "range", "open_to_quotes"], default: "range" },
-  budgetMinPaise: agreedPaiseField,
-  budgetMaxPaise: agreedPaiseField,
+  budgetMinPaise: { ...agreedPaiseField, required(this: { status?: string }) { return this.status !== "draft"; }, default: undefined },
+  budgetMaxPaise: { ...agreedPaiseField, required(this: { status?: string }) { return this.status !== "draft"; }, default: undefined },
   travelCovered: { type: Boolean, default: false },
   experiencePreference: { type: String, default: "", maxlength: 120 },
   locationPreference: { type: String, default: "", maxlength: 120 },
   status: { type: String, enum: ["draft", "open", "paused", "filled", "closed"], default: "draft" },
-  expiresAt: { type: Date, required: true },
+  publishedAt: { type: Date, default: null },
+  expiresAt: { type: Date, required(this: { status?: string }) { return this.status !== "draft"; }, default: null },
 }, timestamped);
 gigSchema.pre("validate", function deriveEventStartFromIST() {
-  if (this.eventDate && this.startTime) {
+  if (this.eventDate && this.startTime && isDateOnly(this.eventDate) && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(this.startTime)) {
     this.eventStartsAt = istDateTimeToDate(this.eventDate, this.startTime);
   }
 });

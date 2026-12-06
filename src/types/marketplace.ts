@@ -216,6 +216,9 @@ export interface EventGig {
   startTime: string;
   endTime: string;
   city: string;
+  venueType?: "indoor" | "outdoor" | "both" | "online";
+  headcount?: number;
+  urgent?: boolean;
   venueArea: string;
   workingMode: "on_site" | "remote";
   artistsNeeded: number;
