@@ -16,7 +16,19 @@ const reasons: Record<ReportTargetType, string[]> = {
   message: ["Harassment or abuse", "Asking to pay outside Cultgig", "Spam or scam", "Something else"],
 };
 
-export function ReportDialog({ targetType, targetId, targetLabel, trigger }: { targetType: ReportTargetType; targetId: string; targetLabel: string; trigger: ReactNode }) {
+export function ReportDialog({
+  targetType,
+  targetId,
+  targetLabel,
+  trigger,
+  reasonOptions,
+}: {
+  targetType: ReportTargetType;
+  targetId: string;
+  targetLabel: string;
+  trigger: ReactNode;
+  reasonOptions?: string[];
+}) {
   const { viewer, run } = useMarketplace();
   const { navigate, pathname } = useRouter();
   const [open, setOpen] = useState(false);
@@ -56,7 +68,7 @@ export function ReportDialog({ targetType, targetId, targetLabel, trigger }: { t
           <DialogDescription>Reports are confidential. The person you report isn't told who reported them. If someone is in immediate danger, call 112.</DialogDescription>
         </DialogHeader>
         <RadioGroup value={reason} onValueChange={(v) => { setReason(v); setError(""); }} aria-label="Reason" className="gap-2">
-          {reasons[targetType].map((r) => (
+          {(reasonOptions ?? reasons[targetType]).map((r) => (
             <Label key={r} className="flex cursor-pointer items-center gap-3 rounded-lg border border-line p-3 font-normal has-[:checked]:border-line-selected has-[:checked]:bg-brand-subtle">
               <RadioGroupItem value={r} /> {r}
             </Label>

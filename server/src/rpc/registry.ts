@@ -15,7 +15,7 @@ import {
   withdrawApplication,
 } from "../modules/applications/actions";
 import { createInquiry, listMyInquiries, listMyInquiriesAsClient, respondToInquiry } from "../modules/inquiries/actions";
-import { markEventCompleted, markEventStarted, reportProblem, transitionBooking } from "../modules/bookings/actions";
+import { confirmCompletion, markEventCompleted, markEventStarted, reportProblem, transitionBooking } from "../modules/bookings/actions";
 import { getBooking, listMyBookings } from "../modules/bookings/queries";
 import type { RazorpayGateway } from "../modules/payments/gateway";
 import { createPaymentOrder } from "../modules/payments/orders";
@@ -139,7 +139,7 @@ import {
   reviewTattooProfile,
   setArtistHold,
 } from "../modules/admin/actions";
-import { cancelBooking } from "../modules/bookings/cancel";
+import { cancelBooking, previewCancellation } from "../modules/bookings/cancel";
 import { openDispute, respondToDispute } from "../modules/disputes/actions";
 import { decideDispute } from "../modules/disputes/decide";
 import type { MediaCloudinaryAdapter } from "../modules/media/actions";
@@ -152,7 +152,7 @@ import { createSupportTicket, listSupportTickets, setSupportTicketStatus, suppor
 import { SUPPORT_TICKET_STATUSES } from "../models/Marketplace";
 import { getArtistDashboard } from "../modules/dashboard/actions";
 import { getSearchFacets, searchArtists, searchArtistsInput } from "../modules/search/artistSearch";
-import { listMyReviews, replyToReview, reportReview, submitReview } from "../modules/reviews/actions";
+import { listMyClientReviews, listMyReviews, replyToReview, reportReview, submitReview } from "../modules/reviews/actions";
 
 export type RpcRole = MarketplaceRole | "admin" | "public";
 
@@ -750,6 +750,14 @@ const actions = [
       return cancelBooking(requireUser(context), input.bookingId, input.reason, { gateway: context.paymentGateway });
     },
     write: true,
+  }),
+  defineAction({
+    name: "previewCancellation",
+    roles: ["client"],
+    input: actionObject({ bookingId: objectId }),
+    async handler(context, input) {
+      return previewCancellation(requireUser(context), input.bookingId);
+    },
   }),
   defineAction({
     name: "openDispute",
@@ -1649,6 +1657,15 @@ const actions = [
     write: true,
   }),
   defineAction({
+    name: "confirmCompletion",
+    roles: ["client"],
+    input: actionObject({ bookingId: objectId }),
+    async handler(context, input) {
+      return confirmCompletion(requireUser(context), input.bookingId);
+    },
+    write: true,
+  }),
+  defineAction({
     name: "createPaymentOrder",
     roles: ["client"],
     // Strict, with no amount field: the server decides what is owed.
@@ -1737,6 +1754,14 @@ const actions = [
     input: actionObject({ cursor: actionObject({ createdAt: z.string().datetime(), id: objectId }).optional() }),
     async handler(context, input) {
       return listMyReviews(requireUser(context), input.cursor);
+    },
+  }),
+  defineAction({
+    name: "listMyClientReviews",
+    roles: ["client"],
+    input: actionObject({ cursor: actionObject({ createdAt: z.string().datetime(), id: objectId }).optional() }),
+    async handler(context, input) {
+      return listMyClientReviews(requireUser(context), input.cursor);
     },
   }),
   defineAction({

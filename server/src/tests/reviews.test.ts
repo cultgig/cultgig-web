@@ -6,8 +6,8 @@ import type { BookingLifecycleStatus } from "../../../src/types/marketplace";
 import { createApp } from "../app";
 import { env } from "../config/env";
 import { indexModels } from "../models";
-import { ArtistProfileModel, AuditLogModel, NotificationModel, ReportModel, ReviewModel } from "../models/Marketplace";
-import { setNotificationEmailAutoDispatchForTests } from "../modules/notifications";
+import { ArtistProfileModel, AuditLogModel, BookingModel, EmailDeliveryModel, NotificationModel, ReportModel, ReviewModel } from "../models/Marketplace";
+import { queueDueReviewReminders, setNotificationEmailAutoDispatchForTests } from "../modules/notifications";
 import { replyToReview } from "../modules/reviews/actions";
 import { asActor, HOUR, seedBooking, seedPair, type Pair } from "./bookingFixtures";
 import { clearCollections, createFakeAuthSession, seedUser } from "./helpers";
@@ -149,6 +149,68 @@ describe("reviews", () => {
     expect((await rpc(staffId, "replyToReview", { reviewId, text: "Hello" })).status).toBe(404);
     expect(await ReviewModel.findById(reviewId).lean()).toMatchObject({ artistReply: "", status: "visible" });
     expect(await ReportModel.countDocuments()).toBe(0);
+  });
+
+  it("lists only the client's own reviews with the artist's reply", async () => {
+    const pair = await seedPair();
+    const other = await seedPair();
+    const reviewId = await review(pair, 4);
+    await rpc(pair.artist.clerkUserId, "replyToReview", { reviewId, text: "Thanks for having me!" });
+
+    const listed = await rpc(pair.client.clerkUserId, "listMyClientReviews");
+    expect(listed.body.data.items).toMatchObject([{
+      id: reviewId,
+      artistName: pair.profile.displayName,
+      artistSlug: pair.profile.slug,
+      rating: 4,
+      reply: "Thanks for having me!",
+    }]);
+    expect((await rpc(other.client.clerkUserId, "listMyClientReviews")).body.data.items).toEqual([]);
+    expect((await rpc(pair.artist.clerkUserId, "listMyClientReviews")).status).toBe(403);
+  });
+
+  it("lets a client report only an artist reply to their own review", async () => {
+    const pair = await seedPair();
+    const reviewId = await review(pair, 5);
+    const input = {
+      targetType: "review",
+      targetId: reviewId,
+      reason: "Inappropriate or abusive reply",
+      details: "The artist's reply contains abusive language.",
+    };
+    expect((await rpc(pair.client.clerkUserId, "report", input)).status).toBe(404);
+    await rpc(pair.artist.clerkUserId, "replyToReview", { reviewId, text: "A reply from the artist." });
+    expect((await rpc(pair.client.clerkUserId, "report", input)).status).toBe(200);
+    expect(await ReportModel.findOne({ targetId: reviewId }).lean()).toMatchObject({
+      reporterId: pair.client._id,
+      targetType: "review",
+      reason: input.reason,
+      details: input.details,
+    });
+    expect(await ReviewModel.findById(reviewId).lean()).toMatchObject({ status: "visible", artistReply: "A reply from the artist." });
+  });
+
+  it("queues one in-app review reminder after 24 hours without creating email delivery", async () => {
+    const pair = await seedPair();
+    const now = new Date();
+    const due = await booked(pair);
+    const alreadyReviewed = await booked(pair);
+    const completedAt = new Date(now.valueOf() - 25 * HOUR);
+    await BookingModel.updateOne({ _id: due._id }, { $set: { completedAt } });
+    await BookingModel.updateOne({ _id: alreadyReviewed._id }, { $set: { completedAt } });
+    const savedReview = await rpc(pair.client.clerkUserId, "submitReview", {
+      bookingId: String(alreadyReviewed._id),
+      rating: 5,
+      text: "A lovely experience with a wonderful artist.",
+    });
+    expect(savedReview.status).toBe(200);
+
+    expect(await queueDueReviewReminders(now)).toBe(1);
+    expect(await queueDueReviewReminders(now)).toBe(0);
+    const reminder = await NotificationModel.findOne({ userId: pair.client._id, type: "review_reminder" }).lean();
+    expect(reminder?.link).toBe(`/bookings/${String(due._id)}`);
+    expect(await NotificationModel.countDocuments({ userId: pair.client._id, type: "review_reminder" })).toBe(1);
+    expect(await EmailDeliveryModel.countDocuments({ notificationId: reminder?._id })).toBe(0);
   });
 
   it("keeps the average right through adds, reports and staff decisions", async () => {

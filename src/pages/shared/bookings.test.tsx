@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -51,6 +51,14 @@ describe("booking pages", () => {
     expect(await screen.findByRole("grid")).toBeInTheDocument();
   });
 
+  it("shows client booking actions alongside the lifecycle tabs", async () => {
+    await renderAt("/client/bookings", "demo-client-zoe");
+    expect(await screen.findByRole("tab", { name: "Upcoming (1)" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Message artist" })).toHaveAttribute("href", "/bookings/booking-zoe-rohan");
+    await userEvent.click(screen.getByRole("tab", { name: "Completed (0)" }));
+    expect(await screen.findByText("No completed bookings yet")).toBeInTheDocument();
+  });
+
   it("shows the next step, timeline and contacts on a confirmed booking", async () => {
     await renderAt("/bookings/booking-zoe-rohan", "demo-artist-rohan");
     expect(await screen.findByRole("heading", { name: "Confirmed. Get ready for the event" })).toBeInTheDocument();
@@ -74,6 +82,49 @@ describe("booking pages", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Mark event completed" }));
     expect(await screen.findByRole("heading", { name: "Waiting for the client to confirm" })).toBeInTheDocument();
     await waitFor(async () => expect((await backend.market.getBooking("booking-zoe-rohan")).status).toBe("completion_pending"));
+  });
+
+  it("lets a client confirm completion and explains the payout hold and auto-completion", async () => {
+    const backend = createDemoBackend({ store: createMemoryStore(), clock: () => new Date("2026-11-23T10:00:00Z") });
+    await backend.auth.signInAsDemoUser!("demo-artist-rohan");
+    await backend.market.markEventCompleted("booking-zoe-rohan");
+    await backend.auth.signInAsDemoUser!("demo-client-zoe");
+    window.history.pushState(null, "", "/bookings/booking-zoe-rohan");
+    render(
+      <RouterProvider>
+        <MarketplaceProvider backend={backend}>
+          <TooltipProvider><Routes /></TooltipProvider>
+        </MarketplaceProvider>
+      </RouterProvider>,
+    );
+
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm completion" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/starts the artist's 24-hour payout hold/)).toBeInTheDocument();
+    expect(within(dialog).getByText("If you don't confirm, this completes automatically 72 hours after the event.")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Something went wrong instead" }));
+    expect(await screen.findByText(/artist's payout is frozen while Cultgig staff review/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Confirm completion" }));
+    const reopened = await screen.findByRole("alertdialog");
+    const confirmButtons = within(reopened).getAllByRole("button", { name: "Confirm completion" });
+    await userEvent.click(confirmButtons.at(-1)!);
+    await waitFor(async () => expect((await backend.market.getBooking("booking-zoe-rohan")).status).toBe("completed"));
+  });
+
+  it("requires typing CANCEL for a client cancellation inside seven days", async () => {
+    const backend = await renderAt("/bookings/booking-zoe-rohan", "demo-client-zoe");
+    const trigger = await screen.findByRole("button", { name: "Cancel booking" });
+    await waitFor(() => expect(trigger).toBeEnabled());
+    await userEvent.click(trigger);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText(/No payment has been collected/)).toBeInTheDocument();
+    const cancelButtons = within(dialog).getAllByRole("button", { name: "Cancel booking" });
+    expect(cancelButtons.at(-1)).toBeDisabled();
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Reason" }), "Plans have changed");
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Type CANCEL to continue" }), "CANCEL");
+    await userEvent.click(cancelButtons.at(-1)!);
+    await waitFor(async () => expect((await backend.market.getBooking("booking-zoe-rohan")).status).toBe("cancelled"));
   });
 
   it("hides another person's booking", async () => {

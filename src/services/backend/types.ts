@@ -285,6 +285,23 @@ export interface ArtistReviewsPage {
   nextCursor: ReviewCursor | null;
 }
 
+export interface ClientReview {
+  id: string;
+  bookingId: string;
+  artistName: string;
+  artistSlug: string;
+  rating: number;
+  text: string;
+  reply: string;
+  repliedAt: string | null;
+  createdAt: string;
+}
+
+export interface ClientReviewPage {
+  items: ClientReview[];
+  nextCursor: ReviewCursor | null;
+}
+
 export type PublicArtistProfile = Omit<
   ArtistProfile,
   | "ownerUserId"
@@ -676,6 +693,15 @@ export interface CancellationResult {
   profilePaused: boolean;
 }
 
+export interface BookingCancellationPreview {
+  refundPaise: number;
+  band: "full" | "half" | "none";
+  daysBeforeEvent: number;
+  requiresTypedConfirmation: boolean;
+  paymentCollected: boolean;
+  needsManualReview: boolean;
+}
+
 export interface DisputeStatementInput {
   bookingId: string;
   details: string;
@@ -808,8 +834,10 @@ export interface MarketplaceApi {
   /** Records a report for support; also opens a dispute when work is under way. */
   reportProblem(bookingId: string, reason: string): Promise<{ disputed: boolean }>;
   transitionBooking(bookingId: string, to: BookingLifecycleStatus, reason?: string): Promise<void>;
+  confirmCompletion(bookingId: string): Promise<void>;
   /** Refunds, strikes and releasing the date follow from who cancels and when. Safe to repeat. */
   cancelBooking(bookingId: string, reason: string): Promise<CancellationResult>;
+  previewCancellation(bookingId: string): Promise<BookingCancellationPreview>;
   /** Freezes the payout until staff decide. */
   openDispute(input: DisputeStatementInput & { reason: string }): Promise<{ status: "disputed" }>;
   respondToDispute(input: DisputeStatementInput): Promise<{ added: true }>;
@@ -841,6 +869,7 @@ export interface MarketplaceApi {
   // Trust & safety
   submitReview(bookingId: string, rating: number, text: string): Promise<{ reviewId: string; masked: boolean }>;
   listMyReviews(cursor?: ReviewCursor): Promise<ArtistReviewsPage>;
+  listMyClientReviews(cursor?: ReviewCursor): Promise<ClientReviewPage>;
   replyToReview(reviewId: string, text: string): Promise<MyReview>;
   reportReview(reviewId: string, reason: string): Promise<void>;
   report(params: { targetType: ReportTargetType; targetId: string; reason: string; details: string }): Promise<void>;

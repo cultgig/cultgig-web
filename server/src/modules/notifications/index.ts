@@ -43,6 +43,7 @@ export type NotificationType =
   | "completion_requested"
   | "payout_released"
   | "review_received"
+  | "review_reminder"
   | "profile_published"
   | "profile_action_needed"
   | "message"
@@ -273,7 +274,7 @@ function notificationKind(type: string): MarketplaceNotification["kind"] {
   if (type === "booking_confirmed" || type === "completion_requested" || type === "booking") return "booking";
   if (type === "payout_paid" || type === "payout_released" || type === "payment" || type === "payment_receipt") return "payment";
   if (type === "event_reminder" || type === "offer_expiring" || type === "reminder") return "reminder";
-  if (type === "review_received" || type === "review") return "review";
+  if (type === "review_received" || type === "review_reminder" || type === "review") return "review";
   if (type === "shortlist") return "shortlist";
   if (type === "message") return "message";
   return "system";
@@ -363,6 +364,48 @@ export async function queueDueEventReminders(now = new Date()): Promise<number> 
       });
       if (result.created) queued += 1;
     }
+  }
+  return queued;
+}
+
+export async function queueDueReviewReminders(now = new Date()): Promise<number> {
+  const completedBefore = new Date(now.valueOf() - 24 * 60 * 60 * 1_000);
+  const bookings = await BookingModel.aggregate<{ _id: Types.ObjectId; clientId: Types.ObjectId }>([
+    { $match: { status: "completed", completedAt: trusted({ $lte: completedBefore }) } },
+    {
+      $lookup: {
+        from: "reviews",
+        localField: "_id",
+        foreignField: "bookingId",
+        as: "reviews",
+      },
+    },
+    { $match: { "reviews.0": { $exists: false } } },
+    { $sort: { completedAt: 1, _id: 1 } },
+    { $limit: 500 },
+    { $project: { clientId: 1 } },
+  ]).exec();
+  if (!bookings.length) return 0;
+  const userIds = [...new Set(bookings.map((booking) => String(booking.clientId)))].map((id) => new Types.ObjectId(id));
+  const activeUsers = await UserModel.find({ _id: trusted({ $in: userIds }), status: "active" })
+    .select("_id")
+    .lean()
+    .exec();
+  const activeIds = new Set(activeUsers.map((user) => String(user._id)));
+  let queued = 0;
+  for (const booking of bookings) {
+    const clientId = String(booking.clientId);
+    if (!activeIds.has(clientId)) continue;
+    const result = await notify({
+      userId: clientId,
+      type: "review_reminder",
+      title: "Share your experience",
+      body: "Your booking is complete. Leave a review to help other clients choose an artist.",
+      link: `/bookings/${String(booking._id)}`,
+      dedupeKey: `review-reminder:${String(booking._id)}`,
+      email: false,
+    });
+    if (result.created) queued += 1;
   }
   return queued;
 }

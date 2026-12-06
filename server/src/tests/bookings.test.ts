@@ -9,12 +9,14 @@ import {
   BookingModel,
   MessageModel,
   NotificationModel,
+  PayoutModel,
   ReportModel,
 } from "../models/Marketplace";
 import { UserModel } from "../models/User";
-import { markEventCompleted, markEventStarted, reportProblem, transitionBooking } from "../modules/bookings/actions";
+import { confirmCompletion, markEventCompleted, markEventStarted, reportProblem, transitionBooking } from "../modules/bookings/actions";
 import { getBooking, listMyBookings } from "../modules/bookings/queries";
-import { autoCompleteBookings } from "../modules/bookings/system";
+import { autoCompleteBookings, releaseDuePayouts } from "../modules/bookings/system";
+import { PAYOUT_HOLD_HOURS } from "../../../src/domain/timers";
 import { setNotificationEmailAutoDispatchForTests } from "../modules/notifications";
 import { asActor, HOUR, seedBooking, seedConversation, seedPair } from "./bookingFixtures";
 import { clearCollections, createFakeAuthSession, seedUser } from "./helpers";
@@ -163,6 +165,41 @@ describe("booking actions", () => {
       const saved = await BookingModel.findById(delivered._id).lean().exec();
       expect(saved?.completedAt).toEqual(after(5));
     });
+
+    it("lets only the client confirm completion and starts the 24-hour payout hold", async () => {
+      const pair = await seedPair();
+      const booking = await seedBooking(pair, "completion_pending", START, {
+        paymentStatus: "paid",
+        completionDueAt: after(72),
+      });
+      const id = String(booking._id);
+      const stranger = await seedUser({ clerkUserId: "completion-stranger", roles: ["client"] });
+
+      await expect(confirmCompletion(asActor(pair.artist, "artist"), id)).rejects.toMatchObject({ code: "forbidden" });
+      expect((await rpc(fakeAuth.authenticate(stranger.clerkUserId), "confirmCompletion", { bookingId: id })).status).toBe(403);
+      expect((await rpc(fakeAuth.authenticate(pair.artist.clerkUserId), "confirmCompletion", { bookingId: id })).status).toBe(403);
+      expect((await rpc(fakeAuth.authenticate(pair.client.clerkUserId), "confirmCompletion", { bookingId: id })).status).toBe(200);
+      const completed = await BookingModel.findById(id).lean().exec();
+      expect(completed?.status).toBe("completed");
+      expect(completed?.completedAt).toBeInstanceOf(Date);
+      expect(await PayoutModel.countDocuments({ bookingId: booking._id })).toBe(0);
+
+      const releaseAfter = new Date(completed!.completedAt!.valueOf() + PAYOUT_HOLD_HOURS * HOUR);
+      expect(await releaseDuePayouts(new Date(releaseAfter.valueOf() - 1))).toBe(0);
+      expect(await releaseDuePayouts(releaseAfter)).toBe(1);
+      expect(await PayoutModel.findOne({ bookingId: booking._id }).lean().exec()).toMatchObject({ status: "releasable" });
+    });
+
+    it("auto-completes after the client takes no action for 72 hours", async () => {
+      const pair = await seedPair();
+      const due = after(72);
+      const booking = await seedBooking(pair, "completion_pending", START, { completionDueAt: due });
+
+      expect(await autoCompleteBookings(new Date(due.valueOf() - 1))).toBe(0);
+      expect(await autoCompleteBookings(due)).toBe(1);
+      expect((await BookingModel.findById(booking._id).lean().exec())?.status).toBe("completed");
+      expect(await autoCompleteBookings(after(200))).toBe(0);
+    });
   });
 
   describe("reportProblem", () => {
@@ -232,6 +269,10 @@ describe("booking actions", () => {
       expect(first.items[0]).toMatchObject({ viewerRole: "artist", otherPartyName: "Riya Client", amountPaise: 180_000 });
 
       expect((await listMyBookings(artist, { role: "client" })).items).toEqual([]);
+      const clientBookings = await listMyBookings(asActor(pair.client, "client"), { role: "client", status: "confirmed" });
+      expect(clientBookings.items).toHaveLength(20);
+      expect(clientBookings.nextCursor).toBeTruthy();
+      expect(clientBookings.items[0]).toMatchObject({ viewerRole: "client", otherPartyName: "Meera Live", amountPaise: 210_000 });
       // 15 to 31 January fall in the month; the rest are in February.
       expect((await listMyBookings(artist, { month: "2030-01", status: "confirmed" })).items).toHaveLength(17);
     });

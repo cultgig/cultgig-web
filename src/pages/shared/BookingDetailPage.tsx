@@ -6,9 +6,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { NoticeBanner } from "@/components/shared/NoticeBanner";
 import { BookingStatusBadge, DemoBadge, PaymentStatusBadge } from "@/components/shared/StatusBadge";
-import { DefinitionList, PageHeader, RatingInput, RatingStars, SectionCard, UserAvatar } from "@/components/shared/primitives";
+import { DefinitionList, Field, PageHeader, RatingInput, RatingStars, SectionCard, UserAvatar } from "@/components/shared/primitives";
 import { ErrorState, ListSkeleton, NotFoundState } from "@/components/shared/states";
 import { DisputeForm } from "@/features/disputes/DisputeForm";
+import { ArtistReply } from "@/features/reviews/ArtistReply";
 import { canPayOnline, isDemoMode } from "@/config/env";
 import { BOOKING_HAPPY_PATH, BOOKING_STATUS_LABELS, isOfferStage, nextBookingStep } from "@/domain/bookings";
 import { ARTIST_CANCEL_WARNING, ARTIST_STRIKE_LIMIT, ARTIST_STRIKE_WINDOW_DAYS } from "@/domain/cancellation";
@@ -19,7 +20,7 @@ import { usePageMeta } from "@/hooks/usePageMeta";
 import { Link } from "@/lib/router";
 import { cn } from "@/lib/utils";
 import type { Backend } from "@/services/backend";
-import type { BookingDetails } from "@/services/backend/types";
+import type { BookingCancellationPreview, BookingDetails } from "@/services/backend/types";
 import { useMarketplace } from "@/state/MarketplaceContext";
 import type { BookingLifecycleStatus } from "@/types/marketplace";
 import { formatDate, formatRelative, formatTime24 } from "@/utils/format";
@@ -82,6 +83,7 @@ function ReviewForm({ bookingId, artistName }: { bookingId: string; artistName: 
   const [error, setError] = useState("");
   const submit = async () => {
     if (rating === 0) return setError("Choose a star rating.");
+    if (text.trim().length < 20) return setError("Write at least 20 characters so your review is useful to other clients.");
     setError("");
     await run((b) => b.market.submitReview(bookingId, rating, text), { success: "Thanks, your review is published" });
   };
@@ -89,7 +91,22 @@ function ReviewForm({ bookingId, artistName }: { bookingId: string; artistName: 
     <SectionCard title={`Review ${artistName}`} description="Only clients with a completed booking can leave a review. It appears on the artist's profile as a verified booking.">
       <div className="space-y-3">
         <RatingInput id="rate-overall" label="Rating" value={rating} onChange={setRating} />
-        <Textarea rows={4} maxLength={REVIEW_TEXT_MAX} value={text} onChange={(event) => setText(event.target.value)} aria-label="Written feedback" placeholder="What went well? What should other clients know?" />
+        <Field
+          id="review-text"
+          label="Your review"
+          hint="What was it like working with them? What should other clients know? Once submitted, a review can't be edited or deleted. After 24 hours, it's final."
+        >
+          <Textarea
+            id="review-text"
+            rows={4}
+            minLength={20}
+            maxLength={REVIEW_TEXT_MAX}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="What was it like working with them? What should other clients know?"
+          />
+          <p className="type-caption text-ink-secondary">{text.length}/{REVIEW_TEXT_MAX}</p>
+        </Field>
         {error && <p role="alert" className="type-caption text-status-error">{error}</p>}
         <Button onClick={() => void submit()}>
           <Star aria-hidden /> Publish review
@@ -128,18 +145,49 @@ function ContactCard({ booking }: { booking: BookingDetails }) {
 }
 
 function BookingActionsCard({ booking, act }: { booking: BookingDetails; act: <T>(action: (backend: Backend) => Promise<T>, success: string) => Promise<void> }) {
+  const { backend } = useMarketplace();
   const { actions, otherPartyName: other, viewerRole: role, status, id } = booking;
   const demoConfirm = isDemoMode && role === "client" && status === "awaiting_payment";
   const waitingForEventDay = role === "artist" && status === "confirmed" && !actions.markStarted && !actions.markCompleted;
   const [writing, setWriting] = useState<"open" | "respond" | null>(null);
+  const [confirmingCompletion, setConfirmingCompletion] = useState(false);
+  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [refundPreview, setRefundPreview] = useState<BookingCancellationPreview | null>(null);
+  const [refundLoading, setRefundLoading] = useState(false);
+  const [refundError, setRefundError] = useState("");
+  useEffect(() => {
+    setCancelDialogOpen(false);
+    setRefundPreview(null);
+    setRefundError("");
+  }, [id]);
+  const openCancelDialog = async () => {
+    setRefundLoading(true);
+    setRefundError("");
+    try {
+      const preview = await backend.market.previewCancellation(id);
+      setRefundPreview(preview);
+      setCancelDialogOpen(true);
+    } catch {
+      setRefundError("We couldn't calculate the refund. Try again before cancelling.");
+    } finally {
+      setRefundLoading(false);
+    }
+  };
   const paid = booking.paymentStatus === "paid";
-  const money = !paid
-    ? "No payment has been collected through Cultgig for this booking."
-    : "You get the agreed amount back 7 or more days before the event, half of it from 2 to 7 days before, and nothing after that. The platform fee isn't refunded.";
 
   return (
     <SectionCard title="Actions">
       <div className="flex flex-col gap-2">
+        {role === "client" && canPayOnline && status === "awaiting_payment" && (
+          <Button asChild>
+            <Link to={`/checkout/${id}`}>Pay now</Link>
+          </Button>
+        )}
+        {role === "client" && booking.conversationId && status !== "cancelled" && (
+          <Button asChild variant="outline">
+            <Link to={`/messages/${booking.conversationId}`}><ChatCircleText aria-hidden /> Message artist</Link>
+          </Button>
+        )}
         {demoConfirm && (
           <ConfirmDialog
             trigger={<Button>Confirm without payment (demo)</Button>}
@@ -174,9 +222,24 @@ function BookingActionsCard({ booking, act }: { booking: BookingDetails; act: <T
           <ConfirmDialog
             trigger={<Button>Confirm completion</Button>}
             title="Confirm the event is complete?"
-            description={<p>The booking moves to “Completed” and {other} is told.</p>}
+            open={confirmingCompletion}
+            onOpenChange={setConfirmingCompletion}
+            description={
+              <>
+                <p>The booking moves to “Completed”. This starts the artist's 24-hour payout hold; payment is released after that hold.</p>
+                <p>If you don't confirm, this completes automatically 72 hours after the event.</p>
+                <Button
+                  type="button"
+                  variant="link"
+                  className="h-auto p-0"
+                  onClick={() => { setConfirmingCompletion(false); setWriting("open"); }}
+                >
+                  Something went wrong instead
+                </Button>
+              </>
+            }
             confirmLabel="Confirm completion"
-            onConfirm={() => act((b) => b.market.transitionBooking(id, "completed"), "Booking completed")}
+            onConfirm={() => act((b) => b.market.confirmCompletion(id), "Booking completed")}
           />
         )}
         {booking.problemReported ? (
@@ -205,27 +268,68 @@ function BookingActionsCard({ booking, act }: { booking: BookingDetails; act: <T
             </Button>
           ))}
         {actions.cancel && (
-          <ConfirmDialog
-            trigger={<Button variant="outline" className="text-status-error">Cancel booking</Button>}
-            title="Cancel this booking?"
-            description={
-              role === "artist" ? (
-                <>
-                  <p>{ARTIST_CANCEL_WARNING}</p>
-                  <p>{other} is told and the date is released. You won't be paid for this booking.{!paid && " The client hasn't paid yet, so there's nothing to refund."} {ARTIST_STRIKE_LIMIT} strikes in {ARTIST_STRIKE_WINDOW_DAYS} days pause your profile for review.</p>
-                </>
-              ) : (
-                <>
-                  <p>{other} will be told and the date is released. {money}</p>
-                  {booking.cancellationTerms && <p>Agreed cancellation terms: “{booking.cancellationTerms}”.</p>}
-                </>
-              )
-            }
-            confirmLabel="Cancel booking"
-            destructive
-            requireReason={{ label: "Reason", placeholder: "e.g. Venue closed for renovation", maxLength: 500 }}
-            onConfirm={(reason) => act((b) => b.market.cancelBooking(id, reason), "Booking cancelled")}
-          />
+          role === "artist" ? (
+            <ConfirmDialog
+              trigger={<Button variant="outline" className="text-status-error">Cancel booking</Button>}
+              title="Cancel this booking?"
+              description={<><p>{ARTIST_CANCEL_WARNING}</p><p>{other} is told and the date is released. You won't be paid for this booking.{!paid && " The client hasn't paid yet, so there's nothing to refund."} {ARTIST_STRIKE_LIMIT} strikes in {ARTIST_STRIKE_WINDOW_DAYS} days pause your profile for review.</p></>}
+              confirmLabel="Cancel booking"
+              destructive
+              requireReason={{ label: "Reason", placeholder: "e.g. Venue closed for renovation", maxLength: 500 }}
+              onConfirm={(reason) => act((b) => b.market.cancelBooking(id, reason), "Booking cancelled")}
+            />
+          ) : (
+            <>
+              {refundError && (
+                <div role="alert" className="space-y-1">
+                  <p className="type-caption text-status-error">{refundError}</p>
+                  <Button type="button" variant="link" className="h-auto p-0" disabled={refundLoading} onClick={() => void openCancelDialog()}>Retry refund estimate</Button>
+                </div>
+              )}
+              <ConfirmDialog
+                open={cancelDialogOpen}
+                onOpenChange={setCancelDialogOpen}
+                title="Cancel this booking?"
+                description={
+                  <>
+                    <p>{other} will be told and the date is released.</p>
+                    {refundPreview && (
+                      refundPreview.needsManualReview ? (
+                        <p>A previous partial refund means Cultgig needs to review the remaining refund. No automatic refund will be issued immediately.</p>
+                      ) : !refundPreview.paymentCollected ? (
+                        <p>
+                          You're cancelling {refundPreview.daysBeforeEvent} days before the event in the {refundPreview.band === "full" ? "full-refund" : refundPreview.band === "half" ? "half-refund" : "no-refund"} band.
+                          {" "}No payment has been collected, so your refund is {formatPaise(0)}.
+                        </p>
+                      ) : (
+                        <p>
+                          You're cancelling {refundPreview.daysBeforeEvent} days before the event, so {refundPreview.band === "full" ? "the full agreed amount is refundable" : refundPreview.band === "half" ? "half the agreed amount is refundable" : "no refund is due"}.
+                          {" "}You'll receive {formatPaise(refundPreview.refundPaise)}; the service fee is not refunded.
+                        </p>
+                      )
+                    )}
+                    {booking.cancellationTerms && <p>Agreed cancellation terms: “{booking.cancellationTerms}”.</p>}
+                  </>
+                }
+                confirmLabel="Cancel booking"
+                destructive
+                requireReason={{ label: "Reason", placeholder: "e.g. Venue closed for renovation", maxLength: 500 }}
+                {...(refundPreview?.requiresTypedConfirmation
+                  ? { confirmationText: { value: "CANCEL", label: "Type CANCEL to continue" } }
+                  : {})}
+                onConfirm={(reason) => act((b) => b.market.cancelBooking(id, reason), "Booking cancelled")}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                className="text-status-error"
+                disabled={refundLoading}
+                onClick={() => void openCancelDialog()}
+              >
+                {refundLoading ? "Calculating refund…" : "Cancel booking"}
+              </Button>
+            </>
+          )
         )}
         <Button asChild variant="ghost" className="justify-start">
           <Link to={`/support?booking=${id}`}>
@@ -308,6 +412,9 @@ export function BookingDetailPage({ bookingId }: { bookingId: string }) {
       <section aria-label="Next step" className="rounded-xl border border-brand/40 bg-brand-subtle p-5">
         <h2 className="type-h3 text-ink-strong">{step.title}</h2>
         <p className="type-body-sm text-ink-secondary">{step.detail}</p>
+        {role === "client" && booking.status === "completion_pending" && (
+          <p className="mt-2 type-body-sm text-ink-secondary">If you don't confirm, this completes automatically 72 hours after the event.</p>
+        )}
         {canPayOnline && role === "client" && booking.status === "awaiting_payment" && (
           <Button asChild className="mt-3">
             <Link to={`/checkout/${booking.id}`}>Pay {formatPaise(booking.money.netPaise)}</Link>
@@ -358,11 +465,15 @@ export function BookingDetailPage({ bookingId }: { bookingId: string }) {
             <Timeline booking={booking} />
           </SectionCard>
 
-          {canReview && <ReviewForm bookingId={booking.id} artistName={other} />}
+          {canReview && <div id="booking-review"><ReviewForm bookingId={booking.id} artistName={other} /></div>}
           {existingReview && (
             <SectionCard title={role === "client" ? "Your review" : "Client's review"}>
               <RatingStars value={existingReview.ratings.overall} />
               <p className="mt-2 type-body text-ink-secondary">{existingReview.text}</p>
+              {role === "client" && existingReview.text.includes("••••") && (
+                <p className="mt-2 type-caption text-ink-secondary">Contact details were hidden to protect your privacy.</p>
+              )}
+              {role === "client" && <ArtistReply name={other} reply={existingReview.reply ?? ""} />}
             </SectionCard>
           )}
         </div>

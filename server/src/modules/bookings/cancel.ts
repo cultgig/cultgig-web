@@ -9,6 +9,7 @@ import {
 import type { BookingFees } from "../../../../src/domain/fees";
 import { formatPaise } from "../../../../src/domain/money";
 import type { CancellationResult } from "../../../../src/services/backend/types";
+import type { MarketplaceRole } from "../../../../src/types/marketplace";
 import { DomainError } from "../../lib/errors";
 import type { AuthenticatedUser } from "../../middleware/auth";
 import { ArtistProfileModel, BookingModel, RefundModel, ReportModel } from "../../models/Marketplace";
@@ -30,6 +31,66 @@ import {
 
 /** Razorpay can't refund less than ₹1. */
 const MIN_REFUND_PAISE = 100;
+const DAY_MS = 24 * 60 * 60 * 1_000;
+
+function refundBand(eventStartsAt: Date, now: Date): "full" | "half" | "none" {
+  const timeLeft = eventStartsAt.valueOf() - now.valueOf();
+  if (timeLeft >= 7 * DAY_MS) return "full";
+  if (timeLeft >= 2 * DAY_MS) return "half";
+  return "none";
+}
+
+async function refundDecision(booking: BookingDoc, role: MarketplaceRole, now: Date, session: ClientSession) {
+  const decision = computeRefund({
+    cancelledBy: role,
+    eventStartsAt: booking.eventStartsAt,
+    now,
+    fees: booking.feeSnapshot as BookingFees,
+  });
+  const held = await heldPayment(booking._id, session);
+  const due = held ? Math.min(decision.refundPaise, held.refundablePaise) : 0;
+  const needsManualReview = due >= MIN_REFUND_PAISE
+    && Boolean(await RefundModel.exists({ razorpayPaymentId: held!.payment.razorpayPaymentId }).session(session));
+  return {
+    decision,
+    held,
+    due,
+    needsManualReview,
+    refundPaise: due >= MIN_REFUND_PAISE && !needsManualReview ? due : 0,
+  };
+}
+
+export interface CancellationPreview {
+  refundPaise: number;
+  band: "full" | "half" | "none";
+  daysBeforeEvent: number;
+  requiresTypedConfirmation: boolean;
+  paymentCollected: boolean;
+  needsManualReview: boolean;
+}
+
+/** The preview uses the same held-funds and refund decision as cancellation, without writing. */
+export async function previewCancellation(
+  user: AuthenticatedUser,
+  bookingId: string,
+  now = new Date(),
+): Promise<CancellationPreview> {
+  return inTransaction(async (session) => {
+    const { booking, role } = await loadParticipantBooking(user, bookingId, session);
+    if (role !== "client") throw new DomainError("forbidden", "Only the client can preview this refund.");
+    assertCanCancel(booking as { status: string; eventStartsAt: Date }, now);
+    const result = await refundDecision(booking, role, now, session);
+    const timeLeft = booking.eventStartsAt.valueOf() - now.valueOf();
+    return {
+      refundPaise: result.refundPaise,
+      band: refundBand(booking.eventStartsAt, now),
+      daysBeforeEvent: Math.max(0, Math.floor(timeLeft / DAY_MS)),
+      requiresTypedConfirmation: timeLeft < 7 * DAY_MS,
+      paymentCollected: Boolean(result.held),
+      needsManualReview: result.needsManualReview,
+    };
+  });
+}
 
 function stored(booking: BookingDoc): CancellationResult {
   return {
@@ -98,18 +159,8 @@ export async function cancelBooking(
       throw new DomainError("invalid_input", "Give a reason in 5 to 500 characters.");
     }
 
-    const decision = computeRefund({
-      cancelledBy: role,
-      eventStartsAt: booking.eventStartsAt,
-      now,
-      fees: booking.feeSnapshot as BookingFees,
-    });
-    const held = await heldPayment(booking._id, session);
-    const due = held ? Math.min(decision.refundPaise, held.refundablePaise) : 0;
+    const { decision, held, due, needsManualReview: byHand, refundPaise } = await refundDecision(booking, role, now, session);
     // A payment already refunded in part (from the Razorpay Dashboard) is finished off by staff.
-    const byHand = due >= MIN_REFUND_PAISE
-      && Boolean(await RefundModel.exists({ razorpayPaymentId: held!.payment.razorpayPaymentId }).session(session));
-    const refundPaise = due >= MIN_REFUND_PAISE && !byHand ? due : 0;
     const shared = await maskForParticipants(booking, given, session);
 
     const profilePaused = role === "artist" && await addStrike(booking.artistId, now, session);
