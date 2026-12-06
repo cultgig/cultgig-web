@@ -10,6 +10,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { buttonVariants } from "@/components/ui/button";
@@ -26,6 +27,7 @@ export function ConfirmDialog({
   confirmLabel,
   destructive = false,
   requireReason,
+  confirmationText,
   onConfirm,
   open: controlledOpen,
   onOpenChange,
@@ -38,6 +40,7 @@ export function ConfirmDialog({
   confirmLabel: string;
   destructive?: boolean;
   requireReason?: { label: string; placeholder?: string; /** Who will see the text. */ hint?: string; maxLength?: number };
+  confirmationText?: { value: string; label: string };
   onConfirm: (reason: string) => void | Promise<unknown>;
 }) {
   const [internalOpen, setInternalOpen] = useState(false);
@@ -47,10 +50,12 @@ export function ConfirmDialog({
     onOpenChange?.(o);
   };
   const [reason, setReason] = useState("");
+  const [typedConfirmation, setTypedConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
-  const blocked = Boolean(requireReason) && reason.trim().length < 5;
+  const blocked = (Boolean(requireReason) && reason.trim().length < 5)
+    || (confirmationText !== undefined && typedConfirmation.trim() !== confirmationText.value);
   return (
-    <AlertDialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) setReason(""); }}>
+    <AlertDialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setReason(""); setTypedConfirmation(""); } }}>
       {trigger && <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger>}
       <AlertDialogContent>
         <AlertDialogHeader>
@@ -66,6 +71,17 @@ export function ConfirmDialog({
             <p className="type-caption text-ink-secondary">At least 5 characters. {requireReason.hint ?? "Shared with the other participant and support."}</p>
           </div>
         )}
+        {confirmationText && (
+          <div className="space-y-1.5">
+            <Label htmlFor="confirm-text">{confirmationText.label}</Label>
+            <Input
+              id="confirm-text"
+              autoComplete="off"
+              value={typedConfirmation}
+              onChange={(event) => setTypedConfirmation(event.target.value)}
+            />
+          </div>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Go back</AlertDialogCancel>
           <AlertDialogAction
@@ -79,6 +95,7 @@ export function ConfirmDialog({
               setBusy(true);
               setOpen(false);
               setReason("");
+              setTypedConfirmation("");
               try {
                 await onConfirm(value);
               } finally {

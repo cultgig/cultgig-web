@@ -41,7 +41,7 @@ export function DisputeForm({
     <form onSubmit={(event) => void submit(event)} noValidate className="space-y-3 rounded-lg border border-line p-3">
       <p className="type-body-sm text-ink-secondary">
         {mode === "open"
-          ? "Payment to the artist is put on hold while Cultgig reviews. The other side is told there's a dispute."
+          ? "The artist's payout is frozen while Cultgig staff review the dispute. The other side is told a dispute was raised."
           : "Only Cultgig staff read this."}
       </p>
       {mode === "open" && (

@@ -676,6 +676,15 @@ export interface CancellationResult {
   profilePaused: boolean;
 }
 
+export interface BookingCancellationPreview {
+  refundPaise: number;
+  band: "full" | "half" | "none";
+  daysBeforeEvent: number;
+  requiresTypedConfirmation: boolean;
+  paymentCollected: boolean;
+  needsManualReview: boolean;
+}
+
 export interface DisputeStatementInput {
   bookingId: string;
   details: string;
@@ -808,8 +817,10 @@ export interface MarketplaceApi {
   /** Records a report for support; also opens a dispute when work is under way. */
   reportProblem(bookingId: string, reason: string): Promise<{ disputed: boolean }>;
   transitionBooking(bookingId: string, to: BookingLifecycleStatus, reason?: string): Promise<void>;
+  confirmCompletion(bookingId: string): Promise<void>;
   /** Refunds, strikes and releasing the date follow from who cancels and when. Safe to repeat. */
   cancelBooking(bookingId: string, reason: string): Promise<CancellationResult>;
+  previewCancellation(bookingId: string): Promise<BookingCancellationPreview>;
   /** Freezes the payout until staff decide. */
   openDispute(input: DisputeStatementInput & { reason: string }): Promise<{ status: "disputed" }>;
   respondToDispute(input: DisputeStatementInput): Promise<{ added: true }>;

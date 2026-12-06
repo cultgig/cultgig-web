@@ -467,10 +467,14 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
     transitionBooking: async (bookingId, to, reason) => {
       await rpc("transitionBooking", { bookingId, to, reason });
     },
+    confirmCompletion: async (bookingId) => {
+      await rpc("confirmCompletion", { bookingId });
+    },
     confirmBookingWithoutPayment: notConfigured("Demo-only booking confirmation"),
     createPaymentOrder: async (bookingId) => rpc("createPaymentOrder", { bookingId }),
     verifyPayment: async (response) => postApi("/payments/verify", response),
     cancelBooking: async (bookingId, reason) => rpc("cancelBooking", { bookingId, reason }),
+    previewCancellation: async (bookingId) => rpc("previewCancellation", { bookingId }),
     openDispute: async (input) => rpc("openDispute", input),
     respondToDispute: async (input) => rpc("respondToDispute", input),
     getEarningsSummary: async () => rpc("getEarningsSummary", {}),

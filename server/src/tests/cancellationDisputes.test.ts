@@ -24,13 +24,14 @@ import {
 } from "../models/Marketplace";
 import { UserModel } from "../models/User";
 import { releaseDuePayouts } from "../modules/bookings/system";
+import { cancelBooking as cancelBookingAction, previewCancellation } from "../modules/bookings/cancel";
 import { runDueJobs } from "../modules/jobs";
 import { setNotificationEmailAutoDispatchForTests } from "../modules/notifications";
 import type { RazorpayGateway, RazorpayRefundEntity } from "../modules/payments/gateway";
 import { applyRefund } from "../modules/payments/settle";
 import { processPayouts } from "../modules/payouts/release";
 import { actionRegistry } from "../rpc/registry";
-import { HOUR, seedBooking, seedConversation, seedPair, type Pair } from "./bookingFixtures";
+import { asActor, HOUR, seedBooking, seedConversation, seedPair, type Pair } from "./bookingFixtures";
 import { clearCollections, createFakeAuthSession, seedUser } from "./helpers";
 
 const DAY = 24 * HOUR;
@@ -175,6 +176,23 @@ describe("cancellation, disputes and the staff area", () => {
       } else {
         expect((await bookingNow(id)).paymentStatus).toBe("paid");
       }
+    });
+
+    it.each([
+      ["exactly 7 days", 7 * DAY, 200_000, "full", false],
+      ["just inside 7 days", 7 * DAY - 1, 100_000, "half", true],
+      ["exactly 2 days", 2 * DAY, 100_000, "half", true],
+      ["just inside 2 days", 2 * DAY - 1, 0, "none", true],
+    ] as const)("previews the same refund the cancellation engine applies %s", async (_label, timeLeft, expected, band, requiresTypedConfirmation) => {
+      const now = new Date("2030-01-01T00:00:00.000Z");
+      const { pair, id } = await paidBooking({ startsIn: timeLeft });
+      await BookingModel.updateOne({ _id: id }, { $set: { eventStartsAt: new Date(now.valueOf() + timeLeft) } });
+      const client = asActor(pair.client, "client");
+
+      const preview = await previewCancellation(client, id, now);
+      const cancelled = await cancelBookingAction(client, id, "Plans have changed", { gateway, now });
+      expect(preview).toMatchObject({ refundPaise: expected, band, requiresTypedConfirmation, paymentCollected: true, needsManualReview: false });
+      expect(cancelled.refundPaise).toBe(preview.refundPaise);
     });
   });
 

@@ -9,6 +9,7 @@
  * What it never does: send email, collect or simulate a successful payment, or claim to be secure.
  */
 import { READ_ONLY_MESSAGE } from "@/domain/safety";
+import { assertCanCancel, computeRefund } from "@/domain/cancellation";
 import { ARTIST_SEARCH_COUNT_CAP, ARTIST_SEARCH_MAX_LIMIT, type SearchFacets } from "../../domain/artistSearch";
 import { artistToCard } from "../../features/discovery/cardDto";
 import { defaultArtistFilters, filterArtists, type ArtistSort } from "../../features/discovery/filterArtists";
@@ -42,7 +43,7 @@ import {
   type BookingActor,
 } from "../../domain/bookings";
 import { canPublish } from "../../domain/canPublish";
-import { addCalendarDays, calendarDayDistance, isDateBookable, istDateOnly } from "../../domain/availability";
+import { addCalendarDays, calendarDayDistance, isDateBookable, istDateOnly, istDateTimeToDate } from "../../domain/availability";
 import { isValidArtistSlug, slugifyArtistName } from "../../domain/artistSlug";
 import { DomainError } from "../../domain/errors";
 import { LEGAL_VERSIONS } from "../../domain/legalVersions";
@@ -64,6 +65,7 @@ import { CLIENT_GIG_CONTACT_MESSAGE, createGigPatchSchema, gigPublishMissingFiel
 import { INQUIRY_DECLINE_REASONS, INQUIRY_EXPIRY_DAYS, DAILY_INQUIRY_LIMIT, recordReplySample } from "../../domain/inquiries";
 import { findContactDetails, maskMessage, maskPreBookingMessage } from "../../domain/masking";
 import { formatPaise } from "../../domain/money";
+import { computeBookingFees } from "../../domain/fees";
 import { maskPayoutMethod, normalisePayoutMethod } from "../../domain/payouts";
 import { MEDIA_LIMITS } from "../../domain/mediaLimits";
 import { parsePortfolioLink } from "../../domain/portfolioLinks";
@@ -96,6 +98,7 @@ import type {
   AuthApi,
   Backend,
   BookingListItem,
+  BookingCancellationPreview,
   MarketplaceApi,
   MarketplaceSnapshot,
   OnboardingProgress,
@@ -3215,6 +3218,43 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
         }
         moveBooking(db, booking, viewer, to, reason);
       });
+    },
+
+    async confirmCompletion(bookingId) {
+      mutate((db, viewer) => {
+        const booking = findBooking(db, bookingId, viewer);
+        if (bookingRoleFor(booking, viewer.id) !== "client") {
+          throw new DomainError("forbidden", "Only the client can confirm completion.");
+        }
+        moveBooking(db, booking, viewer, "completed");
+      });
+    },
+
+    async previewCancellation(bookingId): Promise<BookingCancellationPreview> {
+      const db = load();
+      const viewer = viewerFrom(db);
+      if (!viewer) throw new DomainError("unauthenticated", "Sign in to preview this refund.");
+      const booking = findBooking(db, bookingId, viewer);
+      if (bookingRoleFor(booking, viewer.id) !== "client") {
+        throw new DomainError("forbidden", "Only the client can preview this refund.");
+      }
+      const nowDate = new Date(now());
+      const eventStartsAt = istDateTimeToDate(booking.eventDate, "18:00");
+      assertCanCancel({ status: booking.status, eventStartsAt }, nowDate);
+      const fees = computeBookingFees(Math.max(0, booking.grossAmountPaise - booking.platformFeePaise));
+      const decision = computeRefund({ cancelledBy: "client", eventStartsAt, now: nowDate, fees });
+      const timeLeft = eventStartsAt.valueOf() - nowDate.valueOf();
+      const band = decision.agreedRefundPaise === fees.agreedPaise
+        ? "full"
+        : decision.agreedRefundPaise > 0 ? "half" : "none";
+      return {
+        refundPaise: 0,
+        band,
+        daysBeforeEvent: Math.max(0, Math.floor(timeLeft / (24 * 60 * 60 * 1_000))),
+        requiresTypedConfirmation: timeLeft < 7 * 24 * 60 * 60 * 1_000,
+        paymentCollected: false,
+        needsManualReview: false,
+      };
     },
 
     async confirmBookingWithoutPayment(bookingId) {

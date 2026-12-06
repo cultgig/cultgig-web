@@ -91,6 +91,14 @@ export async function markEventCompleted(
   });
 }
 
+export async function confirmCompletion(
+  user: AuthenticatedUser,
+  bookingId: string,
+  now = new Date(),
+): Promise<StatusResult> {
+  return transitionBooking(user, bookingId, "completed", undefined, now);
+}
+
 /**
  * Always records a report for support. While work is under way it also raises a dispute, which
  * stops auto-completion. The other participant is told only in that case.

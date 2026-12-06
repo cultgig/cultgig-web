@@ -86,14 +86,36 @@ function deadlineNote(item: BookingListItem): string | undefined {
   return undefined;
 }
 
-function BookingItems({ items }: { items: BookingListItem[] }) {
+function clientBookingAction(item: BookingListItem): { label: string; to: string } {
+  if (item.status === "awaiting_payment") return { label: "Pay now", to: `/checkout/${item.id}` };
+  if (item.status === "completion_pending") return { label: "Confirm completion", to: `/bookings/${item.id}` };
+  if (item.status === "completed") return { label: "Review artist", to: `/bookings/${item.id}#booking-review` };
+  if (item.status === "confirmed" || item.status === "in_progress") return { label: "Message artist", to: `/bookings/${item.id}` };
+  if (item.status === "disputed") return { label: "Add your side", to: `/bookings/${item.id}` };
+  return { label: "View booking", to: `/bookings/${item.id}` };
+}
+
+function BookingListEntry({ item, role }: { item: BookingListItem; role: MarketplaceRole }) {
+  const action = role === "client" ? clientBookingAction(item) : null;
+  return (
+    <li className="space-y-2">
+      <BookingCard {...item} note={deadlineNote(item)} />
+      {action && (
+        <Link
+          to={action.to}
+          className="inline-flex min-h-10 items-center rounded-lg border border-line px-3 type-label text-brand hover:bg-surface-low"
+        >
+          {action.label}
+        </Link>
+      )}
+    </li>
+  );
+}
+
+function BookingItems({ items, role }: { items: BookingListItem[]; role: MarketplaceRole }) {
   return (
     <ul className="space-y-3">
-      {items.map((item) => (
-        <li key={item.id}>
-          <BookingCard {...item} note={deadlineNote(item)} />
-        </li>
-      ))}
+      {items.map((item) => <BookingListEntry key={item.id} item={item} role={role} />)}
     </ul>
   );
 }
@@ -168,7 +190,7 @@ function BookingTabs({ role }: { role: MarketplaceRole }) {
           <ListSkeleton />
         ) : current.items.length ? (
           <>
-            <BookingItems items={current.items} />
+            <BookingItems items={current.items} role={role} />
             {current.nextCursor && (
               <div className="flex justify-center">
                 <Button variant="outline" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more bookings"}</Button>
@@ -244,7 +266,7 @@ function BookingCalendar({ role }: { role: MarketplaceRole }) {
         ) : !items ? (
           <ListSkeleton count={2} />
         ) : shown.length ? (
-          <BookingItems items={shown} />
+          <BookingItems items={shown} role={role} />
         ) : (
           <EmptyState compact icon={CalendarBlank} title={selectedDate ? "Nothing booked on this day" : "Nothing booked this month"} />
         )}
