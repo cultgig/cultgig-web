@@ -150,7 +150,7 @@ import { exportMyData, setContactPhone } from "../modules/account/actions";
 import { requestDeactivation, updateSettings } from "../modules/account/settings";
 import { createSupportTicket, listSupportTickets, setSupportTicketStatus, supportTicketInput } from "../modules/support/actions";
 import { SUPPORT_TICKET_STATUSES } from "../models/Marketplace";
-import { getArtistDashboard } from "../modules/dashboard/actions";
+import { getArtistDashboard, getClientDashboard } from "../modules/dashboard/actions";
 import { getSearchFacets, searchArtists, searchArtistsInput } from "../modules/search/artistSearch";
 import { listMyClientReviews, listMyReviews, replyToReview, reportReview, submitReview } from "../modules/reviews/actions";
 
@@ -1105,6 +1105,14 @@ const actions = [
     input: emptyInput,
     async handler(context) {
       return getArtistDashboard(requireUser(context));
+    },
+  }),
+  defineAction({
+    name: "getClientDashboard",
+    roles: ["client"],
+    input: emptyInput,
+    async handler(context) {
+      return getClientDashboard(requireUser(context));
     },
   }),
   defineAction({

@@ -7,6 +7,7 @@ import { useMarketplace } from "@/state/MarketplaceContext";
 import type {
   BookingDetails,
   ChatMessagePage,
+  ClientDashboard,
   ClientOnboardingProgress,
   MarketplaceSnapshot,
   PublicArtistResult,
@@ -71,7 +72,15 @@ export function useArtist(slug: string) {
 }
 
 export function useClientDashboard() {
-  return useSnapshotQuery((snapshot) => snapshot, { staleTime: 30_000 });
+  const { backend, viewer } = useMarketplace();
+  return useQuery<ClientDashboard>({
+    queryKey: queryKeys.clientDashboard(viewer?.id ?? null),
+    queryFn: () => backend.market.getClientDashboard(),
+    enabled: Boolean(viewer),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
 }
 
 export function useMyGigs() {

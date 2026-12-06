@@ -4,7 +4,7 @@ import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { DomainError, isDomainError } from "@/domain/errors";
 import type { SearchArtistsResult } from "@/domain/artistSearch";
-import type { BookingDetails, ChatMessagePage, MarketplaceSnapshot, PublicArtistResult } from "@/services/backend/types";
+import type { BookingDetails, ChatMessagePage, ClientDashboard, PublicArtistResult } from "@/services/backend/types";
 import type { EventGig, GigApplication, ConversationThread, MarketplaceNotification } from "@/types/marketplace";
 import { createDemoBackend } from "@/services/backend/demoBackend";
 import { createMemoryStore } from "@/services/storage";
@@ -46,7 +46,7 @@ describe("marketplace queries", () => {
     expectTypeOf<ReturnType<typeof useSearchArtists>["data"]>()
       .toEqualTypeOf<InfiniteData<SearchArtistsResult, string | undefined> | undefined>();
     expectTypeOf<ReturnType<typeof useArtist>["data"]>().toEqualTypeOf<PublicArtistResult | undefined>();
-    expectTypeOf<ReturnType<typeof useClientDashboard>["data"]>().toEqualTypeOf<MarketplaceSnapshot | undefined>();
+    expectTypeOf<ReturnType<typeof useClientDashboard>["data"]>().toEqualTypeOf<ClientDashboard | undefined>();
     expectTypeOf<ReturnType<typeof useMyGigs>["data"]>().toEqualTypeOf<EventGig[] | undefined>();
     expectTypeOf<ReturnType<typeof useGigApplicants>["data"]>().toEqualTypeOf<GigApplication[] | undefined>();
     expectTypeOf<ReturnType<typeof useBooking>["data"]>().toEqualTypeOf<BookingDetails | undefined>();

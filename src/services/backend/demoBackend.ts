@@ -11,6 +11,7 @@
 import { READ_ONLY_MESSAGE } from "@/domain/safety";
 import { assertCanCancel, computeRefund } from "@/domain/cancellation";
 import { ARTIST_SEARCH_COUNT_CAP, ARTIST_SEARCH_MAX_LIMIT, type SearchFacets } from "../../domain/artistSearch";
+import { orderClientNextActions, type ClientNextAction } from "../../domain/clientDashboard";
 import { artistToCard } from "../../features/discovery/cardDto";
 import { defaultArtistFilters, filterArtists, type ArtistSort } from "../../features/discovery/filterArtists";
 import { demoDashboard } from "./demoDashboard";
@@ -99,6 +100,7 @@ import type {
   Backend,
   BookingListItem,
   BookingCancellationPreview,
+  ClientDashboard,
   MarketplaceApi,
   MarketplaceSnapshot,
   OnboardingProgress,
@@ -1204,6 +1206,155 @@ export function createDemoBackend({ store, clock = () => new Date(), idFactory =
 
     async getArtistDashboard() {
       return demoDashboard(buildSnapshot(load()), clock());
+    },
+
+    async getClientDashboard(): Promise<ClientDashboard> {
+      const db = load();
+      const snapshot = buildSnapshot(db);
+      const viewer = snapshot.viewer;
+      if (!viewer) throw new DomainError("unauthenticated", "Please sign in to continue.");
+
+      const todayDate = istDateOnly(clock());
+      const ownGigs = snapshot.gigs.filter((gig) => gig.clientId === viewer.id);
+      const ownBookings = snapshot.bookings.filter((booking) => booking.clientUserId === viewer.id);
+      const ownConversations = snapshot.conversations.filter((conversation) => conversation.clientUserId === viewer.id);
+      const ownApplications = snapshot.applications.filter((application) =>
+        ownGigs.some((gig) => gig.id === application.gigId) && application.status === "submitted");
+      const ownReviews = snapshot.reviews.filter((review) => review.reviewerUserId === viewer.id);
+      const reviewedBookingIds = new Set(ownReviews.map((review) => review.bookingId));
+      const actions: ClientNextAction[] = [];
+
+      for (const conversation of ownConversations) {
+        const proposal = conversation.proposals.find((item) => item.status === "pending" && item.proposedByRole === "artist");
+        if (proposal) {
+          actions.push({
+            id: `offer:${proposal.id}`,
+            kind: "offer",
+            title: `${conversation.artistName} sent you an offer`,
+            detail: `${formatPaise(proposal.amountPaise)} for ${conversation.subject}.`,
+            actionLabel: "Review offer",
+            path: conversation.bookingId ? `/bookings/${conversation.bookingId}` : `/messages/${conversation.id}`,
+            dueAt: proposal.validUntil ? `${proposal.validUntil}T23:59:59.000Z` : null,
+          });
+        }
+      }
+      for (const booking of ownBookings) {
+        if (booking.status === "awaiting_payment") actions.push({
+          id: `payment:${booking.id}`, kind: "payment", title: `Payment due for ${booking.title}`,
+          detail: "Complete payment to confirm this booking.", actionLabel: "Pay now", path: `/bookings/${booking.id}`, dueAt: null,
+        });
+        if (booking.status === "confirmed" && (booking.eventDate === todayDate || booking.eventDate === addCalendarDays(todayDate, 1))) actions.push({
+          id: `event:${booking.id}`, kind: "event", title: `${booking.title} is ${booking.eventDate === todayDate ? "today" : "tomorrow"}`,
+          detail: `With ${booking.artistName} in ${booking.city}.`, actionLabel: "View event", path: `/bookings/${booking.id}`, dueAt: `${booking.eventDate}T00:00:00.000Z`,
+        });
+        if (booking.status === "completion_pending") actions.push({
+          id: `completion:${booking.id}`, kind: "completion", title: `Confirm ${booking.title} is complete`,
+          detail: `${booking.artistName} marked the work complete.`, actionLabel: "Confirm completion", path: `/bookings/${booking.id}`, dueAt: null,
+        });
+        if (booking.status === "completed" && !reviewedBookingIds.has(booking.id)) actions.push({
+          id: `review:${booking.id}`, kind: "review", title: `Review ${booking.artistName}`,
+          detail: `Share how ${booking.title} went.`, actionLabel: "Write a review", path: `/bookings/${booking.id}#booking-review`, dueAt: null,
+        });
+      }
+      for (const gig of ownGigs.filter((item) => item.status === "draft").slice(0, 3)) actions.push({
+        id: `draft:${gig.id}`, kind: "draft", title: `Finish “${gig.title || "your gig"}”`,
+        detail: "Complete the details to publish your draft.", actionLabel: "Finish draft", path: `/client/gigs/${gig.id}/edit`, dueAt: null,
+      });
+      const unreadMessages = ownConversations.reduce((total, conversation) =>
+        total + (conversation.unreadCountByUser?.[viewer.id] ?? 0), 0);
+      if (unreadMessages) actions.push({
+        id: "messages", kind: "messages", title: `${unreadMessages} unread ${unreadMessages === 1 ? "message" : "messages"}`,
+        detail: "Reply to artists and keep your plans moving.", actionLabel: "Open messages", path: "/messages", dueAt: null,
+      });
+
+      const upcomingBookings = ownBookings
+        .filter((booking) => booking.status === "confirmed" && booking.eventDate >= todayDate)
+        .sort((left, right) => left.eventDate.localeCompare(right.eventDate))
+        .slice(0, 3);
+      const activeStatuses = ["awaiting_payment", "confirmed", "in_progress", "completion_pending", "disputed"];
+      const negotiationStatuses = ["inquiry", "proposal_received", "negotiating", "offer_accepted"];
+      const paidBookings = ownBookings.filter((booking) => booking.paymentStatus === "paid");
+      const currentMonth = todayDate.slice(0, 7);
+      const bookedArtistIds = new Set(ownBookings.map((booking) => booking.artistUserId));
+      const categories = clientCategories(db, viewer.id);
+      const city = db.clientOnboarding?.[viewer.id]?.city ?? viewer.city;
+      const recommended = snapshot.artists
+        .filter((artist) => artist.published && !bookedArtistIds.has(artist.ownerUserId ?? "")
+          && (!city || artist.city === city)
+          && (!categories.length || categories.includes(artist.primaryCategory)))
+        .slice(0, 4)
+        .map((artist) => artistToCard(artist, snapshot.reviews));
+      const applicantEvents = ownApplications.map((application) => {
+        const gig = ownGigs.find((item) => item.id === application.gigId);
+        const artist = snapshot.artists.find((item) => item.id === application.artistProfileId);
+        return {
+          id: `applicant:${application.id}`,
+          kind: "applicant" as const,
+          title: `${artist?.displayName ?? "An artist"} applied to your gig`,
+          detail: gig?.title ?? "Your gig",
+          createdAt: application.createdAt,
+          path: `/client/gigs/${application.gigId}`,
+        };
+      });
+      const offerEvents = ownConversations.flatMap((conversation) => conversation.proposals
+        .filter((proposal) => proposal.proposedByRole === "artist")
+        .map((proposal) => ({
+          id: `offer:${proposal.id}`,
+          kind: "offer" as const,
+          title: `${conversation.artistName} sent you an offer`,
+          detail: `${formatPaise(proposal.amountPaise)} for ${conversation.subject}`,
+          createdAt: proposal.createdAt,
+          path: conversation.bookingId ? `/bookings/${conversation.bookingId}` : `/messages/${conversation.id}`,
+        })));
+      const paymentEvents = paidBookings.map((booking) => ({
+        id: `payment:${booking.id}`,
+        kind: "payment" as const,
+        title: "Payment confirmed",
+        detail: `${booking.title} with ${booking.artistName}`,
+        createdAt: booking.paidAt ?? booking.updatedAt,
+        path: `/bookings/${booking.id}`,
+      }));
+      const reviewEvents = ownReviews.map((review) => ({
+        id: `review:${review.id}`,
+        kind: "review" as const,
+        title: `You reviewed ${snapshot.artists.find((artist) => artist.id === review.artistProfileId)?.displayName ?? "an artist"}`,
+        detail: `You left a ${review.ratings.overall}-star review.`,
+        createdAt: review.createdAt,
+        path: "/client/reviews",
+      }));
+      const checklist = [
+        { id: "onboarding", label: "Complete your hiring profile", done: viewer.onboarding.client === "complete", path: "/onboarding/client" },
+        { id: "first-step", label: "Post your first gig or browse artists", done: ownGigs.length > 0 || snapshot.savedArtistIds.length > 0, path: "/explore" },
+        { id: "shortlist", label: "Shortlist 3 artists", done: snapshot.savedArtistIds.length >= 3, path: "/client/saved" },
+        { id: "offer", label: "Accept an offer", done: ownBookings.some((booking) => !negotiationStatuses.includes(booking.status)), path: "/messages" },
+      ];
+
+      return {
+        nextActions: orderClientNextActions(actions),
+        upcoming: upcomingBookings.map((booking) => ({
+          bookingId: booking.id, title: booking.title, artistName: booking.artistName, city: booking.city,
+          eventDate: booking.eventDate, amountPaise: booking.grossAmountPaise,
+        })),
+        counts: {
+          openGigs: ownGigs.filter((gig) => gig.status === "open").length,
+          newApplicants: ownApplications.length,
+          liveNegotiations: ownBookings.filter((booking) => negotiationStatuses.includes(booking.status)).length,
+          activeBookings: ownBookings.filter((booking) => activeStatuses.includes(booking.status)).length,
+        },
+        spend: {
+          thisMonthPaise: paidBookings.filter((booking) => booking.paidAt?.slice(0, 7) === currentMonth)
+            .reduce((sum, booking) => sum + booking.grossAmountPaise, 0),
+          lifetimePaise: paidBookings.reduce((sum, booking) => sum + booking.grossAmountPaise, 0),
+          heldUpcomingPaise: upcomingBookings.filter((booking) => booking.paymentStatus === "paid")
+            .reduce((sum, booking) => sum + booking.grossAmountPaise, 0),
+        },
+        recommended,
+        recentActivity: [...applicantEvents, ...offerEvents, ...paymentEvents, ...reviewEvents]
+          .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+          .slice(0, 5),
+        checklist: checklist.every((item) => item.done) ? null : checklist,
+        newClient: !checklist.every((item) => item.done),
+      };
     },
 
     async setActiveRole(role) {

@@ -15,6 +15,7 @@ export const ARTIST_SEARCH_COUNT_CAP = 500;
 export interface SearchArtistsInput {
   q?: string;
   category?: CategorySlug;
+  categories?: CategorySlug[];
   city?: string;
   minPricePaise?: number;
   maxPricePaise?: number;

@@ -22,6 +22,7 @@ export const IDEMPOTENT_RPC_ACTIONS = [
   "getPayout",
   "listMyReviews",
   "getArtistDashboard",
+  "getClientDashboard",
   "adminListDisputes",
   "adminListReports",
   "adminListChatFlags",

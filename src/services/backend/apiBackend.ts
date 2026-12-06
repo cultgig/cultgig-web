@@ -270,6 +270,7 @@ export function createApiBackend({ baseUrl, getToken, fetch: fetcher }: ApiBacke
       await rpc("acceptTerms", currentLegalConsent(true));
     },
     getArtistDashboard: async () => rpc("getArtistDashboard", {}),
+    getClientDashboard: async () => rpc("getClientDashboard", {}),
     setActiveRole: async (role) => {
       await rpc("setActiveRole", { role });
     },
